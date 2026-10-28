@@ -60,7 +60,6 @@ interface ExcelMinage {
   anfo: number;
   tovex: number;
   ammorces: number;
-  remarks: string;
 
   // Custom UI groupings/overrides
   sectorGroup?: string;
@@ -79,7 +78,6 @@ interface ExcelDeblayage {
   godets: number;
   volumeEstimated: number; // godets * 1.5
   hoursWorked: number;
-  remarks: string;
 
   // Custom UI grouping
   sectorGroup?: string;
@@ -96,7 +94,6 @@ interface ExcelBoulonnage {
   realBolts: number;
   hasGrillage: boolean;
   grillageQuantity: number;
-  remarks: string;
   sectorGroup?: string;
 }
 
@@ -112,7 +109,6 @@ interface ExcelExtraction {
   sterileBureImiterEst: number;
   startTime: string; // Heure début
   endTime: string; // Heure finit
-  remarks: string;
   treuilliste1?: string;
   treuilliste2?: string;
   treuilliste3?: string;
@@ -302,8 +298,7 @@ const sanitizeExtractionRows = (
       wagonsActual: 0,
       sterileBureImiterEst: 0,
       startTime: dStart,
-      endTime: dEnd,
-      remarks: ''
+      endTime: dEnd
     }];
   }
   const first = rows[0] || {};
@@ -318,8 +313,7 @@ const sanitizeExtractionRows = (
     wagonsActual: first.wagonsActual || 0,
     sterileBureImiterEst: first.sterileBureImiterEst || 0,
     startTime: first.startTime || dStart,
-    endTime: first.endTime || dEnd,
-    remarks: first.remarks || ''
+    endTime: first.endTime || dEnd
   }];
 };
 
@@ -375,19 +369,19 @@ const ensureMinimumRows = (
         finalSectorRows.push({
           chantierId: '', chiefMatricule: '', chiefName: '', minerMatricule: '', minerName: '',
           assistantMatricule: '', assistantName: '', gallerySize: 12, plannedHoles: explosives.plannedHoles, realHoles: explosives.plannedHoles,
-          realRounds: 1, barType: '1.8m', meterage: defMeterage, anfo: explosives.anfo, tovex: explosives.tovex, ammorces: explosives.ammorces, remarks: '',
+          realRounds: 1, barType: '1.8m', meterage: defMeterage, anfo: explosives.anfo, tovex: explosives.tovex, ammorces: explosives.ammorces,
           sectorGroup: sec, explosivesManualOverride: false
         });
       } else if (type === 'deblayage') {
         finalSectorRows.push({
           chantierId: '', driverMatricule: '', driverName: '', engineId: '', engineCode: '',
-          godets: 0, volumeEstimated: 0, hoursWorked: POST_HOURS[post].duration, remarks: '',
+          godets: 0, volumeEstimated: 0, hoursWorked: POST_HOURS[post].duration,
           sectorGroup: sec
         });
       } else {
         finalSectorRows.push({
           chantierId: '', minerMatricule: '', minerName: '', assistantMatricule: '', assistantName: '',
-          type: 'Boulonnage', plannedBolts: 20, realBolts: 0, hasGrillage: false, grillageQuantity: 0, remarks: '',
+          type: 'Boulonnage', plannedBolts: 20, realBolts: 0, hasGrillage: false, grillageQuantity: 0,
           sectorGroup: sec
         });
       }
@@ -640,7 +634,6 @@ export const Planning: React.FC = () => {
   const [modalPlannedBolts, setModalPlannedBolts] = useState<number>(20);
   const [modalHasGrillage, setModalHasGrillage] = useState<boolean>(false);
   const [modalGrillageQty, setModalGrillageQty] = useState<number>(0);
-  const [modalBoulonnageRemarks, setModalBoulonnageRemarks] = useState<string>('');
 
   // Planning Excel grids template state
   const [minageRowsByPost, setMinageRowsByPost] = useState<Record<'Poste 1' | 'Poste 2' | 'Poste 3', ExcelMinage[]>>({
@@ -780,8 +773,7 @@ export const Planning: React.FC = () => {
         wagonsActual: 0,
         sterileBureImiterEst: 0,
         startTime: defaults.start,
-        endTime: defaults.end,
-        remarks: ''
+        endTime: defaults.end
       }
     ];
   };
@@ -1541,7 +1533,7 @@ export const Planning: React.FC = () => {
 
     const newRow: ExcelBoulonnage = {
       chantierId: '', minerMatricule: '', minerName: '', assistantMatricule: '', assistantName: '',
-      type: 'Boulonnage', plannedBolts: 20, realBolts: 0, hasGrillage: false, grillageQuantity: 0, remarks: '',
+      type: 'Boulonnage', plannedBolts: 20, realBolts: 0, hasGrillage: false, grillageQuantity: 0,
       sectorGroup: sec
     };
 
@@ -1610,7 +1602,7 @@ export const Planning: React.FC = () => {
     const newRow: ExcelMinage = recalculateExplosivesIfNeeded({
       chantierId: '', chiefMatricule: '', chiefName: '', minerMatricule: '', minerName: '',
       assistantMatricule: '', assistantName: '', gallerySize: 12, plannedHoles: 0, realHoles: 0,
-      realRounds: 1, barType: '1.8m', meterage: platformSettings?.advance_18m ?? 1.7, anfo: 0, tovex: 0, ammorces: 0, remarks: '',
+      realRounds: 1, barType: '1.8m', meterage: platformSettings?.advance_18m ?? 1.7, anfo: 0, tovex: 0, ammorces: 0,
       sectorGroup: sec, explosivesManualOverride: false
     }, platformSettings);
 
@@ -1658,7 +1650,7 @@ export const Planning: React.FC = () => {
 
     const newRow: ExcelDeblayage = {
       chantierId: '', driverMatricule: '', driverName: '', engineId: '', engineCode: '',
-      godets: 0, volumeEstimated: 0, hoursWorked: POST_HOURS[post].duration, remarks: '',
+      godets: 0, volumeEstimated: 0, hoursWorked: POST_HOURS[post].duration,
       sectorGroup: sec
     };
 
@@ -1683,7 +1675,7 @@ export const Planning: React.FC = () => {
     const newRow: ExcelDeblayage = {
       chantierId: 'stock_TAILLE_STK',
       driverMatricule: '', driverName: '', engineId: '', engineCode: '',
-      godets: 0, volumeEstimated: 0, hoursWorked: POST_HOURS[post].duration, remarks: 'Déblayage et nettoyage du stockage',
+      godets: 0, volumeEstimated: 0, hoursWorked: POST_HOURS[post].duration,
       sectorGroup: sec
     };
 
@@ -1707,7 +1699,6 @@ export const Planning: React.FC = () => {
       chantierId: 'goulotte_BURE',
       driverMatricule: '', driverName: '', engineId: '', engineCode: '',
       godets: 0, volumeEstimated: 0, hoursWorked: POST_HOURS[post].duration,
-      remarks: 'Remplissage de la goulotte',
       sectorGroup: sec
     };
     const clone = [...currentRows];
@@ -1727,7 +1718,6 @@ export const Planning: React.FC = () => {
       chantierId: 'fosse_BURE',
       driverMatricule: '', driverName: '', engineId: '', engineCode: '',
       godets: 0, volumeEstimated: 0, hoursWorked: POST_HOURS[post].duration,
-      remarks: 'Déblayage de la fosse',
       sectorGroup: sec
     };
     const clone = [...currentRows];
@@ -2323,7 +2313,6 @@ export const Planning: React.FC = () => {
           realBolts: 0,
           hasGrillage: modalHasGrillage,
           grillageQuantity: modalHasGrillage ? modalGrillageQty : 0,
-          remarks: modalBoulonnageRemarks,
           sectorGroup
         };
 
@@ -2342,8 +2331,7 @@ export const Planning: React.FC = () => {
             realBolts: 0,
             hasGrillage: false,
             grillageQuantity: 0,
-            type: 'Boulonnage',
-            remarks: ''
+            type: 'Boulonnage'
           };
         }
       }
@@ -2375,7 +2363,7 @@ export const Planning: React.FC = () => {
     posts.forEach(p => {
       // MINAGE
       (minageRowsByPost[p] || []).forEach((row, idx) => {
-        const isVolee = row.remarks?.includes('(Volée');
+        const isVolee = (row as any).remarks?.includes('(Volée');
         if (isVolee) return; // ne pas compter les sous-volées
         if (row.chantierId && (row.minerMatricule?.trim() || row.assistantMatricule?.trim())) {
           summary.minage++;
@@ -2604,7 +2592,6 @@ export const Planning: React.FC = () => {
               assistantName: row.assistantName,
               galleryType: row.gallerySize === 9 ? '9m2' : '12m2',
               plannedHoles: row.plannedHoles,
-              remarks: row.remarks || '',
               sector: row.sectorGroup || '',
               explosives: {
                 anfo: row.anfo,
@@ -2658,7 +2645,6 @@ export const Planning: React.FC = () => {
               realBolts: row.realBolts || 0,
               hasGrillage: row.hasGrillage,
               grillageQuantity: row.grillageQuantity,
-              remarks: row.remarks || '',
               sector: row.sectorGroup || ''
             });
           }
@@ -2680,8 +2666,7 @@ export const Planning: React.FC = () => {
                 wagonsTarget: row.wagonsTarget,
                 sterileBureImiterEst: row.sterileBureImiterEst,
                 startTime: row.startTime,
-                endTime: row.endTime,
-                remarks: row.remarks
+                endTime: row.endTime
               });
             }
           }
@@ -3681,14 +3666,14 @@ export const Planning: React.FC = () => {
                                       const fallbackChantier = row.chantierId && !hasChantier ? (chantiersById.get(row.chantierId) || null) : null;
 
                                       // Evaluate row span dynamically for miner, assistant, rounds, and meters columns
-                                      const isChild = !!(row.remarks && row.remarks.includes('(Volée'));
+                                      const isChild = !!((row as any).remarks && (row as any).remarks.includes('(Volée'));
                                       let rowSpan = 1;
                                       if (!isChild) {
                                         let nextIdx = sIdx + 1;
                                         while (
                                           nextIdx < sectorRowsWithIdx.length &&
-                                          sectorRowsWithIdx[nextIdx].row.remarks &&
-                                          sectorRowsWithIdx[nextIdx].row.remarks.includes('(Volée')
+                                          (sectorRowsWithIdx[nextIdx].row as any).remarks &&
+                                          (sectorRowsWithIdx[nextIdx].row as any).remarks.includes('(Volée')
                                         ) {
                                           rowSpan++;
                                           nextIdx++;
@@ -3942,17 +3927,7 @@ export const Planning: React.FC = () => {
                                                 )}
                                               </td>
 
-                                          {/* Remarks */}
-                                          <td className="hidden">
-                                            <input
-                                              type="text"
-
-                                              value={row.remarks || ''}
-                                              onChange={e => updateMinageCell(p, flatIdx, 'remarks', e.target.value)}
-                                              onKeyDown={handleKeyDown}
-                                              className="w-full bg-transparent border-0 font-semibold p-0 text-[10.5px] outline-none uppercase"
-                                            />
-                                          </td>
+                                          
                                         </tr>
                                       );
                                     })}
@@ -4271,17 +4246,7 @@ export const Planning: React.FC = () => {
                                             />
                                           </td>
 
-                                          {/* Remarks */}
-                                          <td className="hidden">
-                                            <input
-                                              type="text"
- 
-                                              value={row.remarks || ''}
-                                              onChange={e => updateDeblayageCell(p, flatIdx, 'remarks', e.target.value)}
-                                              onKeyDown={handleKeyDown}
-                                              className="w-full bg-transparent border-0 font-semibold p-0 text-[10.5px] outline-none uppercase"
-                                            />
-                                          </td>
+                                          
                                         </tr>
                                       );
                                     })}
@@ -4324,8 +4289,7 @@ export const Planning: React.FC = () => {
                       wagonsTarget: getWagonsTargetForDate(platformSettings, selectedDate),
                       sterileBureImiterEst: 0,
                       startTime: POST_HOURS[p].start,
-                      endTime: POST_HOURS[p].end,
-                      remarks: ''
+                      endTime: POST_HOURS[p].end
                     };
                     const idx = 0;
                     const tName = getEmployeeName(row.treuilliste);
@@ -4533,20 +4497,7 @@ export const Planning: React.FC = () => {
                                   </div>
                                 </div>
 
-                                {/* Special instructions / Consignes */}
-                                <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-none">
-                                  <label className="block text-[9.5px] font-black uppercase text-slate-500 tracking-wider mb-1.5">
-                                    Consignes spéciales
-                                  </label>
-                                  <input
-                                    type="text"
-                                    placeholder="Ex : Priorité évacuation Bure N340..."
-                                    value={row.remarks || ''}
-                                    onKeyDown={handleKeyDown}
-                                    onChange={e => updateExtractionCell(p, idx, 'remarks', e.target.value)}
-                                    className="w-full text-xs font-bold text-slate-805 bg-transparent outline-none border-b border-transparent hover:border-slate-200 focus:border-sterile"
-                                  />
-                                </div>
+                                
                               </div>
                             </div>
 
@@ -4922,16 +4873,7 @@ export const Planning: React.FC = () => {
                                             )}
                                           </td>
 
-                                          {/* Remarks */}
-                                          <td className="p-1 border-r border-slate-200 focus-within:ring-2 focus-within:ring-amber-300">
-                                            <input
-                                              type="text"
-                                              value={row.remarks || ''}
-                                              onChange={e => updateBoulonnageCell(p, flatIdx, 'remarks', e.target.value)}
-                                              placeholder="..."
-                                              className="w-full text-left text-[11px] font-semibold bg-transparent border-0 outline-none text-slate-800 font-sans"
-                                            />
-                                          </td>
+                                          
 
                                           {/* Actions */}
                                           <td className="p-1 text-center bg-slate-50/30">
@@ -6104,17 +6046,7 @@ export const Planning: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Remarks input */}
-                  <div className="space-y-1.5 pt-1 border-t border-slate-100">
-                    <label className="text-[10px] font-extrabold uppercase text-slate-500 tracking-wider">Instructions de sécurité / Remarques</label>
-                    <textarea
-                      value={modalBoulonnageRemarks}
-                      onChange={(e) => setModalBoulonnageRemarks(e.target.value)}
-                      placeholder="Saisir des instructions ou remarques spécifiques pour l'équipe..."
-                      rows={2}
-                      className="w-full text-xs p-3 border border-slate-200 rounded-xl focus:ring-1 focus:ring-amber-500 focus:outline-none placeholder:text-slate-400"
-                    />
-                  </div>
+                  
 
                 </div>
               )}

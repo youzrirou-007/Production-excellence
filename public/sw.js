@@ -1,10 +1,21 @@
-const CACHE_NAME = 'excellence-cache-v2';
+const CACHE_NAME = 'production-hm-cache-v3';
 
 // Assets to pre-cache immediately on service worker installation
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/manifest.json',
+  '/icons/favicon.svg',
+  '/icons/favicon.ico',
+  '/icons/favicon-32.png',
+  '/icons/favicon-16.png',
+  '/icons/apple-touch-icon.png',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-192.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/icon-monochrome-512.png',
 ];
 
 // Install Event: Pre-cache core files and take over immediately

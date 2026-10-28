@@ -160,7 +160,6 @@ interface ExcelDeblayage {
   lubrifiant2Qty: number; // Qty taken
   startTime: string; // heure de début
   endTime: string; // heure de finition
-  remarks: string; // fait de rotation
   sector?: string; // sector group name
 }
 
@@ -200,7 +199,6 @@ interface ExcelBoulonnage {
   realBolts: number;
   hasGrillage: boolean;
   grillageQuantity: number;
-  remarks?: string;
 }
 
 interface ExcelRow<T> {
@@ -732,8 +730,7 @@ export const Production: React.FC = () => {
     lubrifiant2: '',
     lubrifiant2Qty: 0,
     startTime: start,
-    endTime: end,
-    remarks: ''
+    endTime: end
   });
 
   const createEmptyExtraction = (start: string = '08:00', end: string = '13:30'): ExcelExtraction => ({
@@ -771,8 +768,7 @@ export const Production: React.FC = () => {
     plannedBolts: 20,
     realBolts: 0,
     hasGrillage: false,
-    grillageQuantity: 0,
-    remarks: ''
+    grillageQuantity: 0
   });
 
   const normalizeLoadedExtraction = (rows: ExcelRow<ExcelExtraction>[]): ExcelRow<ExcelExtraction>[] => {
@@ -956,7 +952,6 @@ export const Production: React.FC = () => {
         reelValue.realBolts = 0;
         reelValue.grillageQuantity = 0;
         reelValue.hasGrillage = plannedItem?.hasGrillage || false;
-        reelValue.remarks = plannedItem?.remarks || '';
       }
       
       return {
@@ -992,8 +987,7 @@ export const Production: React.FC = () => {
           plannedBolts: row.plannedBolts !== undefined ? row.plannedBolts : 22,
           realBolts: 0,
           hasGrillage: isGrillage,
-          grillageQuantity: 0,
-          remarks: row.remarks || ''
+          grillageQuantity: 0
         };
       });
 
@@ -1013,9 +1007,8 @@ export const Production: React.FC = () => {
     return arr.filter((item: any) => {
       if (!item) return false;
       if (type === 'minage') {
-        const isChildVolee = !!(item.remarks && typeof item.remarks === 'string' && item.remarks.includes('(Volée'));
-        const hasPersonnelOrWork = !!(item.minerMatricule || item.assistantMatricule || item.minerName || isChildVolee);
-        const hasChantier = !!(item.chantierId || item.chantierName || isChildVolee);
+        const hasPersonnelOrWork = !!(item.minerMatricule || item.assistantMatricule || item.minerName);
+        const hasChantier = !!(item.chantierId || item.chantierName);
         return hasChantier && hasPersonnelOrWork;
       }
       if (type === 'deblayage') {
@@ -1380,271 +1373,10 @@ export const Production: React.FC = () => {
     loadGlobalWorkbook();
   }, [selectedDate, activeSiteId]);
 
-  const buildTemplateForPost = (postName: string, yesterdayDateStr: string) => {
-    const shiftPlans = plannings.filter(p => p.date === yesterdayDateStr && p.post === postName);
-
-    // Forage & Minage template
-    const activeChefs = employees.filter(e => e.fonction === 'CHEF' && e.status === 'actif');
-    const getSectorChefDefault = (sec: string) => {
-      const planSec = shiftPlans.find(
-        p => p.type === 'minage' &&
-        (p.sector || '').toLowerCase() === sec.toLowerCase() &&
-        p.chiefMatricule
-      );
-      if (planSec) {
-        return {
-          matricule: planSec.chiefMatricule,
-          name: planSec.chiefName || ''
-        };
-      }
-      const chf = activeChefs.find(e => (e.sector || '').toLowerCase() === sec.toLowerCase());
-      return chf ? { matricule: chf.matricule || '', name: `${chf.nom || ''} ${chf.prenom || ''}`.trim() } : { matricule: '', name: '' };
-    };
-
-    const matchingMinagePlan = shiftPlans.find(p => p.type === 'minage' && p.chiefMatricule);
-    const defaultChef = activeChefs.length > 0 ? activeChefs[0] : null;
-
-    const chiefMatricule = matchingMinagePlan?.chiefMatricule || defaultChef?.matricule || '';
-    const chiefName = matchingMinagePlan?.chiefName || (defaultChef ? `${defaultChef.nom || ''} ${defaultChef.prenom || ''}`.trim() : '');
-    const secondChiefMatricule = '';
-    const secondChiefName = '';
-
-    const lengthImiter2 = postName === 'Poste 1' ? 1 : 2;
-    const lengthImiter1 = postName === 'Poste 1' ? 1 : 2;
-    const lengthImiterEst = postName === 'Poste 1' ? 2 : 2;
-
-    const plansImiter2 = shiftPlans.filter(p => p.type === 'minage' && (p.sector || '').toLowerCase() === 'imiter 2');
-    const minageImiter2: ExcelMinage[] = Array.from({ length: Math.max(lengthImiter2, plansImiter2.length) }, (_, i) => {
-      const matchingPlan = plansImiter2[i];
-      if (matchingPlan) {
-        const m = 1 * (matchingPlan.barType === '2.4m' ? (platformSettings?.advance_24m ?? 2.3) : (platformSettings?.advance_18m ?? 1.7));
-        return {
-          sector: 'Imiter 2',
-          chantierId: matchingPlan.chantierId || '',
-          chiefMatricule: '',
-          chiefName: '',
-          minerMatricule: matchingPlan.minerMatricule || '',
-          minerName: matchingPlan.minerName || '',
-          assistantMatricule: matchingPlan.assistantMatricule || '',
-          assistantName: matchingPlan.assistantName || '',
-          gallerySize: matchingPlan.galleryType === '9m2' ? 9 : 12,
-          plannedHoles: matchingPlan.plannedHoles || 32,
-          realHoles: matchingPlan.plannedHoles || 32,
-          plannedRounds: 1,
-          realRounds: 1,
-          barType: matchingPlan.barType || '1.8m',
-          meterage: m,
-          realMeterage: m,
-          anfo: matchingPlan.explosives?.anfo || 50,
-          tovex: matchingPlan.explosives?.tovex || 10,
-          ammorces: matchingPlan.explosives?.ammorces || 12,
-        };
-      }
-      return {
-        sector: 'Imiter 2',
-        chantierId: '',
-        chiefMatricule: '',
-        chiefName: '',
-        minerMatricule: '', minerName: '',
-        assistantMatricule: '', assistantName: '', gallerySize: 12, plannedHoles: 32, realHoles: 32,
-        plannedRounds: 1, realRounds: 1, barType: '1.8m', meterage: platformSettings?.advance_18m ?? 1.7, realMeterage: platformSettings?.advance_18m ?? 1.7, anfo: 0, tovex: 0, ammorces: 0
-      };
-    });
-
-    const plansImiter1 = shiftPlans.filter(p => p.type === 'minage' && (p.sector || '').toLowerCase() === 'imiter 1');
-    const minageImiter1: ExcelMinage[] = Array.from({ length: Math.max(lengthImiter1, plansImiter1.length) }, (_, i) => {
-      const matchingPlan = plansImiter1[i];
-      if (matchingPlan) {
-        const m = 1 * (matchingPlan.barType === '2.4m' ? (platformSettings?.advance_24m ?? 2.3) : (platformSettings?.advance_18m ?? 1.7));
-        return {
-          sector: 'Imiter 1',
-          chantierId: matchingPlan.chantierId || '',
-          chiefMatricule: '',
-          chiefName: '',
-          minerMatricule: matchingPlan.minerMatricule || '',
-          minerName: matchingPlan.minerName || '',
-          assistantMatricule: matchingPlan.assistantMatricule || '',
-          assistantName: matchingPlan.assistantName || '',
-          gallerySize: matchingPlan.galleryType === '9m2' ? 9 : 12,
-          plannedHoles: matchingPlan.plannedHoles || 32,
-          realHoles: matchingPlan.plannedHoles || 32,
-          plannedRounds: 1,
-          realRounds: 1,
-          barType: matchingPlan.barType || '1.8m',
-          meterage: m,
-          realMeterage: m,
-          anfo: matchingPlan.explosives?.anfo || 50,
-          tovex: matchingPlan.explosives?.tovex || 10,
-          ammorces: matchingPlan.explosives?.ammorces || 12,
-        };
-      }
-      return {
-        sector: 'Imiter 1',
-        chantierId: '',
-        chiefMatricule: '',
-        chiefName: '',
-        minerMatricule: '', minerName: '',
-        assistantMatricule: '', assistantName: '', gallerySize: 12, plannedHoles: 32, realHoles: 32,
-        plannedRounds: 1, realRounds: 1, barType: '1.8m', meterage: platformSettings?.advance_18m ?? 1.7, realMeterage: platformSettings?.advance_18m ?? 1.7, anfo: 0, tovex: 0, ammorces: 0
-      };
-    });
-
-    const plansImiterEst = shiftPlans.filter(p => p.type === 'minage' && (p.sector || '').toLowerCase() === 'imiter est');
-    const minageImiterEst: ExcelMinage[] = Array.from({ length: Math.max(lengthImiterEst, plansImiterEst.length) }, (_, i) => {
-      const matchingPlan = plansImiterEst[i];
-      if (matchingPlan) {
-        const m = 1 * (matchingPlan.barType === '2.4m' ? (platformSettings?.advance_24m ?? 2.3) : (platformSettings?.advance_18m ?? 1.7));
-        return {
-          sector: 'Imiter Est',
-          chantierId: matchingPlan.chantierId || '',
-          chiefMatricule: '',
-          chiefName: '',
-          minerMatricule: matchingPlan.minerMatricule || '',
-          minerName: matchingPlan.minerName || '',
-          assistantMatricule: matchingPlan.assistantMatricule || '',
-          assistantName: matchingPlan.assistantName || '',
-          gallerySize: matchingPlan.galleryType === '9m2' ? 9 : 12,
-          plannedHoles: matchingPlan.plannedHoles || 32,
-          realHoles: matchingPlan.plannedHoles || 32,
-          plannedRounds: 1,
-          realRounds: 1,
-          barType: matchingPlan.barType || '1.8m',
-          meterage: m,
-          realMeterage: m,
-          anfo: matchingPlan.explosives?.anfo || 50,
-          tovex: matchingPlan.explosives?.tovex || 10,
-          ammorces: matchingPlan.explosives?.ammorces || 12,
-        };
-      }
-      return {
-        sector: 'Imiter Est',
-        chantierId: '',
-        chiefMatricule: '',
-        chiefName: '',
-        minerMatricule: '', minerName: '',
-        assistantMatricule: '', assistantName: '', gallerySize: 12, plannedHoles: 32, realHoles: 32,
-        plannedRounds: 1, realRounds: 1, barType: '1.8m', meterage: platformSettings?.advance_18m ?? 1.7, realMeterage: platformSettings?.advance_18m ?? 1.7, anfo: 0, tovex: 0, ammorces: 0
-      };
-    });
-
-    const minageRows: ExcelMinage[] = [...minageImiter2, ...minageImiter1, ...minageImiterEst];
-
-    let defaultStart = '07:00';
-    let defaultEnd = '14:00';
-    if (postName === 'Poste 1') {
-      defaultStart = '07:00';
-      defaultEnd = '14:00';
-    } else if (postName === 'Poste 2') {
-      defaultStart = '15:00';
-      defaultEnd = '22:00';
-    } else if (postName === 'Poste 3') {
-      defaultStart = '23:00';
-      defaultEnd = '06:00';
-    }
-
-    const plansDebIm2 = shiftPlans.filter(p => p.type === 'deblayage' && (p.sector || '').toLowerCase() === 'imiter 2');
-    const plansDebIm1 = shiftPlans.filter(p => p.type === 'deblayage' && (p.sector || '').toLowerCase() === 'imiter 1');
-    const plansDebImEst = shiftPlans.filter(p => p.type === 'deblayage' && (p.sector || '').toLowerCase() === 'imiter est');
-
-    const debIm2Rows: ExcelDeblayage[] = Array.from({ length: 2 }, (_, i) => {
-      const p = plansDebIm2[i];
-      if (p) {
-        return {
-          sector: 'Imiter 2', chantierId: p.chantierId || '', driverMatricule: p.driverMatricule || '', driverName: p.driverName || '',
-          engineId: p.engineId || '', engineCode: p.engineCode || '', godets: 0, volumeEstimated: 0, gasoil: 0,
-          lubrifiant1: '', lubrifiant1Qty: 0, lubrifiant2: '', lubrifiant2Qty: 0, startTime: defaultStart, endTime: defaultEnd, remarks: ''
-        };
-      }
-      return {
-        sector: 'Imiter 2', chantierId: '', driverMatricule: '', driverName: '', engineId: '', engineCode: '', godets: 0, volumeEstimated: 0, gasoil: 0,
-        lubrifiant1: '', lubrifiant1Qty: 0, lubrifiant2: '', lubrifiant2Qty: 0, startTime: defaultStart, endTime: defaultEnd, remarks: ''
-      };
-    });
-
-    const debIm1Rows: ExcelDeblayage[] = Array.from({ length: 1 }, (_, i) => {
-      const p = plansDebIm1[i];
-      if (p) {
-        return {
-          sector: 'Imiter 1', chantierId: p.chantierId || '', driverMatricule: p.driverMatricule || '', driverName: p.driverName || '',
-          engineId: p.engineId || '', engineCode: p.engineCode || '', godets: 0, volumeEstimated: 0, gasoil: 0,
-          lubrifiant1: '', lubrifiant1Qty: 0, lubrifiant2: '', lubrifiant2Qty: 0, startTime: defaultStart, endTime: defaultEnd, remarks: ''
-        };
-      }
-      return {
-        sector: 'Imiter 1', chantierId: '', driverMatricule: '', driverName: '', engineId: '', engineCode: '', godets: 0, volumeEstimated: 0, gasoil: 0,
-        lubrifiant1: '', lubrifiant1Qty: 0, lubrifiant2: '', lubrifiant2Qty: 0, startTime: defaultStart, endTime: defaultEnd, remarks: ''
-      };
-    });
-
-    const debImEstRows: ExcelDeblayage[] = Array.from({ length: 3 }, (_, i) => {
-      const p = plansDebImEst[i];
-      if (p) {
-        return {
-          sector: 'Imiter Est', chantierId: p.chantierId || '', driverMatricule: p.driverMatricule || '', driverName: p.driverName || '',
-          engineId: p.engineId || '', engineCode: p.engineCode || '', godets: 0, volumeEstimated: 0, gasoil: 0,
-          lubrifiant1: '', lubrifiant1Qty: 0, lubrifiant2: '', lubrifiant2Qty: 0, startTime: defaultStart, endTime: defaultEnd, remarks: ''
-        };
-      }
-      return {
-        sector: 'Imiter Est', chantierId: '', driverMatricule: '', driverName: '', engineId: '', engineCode: '', godets: 0, volumeEstimated: 0, gasoil: 0,
-        lubrifiant1: '', lubrifiant1Qty: 0, lubrifiant2: '', lubrifiant2Qty: 0, startTime: defaultStart, endTime: defaultEnd, remarks: ''
-      };
-    });
-
-    // Lignes spéciales Bure (goulotte / fosse) planifiées dans Imiter Est — ajoutées dynamiquement
-    const bureSpecialRows: ExcelDeblayage[] = plansDebImEst
-      .filter(p => p.chantierId === 'goulotte_BURE' || p.chantierId === 'fosse_BURE')
-      .map(p => ({
-        sector: 'Imiter Est',
-        chantierId: p.chantierId || '',
-        driverMatricule: p.driverMatricule || '',
-        driverName: p.driverName || '',
-        engineId: p.engineId || '',
-        engineCode: p.engineCode || '',
-        godets: 0,
-        volumeEstimated: 0,
-        gasoil: 0,
-        lubrifiant1: '', lubrifiant1Qty: 0,
-        lubrifiant2: '', lubrifiant2Qty: 0,
-        startTime: defaultStart, endTime: defaultEnd,
-        remarks: p.chantierId === 'goulotte_BURE' ? 'Remplissage de la goulotte' : 'Déblayage de la fosse'
-      }));
-
-    const deblayageRows: ExcelDeblayage[] = [...debIm2Rows, ...debIm1Rows, ...debImEstRows, ...bureSpecialRows];
-
-    const extractionRows: ExcelExtraction[] = [
-      {
-        treuilliste: '',
-        equipier1: '',
-        equipier2: '',
-        equipier3: '',
-        equipier4: '',
-        wagonsActual: 40,
-        wagonsTarget: 45,
-        sterileBureImiterEst: 4,
-        startTime: defaultStart === '23:00' ? '00:00' : postName === 'Poste 2' ? '16:00' : '08:00',
-        endTime: defaultStart === '23:00' ? '05:30' : postName === 'Poste 2' ? '21:30' : '13:30'
-      }
-    ];
-
-    const maintenanceRows: ExcelMaintenance[] = Array.from(
-      { length: postName === 'Poste 1' ? 4 : 1 },
-      () => ({ roleLabel: '', agentMatricule: '', agentName: '', engineId: '', engineCode: '', hoursSpent: 6, workDescription: '' })
-    );
-
-    return {
-      minageRows,
-      deblayageRows,
-      extractionRows,
-      maintenanceRows,
-      chiefMatricule,
-      chiefName,
-      secondChiefMatricule,
-      secondChiefName
-    };
-  };
-
   const loadGlobalWorkbook = async (force: boolean = false, isManualClick: boolean = false) => {
+    let localTemplateLoaded = false;
+    let localPlanFoundType: 'exact' | 'yesterday' | 'none' = 'none';
+
     // 1. Check if an exploitable exact plan exists for YESTERDAY (D-1) as today's (selectedDate) production is based on yesterday's plan
     try {
       const parts = selectedDate.split('-');
@@ -1696,6 +1428,7 @@ export const Production: React.FC = () => {
       if (snap.exists()) {
         const docData = snap.data();
         setIsTemplateLoaded(false);
+        localTemplateLoaded = false;
 
         // Load chef checklist for Module 2
         const checklistData = docData?.chefChecklist || null;
@@ -1803,7 +1536,9 @@ export const Production: React.FC = () => {
         if (planSnap.exists()) {
           const planData = planSnap.data();
           setIsTemplateLoaded(true);
+          localTemplateLoaded = true;
           setPlanFoundType('yesterday');
+          localPlanFoundType = 'yesterday';
           setTemplateDateHint(format(new Date(activePlanDateStr + "T12:00:00"), 'dd/MM/yyyy'));
 
           // Post 1
@@ -1900,7 +1635,9 @@ export const Production: React.FC = () => {
           // Both do not exist -> Free Entry
           setNoPlanFound(true);
           setIsTemplateLoaded(false);
+          localTemplateLoaded = false;
           setPlanFoundType('none');
+          localPlanFoundType = 'none';
 
           const default1 = generateSaisieLibreDefaults('Poste 1');
           setP1MinageRows(default1.minage);
@@ -1934,7 +1671,7 @@ export const Production: React.FC = () => {
         }
       }
       // Keep old setTemplateDateHint for backward compatibility state trackers if any
-      if (!isTemplateLoaded && planFoundType === 'none') {
+      if (!localTemplateLoaded && localPlanFoundType === 'none') {
         setTemplateDateHint(format(yesterdayDateObj, 'dd/MM/yyyy'));
       }
     } catch (err) {
@@ -2289,7 +2026,7 @@ export const Production: React.FC = () => {
     if (field === 'chantierId') {
       const foundChan = chantiers.find(c => c.id === value);
       if (foundChan && foundChan.sector) {
-        updatedReel.sectorName = foundChan.sector;
+        updatedReel.sectorGroup = foundChan.sector;
       }
     }
     if (field === 'type') {
@@ -2603,7 +2340,7 @@ export const Production: React.FC = () => {
               const planVol = Number(r.plan?.volumeEstimated) || 0;
               totalDeblayagePlanned += planVol;
 
-              const reelVol = Number(r.reel?.volumeEstimated || r.volumeEstimated) || 0;
+              const reelVol = Number(r.reel?.volumeEstimated ?? r.volumeEstimated ?? 0);
               totalDeblayageRealised += reelVol;
             });
 
@@ -3313,8 +3050,10 @@ export const Production: React.FC = () => {
                           </td>
 
                           {/* Type (Plan) */}
-                          <td className={`p-1 px-1.5 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-100 flex items-center justify-center gap-0.5 select-none min-h-[28px] border-b border-slate-100 ${dataFadeClass}`}>
-                            <Lock className="w-2.5 h-2.5 text-slate-400" /> Plan
+                          <td className={`p-1 px-1.5 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-100 select-none border-b border-slate-100 ${dataFadeClass}`}>
+                            <div className="flex items-center justify-center min-h-[28px]">
+                              <Lock className="w-2.5 h-2.5 text-slate-400" /> Plan
+                            </div>
                           </td>
 
                           {/* Plan Mineur */}
@@ -3404,8 +3143,10 @@ export const Production: React.FC = () => {
                         {/* SECOND ROW: Editable Real Values */}
                         <tr className={`bg-white border-b border-slate-200 transition-colors duration-200 ${isVoleeRatee ? 'border-l-4 border-l-rose-600 font-bold' : ''}`}>
                           {/* Type (Réel) */}
-                          <td className={`p-1 px-1.5 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-50 flex items-center justify-center gap-0.5 select-none min-h-[36px] ${dataFadeClass}`}>
-                            <Pencil className="w-2.5 h-2.5 text-red-700" /> Réel
+                          <td className={`p-1 px-1.5 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-50 select-none ${dataFadeClass}`}>
+                            <div className="flex items-center justify-center min-h-[28px]">
+                              <Pencil className="w-2.5 h-2.5 text-red-700" /> Réel
+                            </div>
                           </td>
 
                           {/* Real Mineur EmployeeCell */}
@@ -3776,8 +3517,10 @@ export const Production: React.FC = () => {
                         <tbody>
                           {/* Plan Row */}
                           <tr className="bg-slate-100 text-slate-500 font-bold border-b border-slate-200">
-                            <td className="p-1.5 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-100 flex items-center justify-center gap-1 select-none">
-                              <Lock className="w-2.5 h-2.5 text-slate-400" /> Plan
+                            <td className="p-1.5 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-100 select-none">
+                              <div className="flex items-center justify-center gap-1">
+                                <Lock className="w-2.5 h-2.5 text-slate-400" /> Plan
+                              </div>
                             </td>
                             <td className="p-1 px-1.5 border-r border-slate-200 font-mono text-[9px]">{plan.minerMatricule || '(Aucun)'}</td>
                             <td className="p-1 px-[9.5px] border-r border-slate-200 font-mono text-[9px]">{plan.assistantMatricule || '(Aucun)'}</td>
@@ -3801,8 +3544,10 @@ export const Production: React.FC = () => {
                           </tr>
                           {/* Real Row */}
                           <tr className="bg-white text-slate-900 font-bold">
-                            <td className="p-1 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-50/50 flex items-center justify-center gap-1 select-none">
-                              <Pencil className="w-2.5 h-2.5 text-red-700" /> Réel
+                            <td className="p-1 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-50/50 select-none">
+                              <div className="flex items-center justify-center gap-1">
+                                <Pencil className="w-2.5 h-2.5 text-red-700" /> Réel
+                              </div>
                             </td>
                             <td className="p-1 border-r border-slate-200">
                               <EmployeeCell
@@ -4159,8 +3904,10 @@ export const Production: React.FC = () => {
                         <tbody>
                           {/* Plan Row */}
                           <tr className="bg-slate-100 text-slate-500 font-bold border-b border-slate-200">
-                            <td className="p-1.5 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-100 flex items-center justify-center gap-1 select-none">
-                              <Lock className="w-2.5 h-2.5 text-slate-400" /> Plan
+                            <td className="p-1.5 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-100 select-none">
+                              <div className="flex items-center justify-center gap-1">
+                                <Lock className="w-2.5 h-2.5 text-slate-400" /> Plan
+                              </div>
                             </td>
                             <td className="p-1 px-1.5 border-r border-slate-200 font-mono text-[9px]" colSpan={2}>
                               {plan.driverMatricule ? `${plan.driverMatricule} - ${plan.driverName || ''}` : '(Aucun)'} 
@@ -4175,8 +3922,10 @@ export const Production: React.FC = () => {
                           </tr>
                           {/* Real Row */}
                           <tr className="bg-white text-slate-900 font-bold">
-                            <td className="p-1 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-50/50 flex items-center justify-center gap-1 select-none">
-                              <Pencil className="w-2.5 h-2.5 text-red-700" /> Réel
+                            <td className="p-1 border-r border-slate-200 text-[8px] font-black uppercase text-center bg-slate-50/50 select-none">
+                              <div className="flex items-center justify-center gap-1">
+                                <Pencil className="w-2.5 h-2.5 text-red-700" /> Réel
+                              </div>
                             </td>
                             <td className="p-1 border-r border-slate-200">
                               <EmployeeCell
@@ -4221,7 +3970,7 @@ export const Production: React.FC = () => {
                               />
                             </td>
                             <td className="p-1 border-r border-slate-200 text-center font-bold font-mono text-emerald-800 bg-slate-50/10">
-                              {row.volumeEstimated.toFixed(1)}
+                              {(row.volumeEstimated ?? 0).toFixed(1)}
                             </td>
                             <td className="p-1 border-r border-slate-200 text-center">
                               <div className="flex items-center gap-0.5 justify-center">
@@ -4276,18 +4025,7 @@ export const Production: React.FC = () => {
                       </table>
                     </div>
 
-                    {/* Fait de rotation - remarks inline */}
-                    <div className="mt-2 bg-slate-50/50 p-1.5 rounded border border-slate-100 flex items-center gap-1">
-                      <span className="text-[8px] font-black uppercase text-slate-500 select-none">Remarques :</span>
-                      <input
-                        type="text"
-                        value={row.remarks || ''}
-                        placeholder="Fait de rotation..."
-                        onChange={e => updateDeblayageCell(postName, idx, 'remarks', e.target.value)}
-                        onKeyDown={handleKeyDown}
-                        className="flex-1 bg-transparent border-none outline-none text-[10px] p-0 font-medium text-slate-800"
-                      />
-                    </div>
+
                   </div>
 
                   {/* Calculations and Deviations */}
@@ -4314,8 +4052,9 @@ export const Production: React.FC = () => {
 
   const unfilledPlannings = allPlanningSheets
     .map(plan => {
-      const planDate = plan.id; // e.g. '2026-06-18' (planned day)
-      // Math: expected production day is planDate + 1 day
+      const rawId = plan.id;
+      const underscoreIdx = rawId.lastIndexOf('_');
+      const planDate = underscoreIdx !== -1 ? rawId.slice(underscoreIdx + 1) : rawId;
       const parts = planDate.split('-');
       if (parts.length !== 3) return null;
       const pDateObj = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12, 0, 0);
@@ -4596,7 +4335,6 @@ export const Production: React.FC = () => {
                                       checklistTovex === 'conforme' &&
                                       checklistSequence === 'conforme';
                 const isLieDetected = totalPlanned > 0 && totalRealised < 0.8 * totalPlanned && isAllConforme;
-                const ratio = totalPlanned > 0 ? (totalRealised / totalPlanned) * 105 : 0; // standard fallback multiplier
 
                 if (!isLieDetected) return null;
 
@@ -5432,9 +5170,9 @@ export const Production: React.FC = () => {
                           ];
 
                           const stats = shiftsList.map(s => {
-                            const godets = s.rows.reduce((sum, r) => sum + (Number(r.reel?.godets || r.godets || 0)), 0);
+                            const godets = s.rows.reduce((sum, r) => sum + (Number(r.reel?.godets ?? r.godets ?? 0)), 0);
                             const godetsPlan = s.rows.reduce((sum, r) => sum + (Number(r.plan?.godets || 0)), 0);
-                            const volume = s.rows.reduce((sum, r) => sum + (Number(r.reel?.volumeEstimated || r.volumeEstimated || 0)), 0);
+                            const volume = s.rows.reduce((sum, r) => sum + (Number(r.reel?.volumeEstimated ?? r.volumeEstimated ?? 0)), 0);
                             const volumePlan = s.rows.reduce((sum, r) => sum + (Number(r.plan?.volumeEstimated || 0)), 0);
                             const rawFillFactor = godets > 0 ? (volume / godets) : 0;
                             const fillFactor = isFinite(rawFillFactor) ? rawFillFactor.toFixed(2) : '0.00';
@@ -5546,7 +5284,6 @@ export const Production: React.FC = () => {
                               <th className="p-2 text-[10px] font-black uppercase w-28 border-r border-slate-200 text-center text-slate-700 bg-emerald-50 text-emerald-950">Boulons Réalisés</th>
                               <th className="p-2 text-[10px] font-black uppercase w-24 border-r border-slate-200 text-center text-slate-700">Grillage Planifié</th>
                               <th className="p-2 text-[10px] font-black uppercase w-24 border-r border-slate-200 text-center text-slate-700 bg-emerald-50 text-emerald-950">Grillage Réalisé</th>
-                              <th className="p-2 text-[10px] font-black uppercase border-r border-slate-200 text-slate-700">Remarques</th>
                               {structureEditMode && <th className="p-2 text-[10px] font-black uppercase text-center w-14 text-slate-700">Action</th>}
                             </tr>
                           </thead>
@@ -5649,16 +5386,7 @@ export const Production: React.FC = () => {
                                     />
                                   </td>
 
-                                  {/* Remarks */}
-                                  <td className="p-2 border-r border-slate-200">
-                                    <input
-                                      type="text"
-                                      placeholder="Présence de failles, roche trop fragile..."
-                                      value={row.remarks || ''}
-                                      onChange={e => updateBoulonnageCell(shiftName, idx, 'remarks', e.target.value)}
-                                      className="w-full border-0 outline-none uppercase bg-transparent text-slate-700"
-                                    />
-                                  </td>
+
 
                                   {/* Action */}
                                   {structureEditMode && (
