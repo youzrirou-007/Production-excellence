@@ -1,0 +1,249 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // True only when the signed-in user actually has a profile document.
+    function userDocExists() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    // Super-administrateur identifié par son e-mail vérifié (même e-mail que dans src/contexts/AuthContext.tsx)
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        (request.auth.token.email == 'Youzrirou@gmail.com' || request.auth.token.email == 'youzrirou@gmail.com');
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Compte VALIDÉ : super-administrateur, ou compte dont un admin a attribué un vrai rôle (donc pas « pending »)
+    // et qui n'est pas désactivé définitivement. Un compte « pending » (nouveau, pas encore validé) n'a accès à AUCUNE donnée.
+    function isApproved() {
+      return isSuperAdmin() || (
+        userDocExists() &&
+        userDoc().role in ['secretary', 'responsible', 'chief', 'direction', 'admin', 'direction_technique'] &&
+        userDoc().get('bannedPermanently', false) != true
+      );
+    }
+
+    function hasRole(roles) {
+      return isSuperAdmin() || (
+        userDocExists() &&
+        getUserRole() in roles &&
+        userDoc().get('bannedPermanently', false) != true
+      );
+    }
+
+    // A modification_request may be updated by any approved user ONLY while it does not change the
+    // decision fields (status/approver/reopen window). Approving or rejecting is admin-only, so a
+    // requester cannot approve their own unlock request and bypass the validation circuit.
+    function canUpdateModRequest() {
+      return hasRole(['admin', 'direction', 'direction_technique']) || (
+        isApproved() &&
+        !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['status', 'approvedBy', 'approvedAt', 'reopenUntil', 'rejectedBy', 'rejectedAt', 'rejectReason'])
+      );
+    }
+
+    match /users/{userId} {
+      // Un compte lit toujours SON profil (pour afficher « en attente » ou « suspendu ») ; les autres profils : comptes validés seulement.
+      allow read: if isSignedIn() && (request.auth.uid == userId || isApproved());
+
+      // Un nouveau compte ne peut se créer qu'avec le rôle « pending » (en attente de validation par un admin).
+      // Le super-administrateur (e-mail vérifié) peut se créer directement en 'admin'.
+      // Sans cette condition, n'importe qui pourrait écrire role: 'admin' directement dans la base.
+      allow create: if isSignedIn() && request.auth.uid == userId
+        && (request.resource.data.role == 'pending' || isSuperAdmin());
+
+      // Admin / direction technique : modification libre (validation des comptes, rôles, suspensions, mode focus).
+      // Un utilisateur ordinaire peut modifier son propre profil SAUF le rôle, les sites, le mode focus et la suspension
+      // (sinon un compte en attente s'attribuerait un rôle, ou un compte suspendu lèverait lui-même sa suspension).
+      allow update: if isSignedIn() && (
+        hasRole(['admin', 'direction_technique']) ||
+        (
+          request.auth.uid == userId &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'siteIds', 'isUnderFocus', 'bannedUntil', 'bannedPermanently', 'banReason'])
+        )
+      );
+
+      allow delete: if hasRole(['admin', 'direction_technique']);
+    }
+
+    match /sites/{siteId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin']);
+    }
+
+    match /chantiers/{chantierId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief']);
+    }
+
+    match /personnel/{personnelId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction']);
+    }
+
+    match /user_presence/{userId} {
+      allow read: if isApproved();
+      allow write: if isApproved() && request.auth.uid == userId;
+    }
+
+    match /engines/{engineId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief']);
+    }
+
+    match /daily_planning_sheets/{sheetId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+
+      match /modification_requests/{requestId} {
+        allow read: if isApproved();
+        allow create: if isApproved();
+        allow update: if canUpdateModRequest();
+        allow delete: if hasRole(['admin', 'direction', 'direction_technique']);
+      }
+    }
+
+    match /planning/{planId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+    }
+
+    match /deleted_plannings_log/{logId} {
+      allow read: if isApproved();
+      allow create: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+      allow update, delete: if false;
+    }
+
+    match /production/{prodId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+    }
+
+    match /production_history/{histId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+    }
+
+    match /non_realisation_explanations/{expId} {
+      allow read: if isApproved();
+      allow create: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+      allow update, delete: if hasRole(['admin', 'direction', 'chief']);
+    }
+
+    // Security incidents (intrusion attempts). Any signed-in user can CREATE an incident — even a
+    // pending or malicious one — so the attempt that denounces them is always recorded. Reading is
+    // restricted to admin/direction; incidents are immutable evidence (no update, no delete).
+    match /security_incidents/{incidentId} {
+      allow read: if hasRole(['admin', 'direction', 'direction_technique']);
+      allow create: if isSignedIn();
+      allow update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if hasRole(['admin', 'direction']);
+      allow create: if isApproved();
+      allow update, delete: if false;
+    }
+
+    match /platform_settings/{docId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin']);
+    }
+
+    match /system_messages/{messageId} {
+      allow read: if isApproved();
+      allow create: if hasRole(['admin', 'direction']);
+      // The sender or an admin/direction may edit anything. Any other approved user may update ONLY
+      // the interaction fields (read receipts, comments, archive flag, lifecycle status) — never the
+      // title/body/targeting of someone else's directive.
+      allow update: if hasRole(['admin', 'direction']) ||
+        (isApproved() && resource.data.senderEmail == request.auth.token.email) ||
+        (isApproved() &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['reads', 'comments', 'archivedBy', 'status']));
+      allow delete: if hasRole(['admin', 'direction']);
+    }
+
+    match /attachements/{attachementId} {
+      allow read: if hasRole(['admin', 'direction', 'direction_technique']);
+      allow create, update: if hasRole(['admin', 'direction_technique']);
+      allow delete: if hasRole(['admin']);
+    }
+
+    match /rotations_drafts/{draftId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+    }
+
+    match /rotations_history/{historyId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+    }
+
+    match /maintenance/{maintenanceId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief']);
+    }
+
+    match /modification_requests/{requestId} {
+      allow read: if isApproved();
+      allow create: if isApproved();
+      allow update: if canUpdateModRequest();
+      allow delete: if hasRole(['admin', 'direction', 'direction_technique']);
+    }
+
+    // Requêtes de groupe : `collectionGroup(db, 'modification_requests')` (utilisée par Layout.tsx et Admin.tsx)
+    // n'est autorisée que par une règle récursive. Lecture seule : les écritures restent régies par les règles ci-dessus.
+    match /{path=**}/modification_requests/{requestId} {
+      allow read: if isApproved();
+    }
+
+    match /stocks/{stockId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief']);
+    }
+
+    match /settings/{settingId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin']);
+    }
+
+    match /logs/{logId} {
+      allow read: if hasRole(['admin', 'direction']);
+      allow create: if isApproved();
+      allow update, delete: if false;
+    }
+
+    match /failed_blasts/{blastId} {
+      allow read: if isApproved();
+      allow create: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+      allow update: if hasRole(['admin', 'direction']);
+      allow delete: if hasRole(['admin']);
+    }
+
+    match /failed_blast_causes/{causeId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'chief', 'responsible', 'secretary']);
+    }
+
+    match /banned_ips/{ip} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction_technique']);
+    }
+
+  }
+}
