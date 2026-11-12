@@ -1,0 +1,33 @@
+Je veux remplacer UNIQUEMENT : (1) l'icône de mon application PWA (celle qui s'affiche sur le bureau et le téléphone quand l'app est installée), (2) le favicon de l'onglet du navigateur, et (3) le nom de l'application affiché sur les téléphones et ordinateurs une fois installée. Le nom doit être exactement : HydroMines Production (nom court : Production). Ne modifie rien d'autre : design, logique, couleurs de l'interface, textes à l'intérieur de l'app.
+
+Fichiers joints, à placer TELS QUELS dans public/icons/ (ne pas les redessiner, redimensionner, convertir ni régénérer) :
+icon-192.png, icon-512.png, icon-maskable-192.png, icon-maskable-512.png, icon-monochrome-512.png, apple-touch-icon.png, favicon.svg, favicon.ico, favicon-16.png, favicon-32.png, favicon-48.png
+
+À faire :
+
+1. Manifest (manifest.json ou manifest.webmanifest, garde son nom) : mets "name": "HydroMines Production" et "short_name": "Production", remplace le tableau "icons" par celui-ci, et garde tout le reste du manifest :
+"icons": [
+  {"src":"/icons/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+  {"src":"/icons/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+  {"src":"/icons/icon-maskable-192.png","sizes":"192x192","type":"image/png","purpose":"maskable"},
+  {"src":"/icons/icon-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"},
+  {"src":"/icons/icon-monochrome-512.png","sizes":"512x512","type":"image/png","purpose":"monochrome"}
+]
+
+2. Dans le <head> de index.html : supprime toutes les anciennes balises <link rel="icon">, <link rel="shortcut icon">, <link rel="apple-touch-icon"> ainsi que les anciennes balises <meta name="application-name"> et <meta name="apple-mobile-web-app-title">, puis mets exactement :
+<meta name="application-name" content="HydroMines Production">
+<meta name="apple-mobile-web-app-title" content="Production">
+<link rel="icon" href="/icons/favicon.svg?v=2" type="image/svg+xml">
+<link rel="icon" href="/icons/favicon.ico?v=2" sizes="48x48">
+<link rel="icon" href="/icons/favicon-32.png?v=2" sizes="32x32" type="image/png">
+<link rel="icon" href="/icons/favicon-16.png?v=2" sizes="16x16" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=2">
+Vérifie aussi que <link rel="manifest"> est bien présent. Ne change pas la balise <title> de la page.
+
+3. Supprime les anciens fichiers d'icône devenus inutiles et toute référence à l'ancienne icône (anciens fichiers dans public/, icônes en base64 ou data URI dans le manifest ou index.html).
+
+4. S'il existe un service worker qui met des fichiers en cache, change le nom ou la version du cache pour que les nouvelles icônes et le nouveau manifest remplacent les anciens.
+
+5. À la fin, vérifie que chaque fichier cité existe dans public/icons/, qu'aucune référence à l'ancienne icône ne reste, et que le nom "HydroMines Production" figure bien dans le manifest (name et short_name) et dans les balises meta. Donne-moi la liste des fichiers modifiés.
+
+Important : si tu ne peux pas utiliser directement les fichiers joints, dis-le-moi au lieu de générer ou d'inventer une autre icône. Je les ajouterai moi-même dans public/icons/.
