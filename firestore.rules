@@ -1,0 +1,347 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // True only when the signed-in user actually has a profile document.
+    function userDocExists() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    // Super-administrateur identifié par son e-mail vérifié (même e-mail que dans src/contexts/AuthContext.tsx)
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        (request.auth.token.email == 'Youzrirou@gmail.com' || request.auth.token.email == 'youzrirou@gmail.com');
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Compte suspendu : désactivé définitivement, ou suspendu 24 h / 48 h. La fin de suspension est lue
+    // dans `bannedUntilTs` (vrai horodatage posé par la page Configuration) et comparée à l'heure serveur.
+    function isSuspended() {
+      return userDoc().get('bannedPermanently', false) == true ||
+        (userDoc().get('bannedUntilTs', null) != null && userDoc().bannedUntilTs > request.time);
+    }
+
+    // Compte VALIDÉ : super-administrateur, ou compte dont un admin a attribué un vrai rôle (donc pas « pending »)
+    // et qui n'est pas suspendu. Un compte « pending » (nouveau, pas encore validé) n'a accès à AUCUNE donnée.
+    function isApproved() {
+      return isSuperAdmin() || (
+        userDocExists() &&
+        userDoc().role in ['secretary', 'responsible', 'direction', 'admin'] &&
+        !isSuspended()
+      );
+    }
+
+    function hasRole(roles) {
+      return isSuperAdmin() || (
+        userDocExists() &&
+        getUserRole() in roles &&
+        !isSuspended()
+      );
+    }
+
+    // Fenêtre libre terrain (heures) réglable depuis Administration → Paramètres (settings/platform.freeWindowHours).
+    // Repli à 48 h si le réglage n'existe pas. int() car duration.value attend un magnitude entier.
+    function freeWindowHours() {
+      return exists(/databases/$(database)/documents/settings/platform)
+        ? int(get(/databases/$(database)/documents/settings/platform).data.get('freeWindowHours', 48))
+        : 48;
+    }
+
+    // A modification_request may be updated by any approved user ONLY while it does not change the
+    // decision fields (status/approver/reopen window). Approving or rejecting is admin-only, so a
+    // requester cannot approve their own unlock request and bypass the validation circuit.
+    function canUpdateModRequest() {
+      return hasRole(['admin', 'direction']) || (
+        isApproved() &&
+        !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['status', 'approvedBy', 'approvedAt', 'reopenUntil', 'rejectedBy', 'rejectedAt', 'rejectReason'])
+      );
+    }
+
+    match /users/{userId} {
+      // Un compte lit toujours SON profil (pour afficher « en attente » ou « suspendu ») ; les autres profils : comptes validés seulement.
+      allow read: if isSignedIn() && (request.auth.uid == userId || isApproved());
+
+      // Un nouveau compte ne peut se créer qu'avec le rôle « pending » (en attente de validation par un admin).
+      // Le super-administrateur (e-mail vérifié) peut se créer directement en 'admin'.
+      // Sans cette condition, n'importe qui pourrait écrire role: 'admin' directement dans la base.
+      allow create: if isSignedIn() && request.auth.uid == userId
+        && (request.resource.data.role == 'pending' || isSuperAdmin());
+
+      // Superadmin : modification libre. Direction : validation des comptes, rôles, suspensions — mais JAMAIS sur un compte
+      // Superadministrateur et sans pouvoir attribuer ce rôle (sinon la Direction pourrait s'auto-promouvoir).
+      // Un utilisateur ordinaire peut modifier son propre profil SAUF le rôle, les sites et la suspension
+      // (sinon un compte en attente s'attribuerait un rôle, ou un compte suspendu lèverait lui-même sa suspension).
+      allow update: if isSignedIn() && (
+        hasRole(['admin']) ||
+        (
+          hasRole(['direction']) &&
+          request.resource.data.get('role', '') != 'admin' &&
+          resource.data.get('role', '') != 'admin'
+        ) ||
+        (
+          request.auth.uid == userId &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'siteIds', 'isUnderFocus', 'bannedUntil', 'bannedUntilTs', 'bannedPermanently', 'banReason'])
+        )
+      );
+
+      allow delete: if hasRole(['admin']) || (hasRole(['direction']) && resource.data.get('role', '') != 'admin');
+    }
+
+    match /sites/{siteId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin']);
+    }
+
+    match /chantiers/{chantierId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+    }
+
+    match /personnel/{personnelId} {
+      allow read: if isApproved();
+      // Décision Superadmin : l'onglet Effectifs (Administration) est ouvert en écriture au secrétaire et au
+      // responsable de chantier, en plus de la Direction et du Superadmin. Ils peuvent donc créer, modifier et
+      // supprimer une fiche de personnel (la rotation, qui ne touchait que currentPost, est couverte par ce write).
+      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+    }
+
+    match /user_presence/{userId} {
+      allow read: if isApproved();
+      allow write: if isApproved() && request.auth.uid == userId;
+    }
+
+    match /engines/{engineId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction']);
+    }
+
+    match /daily_planning_sheets/{sheetId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+
+      match /modification_requests/{requestId} {
+        allow read: if isApproved();
+        allow create: if isApproved();
+        allow update: if canUpdateModRequest();
+        allow delete: if hasRole(['admin', 'direction']);
+      }
+    }
+
+    match /planning/{planId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+    }
+
+    match /deleted_plannings_log/{logId} {
+      allow read: if isApproved();
+      allow create: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      allow update, delete: if false;
+    }
+
+    // Statut d'un poste du registre (chaîne vide si absent).
+    function posteStatus(d, posteKey) {
+      return d.get('postes', {}).get(posteKey, {}).get('status', '');
+    }
+
+    // Registre RÉELLEMENT scellé : statut « scelle » (ou absent = ancien registre) et aucun poste « brouillon » ou
+    // « planifie » (le modèle créé par l'export du planning est marqué « scelle » mais ses postes sont « planifie »).
+    function isRealSealed(d) {
+      return d.get('status', 'scelle') == 'scelle' &&
+        !(posteStatus(d, 'poste1') in ['planifie', 'brouillon']) &&
+        !(posteStatus(d, 'poste2') in ['planifie', 'brouillon']) &&
+        !(posteStatus(d, 'poste3') in ['planifie', 'brouillon']);
+    }
+
+    // Le terrain peut desceller lui-même pendant 48 h après le PREMIER scellement (heure serveur), comptées depuis
+    // le document write-once `production_seals/{registre}`. Un registre sans ce document (scellé avant cette règle)
+    // n'a pas de fenêtre : seul un décideur le descelle (demande approuvée par la Direction).
+    function withinFreeUnsealWindow(prodId) {
+      return exists(/databases/$(database)/documents/production_seals/$(prodId)) &&
+        get(/databases/$(database)/documents/production_seals/$(prodId)).data.firstSealedAtTs + duration.value(freeWindowHours(), 'h') > request.time;
+    }
+
+    // Registre de production. Une fois scellé, seuls Direction et Superadmin peuvent le modifier ; le terrain
+    // peut seulement le repasser en « brouillon » (descellement) pendant la fenêtre de 48 h. Aucune suppression côté terrain.
+    match /production/{prodId} {
+      allow read: if isApproved();
+      allow create: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      allow update: if hasRole(['admin', 'direction']) || (
+        hasRole(['responsible', 'secretary']) && (
+          !isRealSealed(resource.data) ||
+          (request.resource.data.get('status', '') == 'brouillon' && withinFreeUnsealWindow(prodId))
+        )
+      );
+      allow delete: if hasRole(['admin', 'direction']);
+    }
+
+    // Date du PREMIER scellement d'un registre (heure serveur). Création seule, jamais modifiée ni supprimée :
+    // c'est le point de départ de la fenêtre de descellement libre de 48 h.
+    match /production_seals/{sealId} {
+      allow read: if isApproved();
+      allow create: if hasRole(['admin', 'direction', 'responsible', 'secretary'])
+        && request.resource.data.firstSealedAtTs == request.time;
+      allow update, delete: if false;
+    }
+
+    match /non_realisation_explanations/{expId} {
+      allow read: if isApproved();
+      allow create, update: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      allow delete: if hasRole(['admin', 'direction']);
+    }
+
+    // Security incidents (intrusion attempts). Any signed-in user can CREATE an incident — even a
+    // pending or malicious one — so the attempt that denounces them is always recorded. Reading is
+    // restricted to admin/direction; incidents are immutable evidence (no update, no delete).
+    match /security_incidents/{incidentId} {
+      allow read: if hasRole(['admin', 'direction']);
+      allow create: if isSignedIn();
+      allow update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if hasRole(['admin', 'direction']);
+      allow create: if isApproved();
+      allow update, delete: if false;
+    }
+
+    match /platform_settings/{docId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin']);
+    }
+
+    match /system_messages/{messageId} {
+      allow read: if isApproved();
+      // Direction / Superadmin diffusent librement. Secrétaire et Responsable de chantier écrivent en leur nom
+      // (senderEmail = leur e-mail vérifié) et jamais à « Tous » : la diffusion générale reste à la Direction.
+      allow create: if hasRole(['admin', 'direction']) || (
+        hasRole(['responsible', 'secretary']) &&
+        request.resource.data.get('senderEmail', '') == request.auth.token.email &&
+        request.resource.data.get('targetRole', 'all') != 'all'
+      );
+      // The sender or an admin/direction may edit anything. Any other approved user may update ONLY
+      // the interaction fields (read receipts, comments, archive flag, lifecycle status) — never the
+      // title/body/targeting of someone else's directive — and, within `reads`, ONLY their OWN receipt
+      // (key = lower-cased e-mail with « . » replaced by « _ »), so nobody can write a reply in a colleague's name.
+      allow update: if hasRole(['admin', 'direction']) ||
+        (isApproved() && resource.data.senderEmail == request.auth.token.email) ||
+        (isApproved() &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['reads', 'comments', 'archivedBy', 'status']) &&
+          request.resource.data.get('reads', {}).diff(resource.data.get('reads', {})).affectedKeys()
+            .hasOnly([request.auth.token.email.lower().replace('.', '_')]));
+      allow delete: if hasRole(['admin', 'direction']);
+    }
+
+    match /attachements/{attachementId} {
+      allow read: if hasRole(['admin', 'direction']);
+      allow create, update: if hasRole(['admin', 'direction']);
+      allow delete: if hasRole(['admin']);
+    }
+
+    match /rotations_drafts/{draftId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+    }
+
+    match /rotations_history/{historyId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+    }
+
+    match /maintenance/{maintenanceId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction']);
+    }
+
+    match /modification_requests/{requestId} {
+      allow read: if isApproved();
+      allow create: if isApproved();
+      allow update: if canUpdateModRequest();
+      allow delete: if hasRole(['admin', 'direction']);
+    }
+
+    // Requêtes de groupe : `collectionGroup(db, 'modification_requests')` (utilisée par Layout.tsx et Admin.tsx)
+    // n'est autorisée que par une règle récursive. Lecture seule : les écritures restent régies par les règles ci-dessus.
+    match /{path=**}/modification_requests/{requestId} {
+      allow read: if isApproved();
+    }
+
+    match /stocks/{stockId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin', 'direction']);
+    }
+
+    match /settings/{settingId} {
+      allow read: if isApproved();
+      allow write: if hasRole(['admin']);
+    }
+
+    match /logs/{logId} {
+      allow read: if hasRole(['admin', 'direction']);
+      allow create: if isApproved();
+      allow update, delete: if false;
+    }
+
+    match /failed_blasts/{blastId} {
+      allow read: if isApproved();
+      // Les tirs ratés se déclarent dans Production : cette collection ne reçoit plus de nouvelle saisie.
+      // Seul le Superadmin écrit encore ici (anciennes déclarations conservées pour l'historique).
+      allow create, update: if hasRole(['admin']);
+      // Suppression : Direction / Superadmin à tout moment ; Secrétaire / Responsable seulement dans les
+      // 48 h qui suivent la création (horodatage posé par le serveur). Au-delà : demande d'approbation.
+      allow delete: if hasRole(['admin', 'direction']) || (
+        hasRole(['responsible', 'secretary']) &&
+        resource.data.get('createdAtTs', null) != null &&
+        request.time < resource.data.createdAtTs + duration.value(freeWindowHours(), 'h')
+      );
+    }
+
+    // Horloge serveur : chaque utilisateur écrit uniquement son propre document, avec l'heure serveur,
+    // pour mesurer l'écart entre son PC et le serveur. Aucune donnée métier.
+    match /server_clock/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['t'])
+        && request.resource.data.t == request.time;
+    }
+
+    // Demandes d'approbation (suppression d'un tir raté > 48 h, réouverture d'un mois clôturé).
+    // Le terrain crée et lit SES demandes ; seuls Direction et Superadmin décident.
+    match /approval_requests/{requestId} {
+      allow read: if hasRole(['admin', 'direction']) ||
+        (isApproved() && resource.data.requestedByUid == request.auth.uid);
+      allow create: if hasRole(['admin', 'direction', 'responsible', 'secretary'])
+        && request.resource.data.requestedByUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.type in ['delete_failed_blast', 'reopen_month', 'unseal_register'];
+      allow update: if hasRole(['admin', 'direction']);
+      allow delete: if false;
+    }
+
+    // Clôtures mensuelles : le terrain peut CLÔTURER un mois (ajout d'une clé) mais jamais en modifier
+    // ni en rouvrir un (réouverture = Direction / Superadmin, après approbation).
+    match /settings/closures {
+      allow create: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      allow update: if hasRole(['admin', 'direction']) || (
+        hasRole(['responsible', 'secretary']) &&
+        request.resource.data.diff(resource.data).changedKeys().size() == 0 &&
+        request.resource.data.diff(resource.data).removedKeys().size() == 0
+      );
+    }
+
+  }
+}

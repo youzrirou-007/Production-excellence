@@ -1,0 +1,217 @@
+import { normalizeBarType, type YieldBarType } from './yieldClassification';
+import { plannedMeterageOf, productionDateForPlanningId, type AdvanceSettings } from './plannedMeterage';
+import { docDateOf } from './wagonsTarget';
+
+/**
+ * MÉTRAGE RÉEL CUMULÉ D'UN CHANTIER — source unique.
+ *
+ * C'est la somme des métrages réels de toutes les volées réalisées du chantier, lus dans les registres
+ * journaliers (collection `production`). Les volées marquées « ratées » (`volee_ratee`) valent 0 m.
+ *
+ * ATTENTION : ne JAMAIS utiliser le champ manuel `currentMeterage` du document `chantiers` pour afficher un avancement :
+ * personne ne le met à jour, il est donc toujours périmé.
+ *
+ * Le rapprochement ligne ↔ chantier est identique à celui de la page Chantiers (identifiant, avec repli sur le nom
+ * pour les anciennes lignes), pour que toutes les pages affichent exactement le même cumul.
+ *
+ * PLUSIEURS CHANTIERS PEUVENT PORTER LE MÊME NOM (ex. « 1143 » en 2026, puis de nouveau plus tard) : chaque chantier est un
+ * document distinct avec sa période (date de début → date de clôture). Le rattachement se fait d'abord par identifiant ;
+ * le repli sur le nom n'est utilisé que pour les anciennes lignes sans identifiant, et, si le nom est partagé, uniquement
+ * pour le chantier dont la période contient la date de la ligne.
+ */
+export interface ChantierPeriodLike {
+  id: string;
+  name?: string;
+  createdAt?: string;
+  startDate?: string;
+  closedAt?: string | null;
+}
+
+const normName = (n?: string) => (n || '').toUpperCase().trim();
+
+export const chantierStartDate = (c: ChantierPeriodLike): string =>
+  c.startDate || (c.createdAt ? c.createdAt.substring(0, 10) : '');
+
+export const chantierEndDate = (c: ChantierPeriodLike): string =>
+  c.closedAt ? c.closedAt.substring(0, 10) : '9999-12-31';
+
+/**
+ * Le repli « par nom » est-il autorisé pour cette ligne ?
+ * - Si la ligne porte l'identifiant d'un AUTRE chantier existant : jamais.
+ * - Si le nom est unique sur le site : oui (comportement historique).
+ * - Si le nom est partagé : seulement si la date de la ligne est dans la période de ce chantier.
+ */
+export const isNameFallbackAllowed = (
+  chantier: ChantierPeriodLike | undefined,
+  allChantiers: ChantierPeriodLike[] | undefined,
+  rowDate: string,
+  rowChantierId?: string
+): boolean => {
+  if (!chantier) return false;
+  const all = allChantiers || [];
+  if (rowChantierId && rowChantierId !== chantier.id && all.some(o => o.id === rowChantierId)) return false;
+  const shared = all.some(o => o.id !== chantier.id && normName(o.name) === normName(chantier.name));
+  if (!shared) return true;
+  const d = (rowDate || '').substring(0, 10);
+  if (!d) return false;
+  const start = chantierStartDate(chantier);
+  return (!start || d >= start) && d <= chantierEndDate(chantier);
+};
+
+/**
+ * Une ligne (de production ou de planning) appartient-elle à ce chantier ?
+ * Règle UNIQUE de rattachement, partagée par la page Chantiers, les registres et l'Analyse :
+ * identifiant d'abord ; repli sur le nom (ligne ancienne sans identifiant) seulement si `isNameFallbackAllowed`.
+ */
+export const rowMatchesChantier = (
+  chantier: ChantierPeriodLike,
+  allChantiers: ChantierPeriodLike[] | undefined,
+  rowChantierId: string | undefined,
+  rowChantierNames: Array<string | undefined>,
+  rowDate: string
+): boolean => {
+  const cName = chantier.name;
+  return (
+    rowChantierId === chantier.id ||
+    !!(cName && (rowChantierId === cName || rowChantierNames.some(n => n === cName)) &&
+      (!allChantiers || isNameFallbackAllowed(chantier, allChantiers, rowDate, rowChantierId)))
+  );
+};
+
+/**
+ * Chantier auquel appartient une ligne : identifiant d'abord, puis repli sur le nom (anciennes lignes), même règle que partout.
+ * Renvoie `undefined` si la ligne n'appartient à aucun chantier connu.
+ */
+export const findChantierForRow = <T extends ChantierPeriodLike>(
+  chantiers: T[],
+  rowChantierId: string | undefined,
+  rowChantierNames: Array<string | undefined>,
+  rowDate: string
+): T | undefined => {
+  const direct = rowChantierId ? chantiers.find(c => c.id === rowChantierId) : undefined;
+  if (direct) return direct;
+  if (!rowChantierId && rowChantierNames.every(n => !n)) return undefined;
+  return chantiers.find(c => rowMatchesChantier(c, chantiers, rowChantierId, rowChantierNames, rowDate));
+};
+
+export const computeChantierRealMeterage = (
+  productionDocs: any[],
+  chantier: { id: string; name?: string; createdAt?: string; startDate?: string; closedAt?: string | null },
+  allChantiers?: ChantierPeriodLike[]
+): number => {
+  let total = 0;
+  (productionDocs || []).forEach(prodDoc => {
+    const postes = prodDoc?.postes || {};
+    const prodDate: string = prodDoc?.date || prodDoc?.id?.split('_')?.[1] || '';
+    ['poste1', 'poste2', 'poste3'].forEach(postKey => {
+      (postes[postKey]?.minage || []).forEach((row: any) => {
+        const reel = row.reel || row;
+        const plan = row.plan || {};
+        const rowChantierId = row.chantierId || reel.chantierId || plan.chantierId;
+        if (!rowMatchesChantier(chantier, allChantiers, rowChantierId, [row.chantierName, reel.chantierName], prodDate)) return;
+        if (reel.volee_ratee === true) return;
+        total += Number(reel.realMeterage !== undefined ? reel.realMeterage : (row.realMeterage || row.meterage || 0)) || 0;
+      });
+    });
+  });
+  return total;
+};
+
+const POSTE_KEYS_ALL = ['poste1', 'poste2', 'poste3'] as const;
+
+/**
+ * Lecture UNIQUE d'une ligne de minage d'un registre scellé (mêmes règles que la page Chantiers) :
+ * - une volée ratée (V.R) vaut 0 m et 0 volée ;
+ * - une volée réalisée (métrage > 0) compte au moins 1 volée ;
+ * - la barre vient du réel, puis de la ligne / du plan, puis du métrage (≥ 2,0 m → 2,4 m).
+ */
+export const rowReal = (row: any) => {
+  const reel = row?.reel || row || {};
+  const plan = row?.plan || {};
+  const isRatee = reel.volee_ratee === true;
+  const rawMeters = Number(reel.realMeterage !== undefined ? reel.realMeterage : (row?.realMeterage || row?.meterage || 0)) || 0;
+  const meters = isRatee ? 0 : rawMeters;
+  const rounds = (isRatee || rawMeters <= 0)
+    ? 0
+    : (Number(reel.realRounds !== undefined ? reel.realRounds : (row?.realRounds || row?.plannedRounds || 1)) || 1);
+  const bar: YieldBarType = normalizeBarType(reel.barType || row?.barType || plan.barType || (meters >= 2.0 ? '2.4m' : '1.8m'));
+  return {
+    reel,
+    plan,
+    isRatee,
+    meters,
+    rounds,
+    bar,
+    anfo: Number(reel.anfo !== undefined ? reel.anfo : (row?.anfo || 0)) || 0,
+    tovex: Number(reel.tovex !== undefined ? reel.tovex : (row?.tovex || 0)) || 0,
+    chantierId: (row?.chantierId || reel.chantierId || plan.chantierId) as string | undefined,
+    chantierNames: [row?.chantierName, reel.chantierName] as Array<string | undefined>
+  };
+};
+
+export interface ChantierPlanVsReal {
+  /** Métrage prévu (planning de la veille) sur les jours pris en compte. */
+  planned: number;
+  /** Métrage réalisé LES MÊMES jours (jamais de comparaison avec des jours sans planning pour ce chantier). */
+  realOnPlannedDays: number;
+}
+
+/**
+ * Prévu vs réalisé par chantier, sur les mêmes jours planifiés.
+ * Un jour compte seulement si son registre est scellé OU s'il est déjà passé (`todayStr` exclu) :
+ * un planning à venir n'est jamais un retard, et un jour passé planifié sans registre scellé = prévu non réalisé.
+ * Le planning du jour D est enregistré sous D-1.
+ */
+export const computeChantierPlanVsReal = (
+  chantiers: ChantierPeriodLike[],
+  sealedDocs: any[],
+  planningSheets: any[],
+  advances: AdvanceSettings | null | undefined,
+  todayStr: string
+): Record<string, ChantierPlanVsReal> => {
+  const out: Record<string, ChantierPlanVsReal> = {};
+  const sealedDates = new Set<string>();
+  const realByChantierDate = new Map<string, number>();
+
+  (sealedDocs || []).forEach(doc => {
+    const date = docDateOf(doc) || String(doc?.id || '');
+    sealedDates.add(date);
+    POSTE_KEYS_ALL.forEach(pKey => {
+      (doc?.postes?.[pKey]?.minage || []).forEach((row: any) => {
+        const r = rowReal(row);
+        if (r.meters <= 0) return;
+        const c = findChantierForRow(chantiers, r.chantierId, r.chantierNames, date);
+        if (!c) return;
+        const key = c.id + '|' + date;
+        realByChantierDate.set(key, (realByChantierDate.get(key) || 0) + r.meters);
+      });
+    });
+  });
+
+  const plannedDates = new Map<string, Set<string>>();
+  (planningSheets || []).forEach(sheet => {
+    if (!sheet?.id) return;
+    const prodDate = productionDateForPlanningId(sheet.id);
+    if (!sealedDates.has(prodDate) && prodDate >= todayStr) return;
+    POSTE_KEYS_ALL.forEach(pKey => {
+      (sheet.postes?.[pKey]?.minage || []).forEach((row: any) => {
+        const p = row.plan || row;
+        const c = findChantierForRow(chantiers, p.chantierId, [p.chantierName], prodDate);
+        if (!c) return;
+        const meters = plannedMeterageOf(p, advances);
+        if (meters <= 0) return;
+        if (!out[c.id]) out[c.id] = { planned: 0, realOnPlannedDays: 0 };
+        out[c.id].planned += meters;
+        if (!plannedDates.has(c.id)) plannedDates.set(c.id, new Set<string>());
+        plannedDates.get(c.id)!.add(prodDate);
+      });
+    });
+  });
+
+  Object.keys(out).forEach(cid => {
+    let real = 0;
+    plannedDates.get(cid)?.forEach(d => { real += realByChantierDate.get(cid + '|' + d) || 0; });
+    out[cid].realOnPlannedDays = real;
+  });
+  return out;
+};
