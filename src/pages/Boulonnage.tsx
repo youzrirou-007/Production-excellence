@@ -1,11 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  collection,
-  doc,
-  query,
-  where,
-  onSnapshot
-} from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useSite } from '../contexts/SiteContext';
 import {
@@ -23,8 +17,12 @@ import {
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
-import { getMonthPeriod, previousMonthKey, ClosuresMap } from '../lib/closurePeriods';
+import { getMonthPeriod, previousMonthKey, monthKeyForDate, ClosuresMap } from '../lib/closurePeriods';
+import { RED_BELOW_PCT } from '../lib/operationalAlerts';
+import { getReportSiteName } from '../lib/reportBranding';
 import { fmtNum } from '../lib/formatNumber';
+import { ANNEX_TYPES, readAnnexType } from '../lib/operationTypes';
+import { addAnnexRow, emptyAnnexTotals } from '../lib/annexReport';
 import { serverTodayStr } from '../lib/serverClock';
 import { isSealedRegister } from '../lib/registerStatus';
 import { fmtDateFr, BoulonnageLine, ChantierInfoMap, PostLabel } from '../lib/boulonnageReport';
@@ -39,7 +37,7 @@ interface ExcelBoulonnage {
   minerName: string;
   assistantMatricule: string;
   assistantName: string;
-  type: 'Boulonnage' | 'Soutenement';
+  type: string;
   plannedBolts: number;
   realBolts: number;
   hasGrillage: boolean;
@@ -83,14 +81,36 @@ const monthLabelFr = (monthKey: string): string => {
 };
 const NO_CHANTIER = '__sans_chantier__';
 const normMatricule = (m?: string): string => String(m ?? '').trim().toUpperCase();
-// Boulons et m² de grillage : toujours des nombres ENTIERS ≥ 0 (une ancienne saisie décimale est arrondie fiche par fiche)
+// Boulons : nombres ENTIERS ≥ 0. Grillage : m² au DIXIÈME ≥ 0 (le fichier SMI a des surfaces comme 1,3 m²).
 const whole = (v: unknown): number => Math.max(0, Math.round(Number(v) || 0));
+const m2 = (v: unknown): number => Math.max(0, Math.round((Number(v) || 0) * 10) / 10);
+const r1 = (n: number): number => Math.round(n * 10) / 10; // somme de m² sans décimale parasite
+// Type exécuté : le réalisé prime, puis le prévu (même règle dans la synthèse et dans le registre)
+const typeOf = (row: any): string => readAnnexType({ type: row?.reel?.type || row?.plan?.type }, [...ANNEX_TYPES, String(row?.reel?.type || row?.plan?.type || '')]);
+const isBoltRow = (row: any): boolean => { const t = typeOf(row); return t === 'Boulonnage' || t === 'Soutènement'; };
+// Règle de couleur des taux de la plateforme : ≥ 100 % vert, ≥ 80 % ambre, sinon rouge
+const rateBadge = (pct: number | null) =>
+  pct === null ? 'bg-slate-100 text-slate-500' : pct >= 100 ? 'bg-emerald-100 text-emerald-800' : pct >= RED_BELOW_PCT ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800';
+/**
+ * Personne d'une fiche : celle inscrite au RÉALISÉ. Le prévu ne sert que si le réalisé n'indique personne ET que du
+ * travail a bien été posé (boulons ou grillage) : une fiche vide n'est jamais attribuée à la personne prévue.
+ */
+const personOf = (row: any, role: 'miner' | 'assistant'): { matricule: string; name: string } => {
+  const k = role === 'miner' ? 'miner' : 'assistant';
+  const realMat = normMatricule(row?.reel?.[`${k}Matricule`]);
+  if (realMat) return { matricule: realMat, name: row?.reel?.[`${k}Name`] || '' };
+  const worked = whole(row?.reel?.realBolts) > 0 || m2(row?.reel?.grillageQuantity) > 0;
+  if (worked && row?.plan?.[`${k}Matricule`]) return { matricule: normMatricule(row.plan[`${k}Matricule`]), name: row?.plan?.[`${k}Name`] || '' };
+  return { matricule: '', name: '' };
+};
 
 export const Boulonnage: React.FC = () => {
   const { activeSiteId } = useSite();
 
   // Période : un mois (période de CLÔTURE par défaut, ou mois calendaire). Les dates restent modifiables à la main.
   const [monthKey, setMonthKey] = useState<string>(() => serverTodayStr().slice(0, 7));
+  // Le mois d'ouverture suit la période de CLÔTURE (après la date de clôture, on est déjà dans le mois suivant)
+  const monthAligned = React.useRef(false);
   const [periodMode, setPeriodMode] = useState<'closure' | 'calendar'>('closure');
   const [customRange, setCustomRange] = useState<{ start: string; end: string } | null>(null);
   const [closures, setClosures] = useState<ClosuresMap>({});
@@ -102,6 +122,14 @@ export const Boulonnage: React.FC = () => {
     role: 'miner' | 'assistant';
   } | null>(null);
 
+  // Échap ferme la fiche individuelle
+  useEffect(() => {
+    if (!selectedEmployeeReport) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSelectedEmployeeReport(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedEmployeeReport]);
+
   // Loaded data
   const [productionDays, setProductionDays] = useState<ProductionDay[]>([]);
   const [unsealedCandidates, setUnsealedCandidates] = useState<string[]>([]);
@@ -112,7 +140,9 @@ export const Boulonnage: React.FC = () => {
   // Dates de clôture des mois (Règle B), comme Analytics / Chantiers / Analyse
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'settings', 'closures'), (snap) => {
-      setClosures(snap.exists() ? (snap.data() as ClosuresMap) : {});
+      const map = snap.exists() ? (snap.data() as ClosuresMap) : {};
+      setClosures(map);
+      if (!monthAligned.current) { monthAligned.current = true; setMonthKey(monthKeyForDate(serverTodayStr(), map)); }
     }, () => setClosures({}));
     return () => unsub();
   }, []);
@@ -171,11 +201,14 @@ export const Boulonnage: React.FC = () => {
 
   const monthOptions = useMemo(() => {
     const list: string[] = [];
-    let k = serverTodayStr().slice(0, 7);
+    // mois métier en cours (après une clôture, c'est déjà le mois suivant) : jamais plus ancien que le mois calendaire
+    const calMonth = serverTodayStr().slice(0, 7);
+    const bizMonth = monthKeyForDate(serverTodayStr(), closures);
+    let k = bizMonth > calMonth ? bizMonth : calMonth;
     for (let i = 0; i < 24; i++) { list.push(k); k = previousMonthKey(k); }
     if (!list.includes(monthKey)) list.push(monthKey);
     return list;
-  }, [monthKey]);
+  }, [monthKey, closures]);
 
   // Journées avec boulonnage dont le registre n'est pas scellé, dans la période (leurs boulons ne sont pas comptés)
   const unsealedDates = useMemo(
@@ -222,7 +255,7 @@ export const Boulonnage: React.FC = () => {
           // …mais on repère les journées avec du boulonnage dont le registre n'est pas scellé, pour avertir.
           const postes: any = data.postes || {};
           const hasBoulonnage = ['poste1', 'poste2', 'poste3'].some(k =>
-            (postes[k]?.boulonnage || []).some((r: any) => r?.reel?.chantierId || r?.plan?.chantierId)
+            (postes[k]?.boulonnage || []).some((r: any) => whole(r?.reel?.realBolts) > 0 || m2(r?.reel?.grillageQuantity) > 0)
           );
           if (hasBoulonnage) pending.push(data.date);
           return;
@@ -251,8 +284,8 @@ export const Boulonnage: React.FC = () => {
     [productionDays, startDate, endDate]
   );
 
-  // Extract all boulonnage rows with context (date, poste)
-  const allBoulonnageRows = useMemo(() => filteredDays.flatMap(day => {
+  // Toutes les lignes de travaux annexes (date, poste) ; les analyses de boulons ne gardent que Boulonnage et Soutènement
+  const allAnnexRows = useMemo(() => filteredDays.flatMap(day => {
     const rows: { date: string; poste: string; row: RowWrapper }[] = [];
     const postes = day.postes || {};
 
@@ -267,6 +300,13 @@ export const Boulonnage: React.FC = () => {
     }
     return rows;
   }), [filteredDays]);
+  const allBoulonnageRows = useMemo(() => allAnnexRows.filter(({ row }) => !!row && isBoltRow(row)), [allAnnexRows]);
+  // Autres travaux annexes (sondages, ancrages, mises à disposition, relevage, types ajoutés) : un bloc par type
+  const otherAnnexTotals = useMemo(() => {
+    const t = emptyAnnexTotals();
+    allAnnexRows.forEach(({ row }) => { if (row && !isBoltRow(row)) addAnnexRow(t, row, [...ANNEX_TYPES, String(row?.reel?.type || row?.plan?.type || '')]); });
+    return t;
+  }, [allAnnexRows]);
 
   // Fiches réduites à l'essentiel pour l'Excel (dates, chantiers, boulons posés, grillage m²) — sans aucun nom
   const reportLines = useMemo<BoulonnageLine[]>(() => allBoulonnageRows
@@ -277,7 +317,7 @@ export const Boulonnage: React.FC = () => {
       chantierId: row.reel?.chantierId || row.plan?.chantierId || '',
       sectorGroup: row.reel?.sectorGroup || row.plan?.sectorGroup,
       bolts: whole(row.reel?.realBolts),
-      grillage: whole(row.reel?.grillageQuantity),
+      grillage: m2(row.reel?.grillageQuantity),
     })), [allBoulonnageRows]);
 
   // Compute performance report data for the selected employee
@@ -287,16 +327,10 @@ export const Boulonnage: React.FC = () => {
     const wanted = normMatricule(matricule);
 
     // Filter rows where the selected employee was involved in either actual (reel) or planned (plan) as fallback
-    const list = allBoulonnageRows.filter(({ row }) => {
-      if (!row) return false;
-      const targetMat = role === 'miner'
-        ? (row.reel?.minerMatricule || row.plan?.minerMatricule)
-        : (row.reel?.assistantMatricule || row.plan?.assistantMatricule);
-      return !!targetMat && normMatricule(targetMat) === wanted;
-    });
+    const list = allBoulonnageRows.filter(({ row }) => !!row && personOf(row, role).matricule === wanted);
 
     const totalRealBolts = list.reduce((acc, { row }) => acc + whole(row.reel?.realBolts), 0);
-    const totalRealGrillage = list.reduce((acc, { row }) => acc + (whole(row.reel?.grillageQuantity)), 0);
+    const totalRealGrillage = r1(list.reduce((acc, { row }) => acc + (m2(row.reel?.grillageQuantity)), 0));
 
     return {
       list,
@@ -340,11 +374,11 @@ export const Boulonnage: React.FC = () => {
       const item = stats[key];
       item.plannedBolts += whole(row.plan?.plannedBolts);
       item.realBolts += whole(row.reel?.realBolts);
-      item.plannedGrillage += row.plan?.hasGrillage ? whole(row.plan?.grillageQuantity) : 0;
-      item.realGrillage += whole(row.reel?.grillageQuantity);
+      item.plannedGrillage = r1(item.plannedGrillage + m2(row.plan?.grillageQuantity));
+      item.realGrillage = r1(item.realGrillage + m2(row.reel?.grillageQuantity));
 
       // Type réellement exécuté (le réalisé prime sur le prévu), comme dans le registre
-      if ((row.reel?.type || row.plan?.type) === 'Soutenement') {
+      if (typeOf(row) === 'Soutènement') {
         item.soutenementCount += 1;
       } else {
         item.boulonnageCount += 1;
@@ -368,16 +402,11 @@ export const Boulonnage: React.FC = () => {
 
     allBoulonnageRows.forEach(({ row }) => {
       if (!row) return;
-      const rawMat = role === 'miner'
-        ? (row.reel?.minerMatricule || row.plan?.minerMatricule)
-        : (row.reel?.assistantMatricule || row.plan?.assistantMatricule);
-      const matricule = normMatricule(rawMat);
+      const who = personOf(row, role);
+      const matricule = who.matricule;
       if (!matricule) return;
-
-      const rowName = role === 'miner'
-        ? (row.reel?.minerName || row.plan?.minerName)
-        : (row.reel?.assistantName || row.plan?.assistantName);
-      const name = rowName || employeesMap[matricule] || ((role === 'miner' ? 'Mineur ' : 'Aide ') + matricule);
+      // Nom : registre du personnel, puis nom saisi sur la fiche, sinon le matricule seul
+      const name = employeesMap[matricule] || who.name || matricule;
 
       if (!stats[matricule]) {
         stats[matricule] = { matricule, name, plannedBolts: 0, realBolts: 0, realGrillage: 0, sessionsCount: 0 };
@@ -386,7 +415,7 @@ export const Boulonnage: React.FC = () => {
       const item = stats[matricule];
       item.plannedBolts += whole(row.plan?.plannedBolts);
       item.realBolts += whole(row.reel?.realBolts);
-      item.realGrillage += whole(row.reel?.grillageQuantity);
+      item.realGrillage = r1(item.realGrillage + m2(row.reel?.grillageQuantity));
       item.sessionsCount += 1;
     });
 
@@ -405,17 +434,17 @@ export const Boulonnage: React.FC = () => {
     if (!q) return allBoulonnageRows;
     return allBoulonnageRows.filter(({ row }) => {
       if (!row) return false;
+      const mi = personOf(row, 'miner');
+      const as = personOf(row, 'assistant');
       const haystack = [
-        row.reel?.minerName || row.plan?.minerName,
-        row.reel?.assistantName || row.plan?.assistantName,
-        row.reel?.minerMatricule || row.plan?.minerMatricule,
-        row.reel?.assistantMatricule || row.plan?.assistantMatricule,
+        mi.name, employeesMap[mi.matricule], mi.matricule,
+        as.name, employeesMap[as.matricule], as.matricule,
         chantierLabel(row.reel?.chantierId || row.plan?.chantierId),
       ].join(' ').toLowerCase();
       return haystack.includes(q);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allBoulonnageRows, searchQuery, chantiersMap]);
+  }, [allBoulonnageRows, searchQuery, chantiersMap, employeesMap]);
 
   // Format Date to French label
   const formatFrenchDate = (dateStr: string) => {
@@ -431,10 +460,13 @@ export const Boulonnage: React.FC = () => {
   // Overall sums
   const totalPlannedBolts = allBoulonnageRows.reduce((acc, r) => acc + whole(r.row?.plan?.plannedBolts), 0);
   const totalRealBolts = allBoulonnageRows.reduce((acc, r) => acc + whole(r.row?.reel?.realBolts), 0);
-  const totalPlannedGrillage = allBoulonnageRows.reduce((acc, r) => acc + (r.row?.plan?.hasGrillage ? whole(r.row?.plan?.grillageQuantity) : 0), 0);
-  const totalRealGrillage = allBoulonnageRows.reduce((acc, r) => acc + whole(r.row?.reel?.grillageQuantity), 0);
+  const totalPlannedGrillage = r1(allBoulonnageRows.reduce((acc, r) => acc + m2(r.row?.plan?.grillageQuantity), 0));
+  const totalRealGrillage = r1(allBoulonnageRows.reduce((acc, r) => acc + m2(r.row?.reel?.grillageQuantity), 0));
   // Équipes réellement à l'œuvre : fiches avec des boulons ou du grillage posés (les fiches prévues mais à 0 ne comptent pas)
-  const workedRowsCount = allBoulonnageRows.filter(r => whole(r.row?.reel?.realBolts) > 0 || whole(r.row?.reel?.grillageQuantity) > 0).length;
+  const workedRows = allBoulonnageRows.filter(r => whole(r.row?.reel?.realBolts) > 0 || m2(r.row?.reel?.grillageQuantity) > 0);
+  const workedRowsCount = workedRows.length;
+  // Équipes = binômes DIFFÉRENTS (mineur + aide-mineur) ayant posé des boulons ou du grillage — pas des fiches
+  const distinctTeams = new Set(workedRows.map(r => `${personOf(r.row, 'miner').matricule || '?'}|${personOf(r.row, 'assistant').matricule || '?'}`)).size;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto px-4 sm:px-6 py-6 font-sans">
@@ -456,11 +488,11 @@ export const Boulonnage: React.FC = () => {
             <div className="text-center">
               <div className="subtle-glow-line w-24 mb-1 mx-auto opacity-80" />
               <h1 className="gold-title text-xl sm:text-2xl md:text-3xl font-black tracking-wider leading-none uppercase">
-                SUIVI DU BOULONNAGE
+                TRAVAUX ANNEXES
               </h1>
               <div className="subtle-glow-line w-full mt-1.5 mb-2 mx-auto opacity-80" />
               <p className="text-[10px] sm:text-xs font-black uppercase text-slate-700 tracking-widest">
-                Analyses & Performances terrain du soutènement mécanique
+                Boulonnage, soutènement, sondages T28, ancrages, mises à disposition, relevage
               </p>
             </div>
           </div>
@@ -476,7 +508,7 @@ export const Boulonnage: React.FC = () => {
               <span className="text-[10px] font-black uppercase text-slate-600 tracking-wider">Mois :</span>
               <select
                 value={monthKey}
-                onChange={e => { setMonthKey(e.target.value); setCustomRange(null); }}
+                onChange={e => { monthAligned.current = true; setMonthKey(e.target.value); setCustomRange(null); }}
                 className="bg-transparent text-slate-800 font-extrabold text-xs cursor-pointer outline-none"
               >
                 {monthOptions.map(mk => (
@@ -579,23 +611,55 @@ export const Boulonnage: React.FC = () => {
         <KpiCard
           label="Boulons SPLIT posés"
           value={fmtNum(totalRealBolts, 0)}
-          note={`Prévu : ${fmtNum(totalPlannedBolts, 0)} · Taux : ${totalPlannedBolts > 0 ? `${((totalRealBolts / totalPlannedBolts) * 100).toFixed(0)} %` : '—'}`}
+          note={`Prévu : ${fmtNum(totalPlannedBolts, 0)} · Taux : ${totalPlannedBolts > 0 ? `${Math.round((totalRealBolts / totalPlannedBolts) * 100)} %` : '—'}`}
+          tone={totalPlannedBolts > 0 ? (totalRealBolts / totalPlannedBolts * 100 >= 100 ? 'ok' : totalRealBolts / totalPlannedBolts * 100 >= RED_BELOW_PCT ? 'warn' : 'bad') : 'neutral'}
           icon={<Hammer className="w-5 h-5" />}
         />
         <KpiCard
           label="Grillage installé"
-          value={fmtNum(totalRealGrillage, 0)}
+          value={fmtNum(totalRealGrillage, 1)}
           unit="m²"
-          note={`Prévu : ${fmtNum(totalPlannedGrillage, 0)} m² · Taux : ${totalPlannedGrillage > 0 ? `${((totalRealGrillage / totalPlannedGrillage) * 100).toFixed(0)} %` : '—'}`}
+          note={`Prévu : ${fmtNum(totalPlannedGrillage, 1)} m² · Taux : ${totalPlannedGrillage > 0 ? `${Math.round((totalRealGrillage / totalPlannedGrillage) * 100)} %` : '—'}`}
           icon={<Layers className="w-5 h-5" />}
         />
         <KpiCard
           label="Équipes engagées"
-          value={fmtNum(workedRowsCount, 0)}
-          note={`Fiches avec boulons ou grillage posés · sur ${fmtNum(allBoulonnageRows.length, 0)} fiche(s)`}
+          value={fmtNum(distinctTeams, 0)}
+          note={`Binômes différents · ${fmtNum(workedRowsCount, 0)} fiche${workedRowsCount > 1 ? 's' : ''} avec pose sur ${fmtNum(allBoulonnageRows.length, 0)}`}
           icon={<HardHat className="w-5 h-5" />}
         />
       </div>
+
+      {/* AUTRES TRAVAUX ANNEXES : un bloc par type présent sur la période */}
+      {(() => {
+        const t = otherAnnexTotals;
+        const blocks: { label: string; lines: number; values: string[] }[] = [];
+        const n = (k: string) => t.lines[k] || 0;
+        if (n('Sondage T28')) blocks.push({ label: 'Sondage T28', lines: n('Sondage T28'), values: [`${fmtNum(t.sondageMeters, 2)} m forés`, `${t.sondageRatees} sondage(s) raté(s)`] });
+        if (n("Trou d'ancrage")) blocks.push({ label: "Trou d'ancrage", lines: n("Trou d'ancrage"), values: [`${fmtNum(t.anchorHoles, 0)} trous`, ...(t.anchorMeters > 0 ? [`${fmtNum(t.anchorMeters, 1)} m forés`] : [])] });
+        if (n('Mise à disposition')) blocks.push({ label: 'Mise à disposition', lines: n('Mise à disposition'), values: [] });
+        if (n('Relevage et rectification')) blocks.push({ label: 'Relevage et rectification', lines: n('Relevage et rectification'), values: [
+          ...(t.petards > 0 ? [`${fmtNum(t.petards, 0)} pétards`] : []), `${fmtNum(t.amorces, 0)} amorces`, `${fmtNum(t.tovex, 1)} kg de Tovex`, `${fmtNum(t.anfo, 1)} kg d'ANFO`] });
+        Object.keys(t.lines).filter(k => !ANNEX_TYPES.includes(k as any)).forEach(k => blocks.push({ label: k, lines: t.lines[k], values: [] }));
+        if (blocks.length === 0) return null;
+        return (
+          <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm space-y-3">
+            <h3 className="text-[12px] font-black uppercase tracking-wider text-[#1B2A44]">Autres travaux annexes</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {blocks.map(b => (
+                <div key={b.label} className="border border-slate-200 rounded-xl p-3 bg-slate-50/50">
+                  <div className="text-[11px] font-black text-slate-800">{b.label}</div>
+                  <div className="text-[10.5px] font-semibold text-slate-500 mt-0.5">{b.lines} ligne{b.lines > 1 ? 's' : ''}</div>
+                  {b.values.map(v => <div key={v} className="text-[11px] font-bold text-slate-700 mt-1">{v}</div>)}
+                </div>
+              ))}
+            </div>
+            {t.nonFait > 0 && (
+              <p className="text-[10.5px] font-semibold text-rose-700">{t.nonFait} ligne(s) non faite(s) parmi ces travaux : voir les explications.</p>
+            )}
+          </div>
+        );
+      })()}
 
       {/* DETAILED STATISTICS SUB-TABS */}
       <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-6">
@@ -610,7 +674,7 @@ export const Boulonnage: React.FC = () => {
                 : 'text-gray-500 hover:text-slate-800'
             }`}
           >
-            <Building className="w-3.5 h-3.5 inline mr-1.5" /> Synthèse par Chantier
+            <Building className="w-3.5 h-3.5 inline mr-1.5" /> Synthèse par chantier
           </button>
           <button
             onClick={() => setActiveSubTab('miner')}
@@ -620,7 +684,7 @@ export const Boulonnage: React.FC = () => {
                 : 'text-gray-500 hover:text-slate-800'
             }`}
           >
-            <HardHat className="w-3.5 h-3.5 inline mr-1.5" /> Performance Mineurs
+            <HardHat className="w-3.5 h-3.5 inline mr-1.5" /> Mineurs
           </button>
           <button
             onClick={() => setActiveSubTab('assistant')}
@@ -630,7 +694,7 @@ export const Boulonnage: React.FC = () => {
                 : 'text-gray-500 hover:text-slate-800'
             }`}
           >
-            <Users className="w-3.5 h-3.5 inline mr-1.5" /> Performance Aide-Mineurs
+            <Users className="w-3.5 h-3.5 inline mr-1.5" /> Aide-mineurs
           </button>
           <button
             onClick={() => setActiveSubTab('history')}
@@ -640,7 +704,7 @@ export const Boulonnage: React.FC = () => {
                 : 'text-gray-500 hover:text-slate-800'
             }`}
           >
-            <FileText className="w-3.5 h-3.5 inline mr-1.5" /> Registre d'Exploitation
+            <FileText className="w-3.5 h-3.5 inline mr-1.5" /> Registre des fiches
           </button>
         </div>
 
@@ -659,15 +723,15 @@ export const Boulonnage: React.FC = () => {
                 <div className="overflow-x-auto scrollbar-thin overscroll-x-contain rounded-xl border border-gray-200">
                   <table className="w-full text-left border-collapse min-w-[680px]">
                     <thead>
-                      <tr className="bg-slate-900 text-[#ffd700] uppercase text-[10px] tracking-wider font-extrabold select-none border-b border-slate-700">
-                        <th className="p-3">Nom du Chantier</th>
-                        <th className="p-3 text-center">Interventions Boulonnage</th>
-                        <th className="p-3 text-center">Interventions Soutènement</th>
-                        <th className="p-3 text-center">Boulons Planifiés</th>
-                        <th className="p-3 text-center bg-amber-500/10 text-amber-200">Boulons Réalisés</th>
-                        <th className="p-3 text-center">Grillage Planifié (m²)</th>
-                        <th className="p-3 text-center bg-emerald-500/10 text-emerald-200">Grillage Réalisé (m²)</th>
-                        <th className="p-3 text-center">Ratio Réalisation</th>
+                      <tr className="bg-[#FFF8E1] text-[#7C6A3E] uppercase text-[10px] tracking-wider font-extrabold select-none border-b border-[#E2C675]">
+                        <th className="p-3">Chantier</th>
+                        <th className="p-3 text-center">Fiches boulonnage</th>
+                        <th className="p-3 text-center">Fiches soutènement</th>
+                        <th className="p-3 text-center">Boulons prévus</th>
+                        <th className="p-3 text-center bg-[#FCEFC7]">Boulons posés</th>
+                        <th className="p-3 text-center">Grillage prévu (m²)</th>
+                        <th className="p-3 text-center bg-[#EAF5EC] text-[#2E6B47]">Grillage posé (m²)</th>
+                        <th className="p-3 text-center">Taux boulons</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-[11px] font-bold text-slate-700">
@@ -684,25 +748,20 @@ export const Boulonnage: React.FC = () => {
                               <td className="p-3 text-center font-mono">{c.soutenementCount}</td>
                               <td className="p-3 text-center font-mono text-slate-400">{fmtNum(c.plannedBolts, 0)} u.</td>
                               <td className="p-3 text-center font-mono font-black text-amber-900 bg-amber-50/40">{fmtNum(c.realBolts, 0)} u.</td>
-                              <td className="p-3 text-center font-mono text-slate-400">{fmtNum(c.plannedGrillage, 0)}</td>
-                              <td className="p-3 text-center font-mono font-black text-emerald-900 bg-emerald-50/40">{fmtNum(c.realGrillage, 0)}</td>
+                              <td className="p-3 text-center font-mono text-slate-400">{fmtNum(c.plannedGrillage, 1)}</td>
+                              <td className="p-3 text-center font-mono font-black text-emerald-900 bg-emerald-50/40">{fmtNum(c.realGrillage, 1)}</td>
                               <td className="p-3 text-center">
-                                <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-extrabold font-mono uppercase ${
-                                  boltsRatio === null ? 'bg-slate-100 text-slate-500' :
-                                  boltsRatio >= 95 ? 'bg-emerald-100 text-emerald-800' :
-                                  boltsRatio >= 75 ? 'bg-amber-100 text-amber-800' :
-                                  'bg-rose-100 text-rose-800'
-                                }`} title={boltsRatio === null ? 'Aucun boulon planifié : taux non calculable' : undefined}>
-                                  {boltsRatio === null ? '—' : `${boltsRatio.toFixed(0)}%`}
+                                <span className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-extrabold font-mono uppercase ${rateBadge(boltsRatio === null ? null : Math.round(boltsRatio))}`} title={boltsRatio === null ? 'Aucun boulon prévu : taux non calculable' : undefined}>
+                                  {boltsRatio === null ? '—' : `${Math.round(boltsRatio)} %`}
                                 </span>
                               </td>
                             </tr>
                           );
                         })}
-                      {chantierStats.length === 0 && (
+                      {chantierStats.filter(item => item.chantierName.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 && (
                         <tr>
                           <td colSpan={8} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
-                            Aucune donnée enregistrée sur cette période
+                            {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
                       )}
@@ -718,13 +777,13 @@ export const Boulonnage: React.FC = () => {
                 <div className="overflow-x-auto scrollbar-thin overscroll-x-contain rounded-xl border border-gray-200">
                   <table className="w-full text-left border-collapse min-w-[640px]">
                     <thead>
-                      <tr className="bg-slate-900 text-[#ffd700] uppercase text-[10px] tracking-wider font-extrabold select-none border-b border-slate-700">
+                      <tr className="bg-[#FFF8E1] text-[#7C6A3E] uppercase text-[10px] tracking-wider font-extrabold select-none border-b border-[#E2C675]">
                         <th className="p-3">Matricule</th>
-                        <th className="p-3">Nom du Mineur</th>
-                        <th className="p-3 text-center">Fiches Signées</th>
-                        <th className="p-3 text-center">Boulons Planifiés</th>
-                        <th className="p-3 text-center bg-amber-500/10 text-amber-200">Boulons SPLIT Posés</th>
-                        <th className="p-3 text-center">Grillage Posé (m²)</th>
+                        <th className="p-3">Mineur</th>
+                        <th className="p-3 text-center">Fiches</th>
+                        <th className="p-3 text-center">Boulons prévus</th>
+                        <th className="p-3 text-center bg-[#FCEFC7]">Boulons SPLIT posés</th>
+                        <th className="p-3 text-center">Grillage posé (m²)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-[11px] font-bold text-slate-700">
@@ -738,7 +797,7 @@ export const Boulonnage: React.FC = () => {
                             key={m.matricule} 
                             onClick={() => setSelectedEmployeeReport({ matricule: m.matricule, name: m.name, role: 'miner' })}
                             className="hover:bg-amber-50/40 cursor-pointer transition-colors"
-                            title="Cliquez pour afficher le rapport de performance détaillé"
+                            title="Ouvrir la fiche individuelle"
                           >
                             <td className="p-3 font-mono font-black text-slate-500">{m.matricule}</td>
                             <td className="p-3 text-slate-900 font-extrabold flex items-center gap-2">
@@ -747,13 +806,13 @@ export const Boulonnage: React.FC = () => {
                             <td className="p-3 text-center font-mono">{m.sessionsCount}</td>
                             <td className="p-3 text-center font-mono text-slate-400">{fmtNum(m.plannedBolts, 0)} u.</td>
                             <td className="p-3 text-center font-mono font-black text-amber-900 bg-amber-50/40">{fmtNum(m.realBolts, 0)} u.</td>
-                            <td className="p-3 text-center font-mono">{fmtNum(m.realGrillage, 0)}</td>
+                            <td className="p-3 text-center font-mono">{fmtNum(m.realGrillage, 1)}</td>
                           </tr>
                         ))}
-                      {minerStats.length === 0 && (
+                      {minerStats.filter(item => item.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) || item.matricule.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 && (
                         <tr>
                           <td colSpan={6} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
-                            Aucune donnée enregistrée sur cette période
+                            {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
                       )}
@@ -769,13 +828,13 @@ export const Boulonnage: React.FC = () => {
                 <div className="overflow-x-auto scrollbar-thin overscroll-x-contain rounded-xl border border-gray-200">
                   <table className="w-full text-left border-collapse min-w-[640px]">
                     <thead>
-                      <tr className="bg-slate-900 text-[#ffd700] uppercase text-[10px] tracking-wider font-extrabold select-none border-b border-slate-700">
+                      <tr className="bg-[#FFF8E1] text-[#7C6A3E] uppercase text-[10px] tracking-wider font-extrabold select-none border-b border-[#E2C675]">
                         <th className="p-3">Matricule</th>
-                        <th className="p-3">Nom de l'Aide-Mineur</th>
-                        <th className="p-3 text-center">Fiches Remplies</th>
-                        <th className="p-3 text-center">Boulons Planifiés</th>
-                        <th className="p-3 text-center bg-amber-500/10 text-amber-200">Boulons SPLIT Posés</th>
-                        <th className="p-3 text-center">Grillage Posé (m²)</th>
+                        <th className="p-3">Aide-mineur</th>
+                        <th className="p-3 text-center">Fiches</th>
+                        <th className="p-3 text-center">Boulons prévus</th>
+                        <th className="p-3 text-center bg-[#FCEFC7]">Boulons SPLIT posés</th>
+                        <th className="p-3 text-center">Grillage posé (m²)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-[11px] font-bold text-slate-700">
@@ -789,7 +848,7 @@ export const Boulonnage: React.FC = () => {
                             key={m.matricule} 
                             onClick={() => setSelectedEmployeeReport({ matricule: m.matricule, name: m.name, role: 'assistant' })}
                             className="hover:bg-amber-50/40 cursor-pointer transition-colors"
-                            title="Cliquez pour afficher le rapport de performance détaillé"
+                            title="Ouvrir la fiche individuelle"
                           >
                             <td className="p-3 font-mono font-black text-slate-500">{m.matricule}</td>
                             <td className="p-3 text-slate-900 font-extrabold flex items-center gap-2">
@@ -798,13 +857,13 @@ export const Boulonnage: React.FC = () => {
                             <td className="p-3 text-center font-mono">{m.sessionsCount}</td>
                             <td className="p-3 text-center font-mono text-slate-400">{fmtNum(m.plannedBolts, 0)} u.</td>
                             <td className="p-3 text-center font-mono font-black text-amber-900 bg-amber-50/40">{fmtNum(m.realBolts, 0)} u.</td>
-                            <td className="p-3 text-center font-mono">{fmtNum(m.realGrillage, 0)}</td>
+                            <td className="p-3 text-center font-mono">{fmtNum(m.realGrillage, 1)}</td>
                           </tr>
                         ))}
-                      {assistantStats.length === 0 && (
+                      {assistantStats.filter(item => item.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) || item.matricule.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 && (
                         <tr>
                           <td colSpan={6} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
-                            Aucune donnée enregistrée sur cette période
+                            {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
                       )}
@@ -820,17 +879,17 @@ export const Boulonnage: React.FC = () => {
                 <div className="overflow-x-auto scrollbar-thin overscroll-x-contain rounded-xl border border-gray-200">
                   <table className="w-full text-left border-collapse min-w-[700px]">
                     <thead>
-                      <tr className="bg-slate-900 text-[#ffd700] uppercase text-[10px] tracking-wider font-extrabold select-none border-b border-slate-700">
+                      <tr className="bg-[#FFF8E1] text-[#7C6A3E] uppercase text-[10px] tracking-wider font-extrabold select-none border-b border-[#E2C675]">
                         <th className="p-3 w-40">Date</th>
                         <th className="p-3 w-28 text-center">Poste</th>
                         <th className="p-3">Chantier</th>
                         <th className="p-3">Type</th>
-                        <th className="p-3">Mineur (Perforateur)</th>
-                        <th className="p-3">Aide-Mineur</th>
+                        <th className="p-3">Mineur</th>
+                        <th className="p-3">Aide-mineur</th>
                         <th className="p-3 text-center">Prévu</th>
-                        <th className="p-3 text-center bg-amber-500/10 text-amber-200">Réalisé</th>
+                        <th className="p-3 text-center bg-[#FCEFC7]">Réalisé</th>
                         <th className="p-3 text-center">Grillage (m²)</th>
-                        <th className="p-3">Remarques & Incidents</th>
+                        <th className="p-3">Remarques</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-[11px] font-bold text-slate-700">
@@ -854,16 +913,23 @@ export const Boulonnage: React.FC = () => {
                               <td className="p-3 text-slate-900 uppercase font-extrabold">{chantierName}</td>
                               <td className="p-3">
                                 <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-extrabold uppercase ${
-                                  row.reel?.type === 'Soutenement' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-800'
+                                  typeOf(row) === 'Soutènement' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-800'
                                 }`}>
-                                  {row.reel?.type || 'Boulonnage'}
+                                  {typeOf(row)}
                                 </span>
                               </td>
-                              <td className="p-3 text-slate-900 font-extrabold">{row.reel?.minerName || row.plan?.minerName || employeesMap[normMatricule(row.reel?.minerMatricule || row.plan?.minerMatricule)] || 'Inconnu'}</td>
-                              <td className="p-3 text-slate-700">{row.reel?.assistantName || row.plan?.assistantName || employeesMap[normMatricule(row.reel?.assistantMatricule || row.plan?.assistantMatricule)] || 'Inconnu'}</td>
+                              {(['miner', 'assistant'] as const).map(role => {
+                                const who = personOf(row, role);
+                                const nm = (who.matricule && employeesMap[who.matricule]) || who.name;
+                                return (
+                                  <td key={role} className={`p-3 ${role === 'miner' ? 'text-slate-900 font-extrabold' : 'text-slate-700'}`}>
+                                    {nm || who.matricule || <span className="text-slate-400 italic font-semibold">Non renseigné</span>}
+                                  </td>
+                                );
+                              })}
                               <td className="p-3 text-center font-mono text-slate-400">{fmtNum(whole(row.plan?.plannedBolts), 0)}</td>
                               <td className="p-3 text-center font-mono font-black text-amber-900 bg-amber-50/40">{fmtNum(whole(row.reel?.realBolts), 0)} u.</td>
-                              <td className="p-3 text-center font-mono">{fmtNum(whole(row.reel?.grillageQuantity), 0)}</td>
+                              <td className="p-3 text-center font-mono">{fmtNum(m2(row.reel?.grillageQuantity), 1)}</td>
                               <td className="p-3 text-slate-500 uppercase text-[10px] max-w-xs truncate" title={row.reel?.remarks || ''}>
                                 {row.reel?.remarks || '-'}
                               </td>
@@ -873,7 +939,7 @@ export const Boulonnage: React.FC = () => {
                       {historyRows.length === 0 && (
                         <tr>
                           <td colSpan={10} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
-                            Aucune donnée enregistrée sur cette période
+                            {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
                       )}
@@ -890,23 +956,23 @@ export const Boulonnage: React.FC = () => {
 
       {/* DETAILED EMPLOYEE REPORT MODAL */}
       {selectedEmployeeReport && employeeReportData && (
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-xs p-2.5 sm:p-4 animate-fade-in font-sans">
-          <div className="bg-white rounded-2xl sm:rounded-3xl border border-amber-300 shadow-2xl max-w-4xl w-full overflow-hidden transform transition-all flex flex-col max-h-[92vh] my-auto">
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-900/30 backdrop-blur-sm p-2.5 sm:p-4 animate-fade-in font-sans" onClick={() => setSelectedEmployeeReport(null)}>
+          <div className="bg-white rounded-2xl sm:rounded-3xl border border-amber-300 shadow-2xl max-w-4xl w-full overflow-hidden transform transition-all flex flex-col max-h-[92vh] my-auto" onClick={e => e.stopPropagation()}>
             
             {/* Header */}
-            <div className="bg-slate-900 p-5 text-white flex items-center justify-between border-b border-amber-500 select-none">
+            <div className="bg-[#FFF8E1] p-5 flex items-center justify-between border-b border-[#E2C675] select-none">
               <div className="flex items-center gap-3.5">
-                <div className="bg-gradient-to-br from-amber-400 to-[#b8860b] p-2.5 rounded-2xl shrink-0">
-                  <HardHat className="w-6 h-6 text-slate-950" />
+                <div className="bg-white border border-[#E2C675] p-2.5 rounded-2xl shrink-0">
+                  <HardHat className="w-6 h-6 text-[#B8860B]" />
                 </div>
                 <div>
-                  <span className="font-extrabold text-[9px] uppercase tracking-widest text-amber-200 block mb-0.5">
-                    Fiche d'Évaluation Individuelle ({selectedEmployeeReport.role === 'miner' ? 'Mineur' : 'Aide-Mineur'})
+                  <span className="font-extrabold text-[9px] uppercase tracking-widest text-[#9C8552] block mb-0.5">
+                    Fiche individuelle boulonnage ({selectedEmployeeReport.role === 'miner' ? 'mineur' : 'aide-mineur'}) • {periodMeta.periodShort}
                   </span>
-                  <h3 className="font-black text-base uppercase tracking-wider text-white">
+                  <h3 className="font-black text-base uppercase tracking-wider text-[#1B2A44]">
                     {selectedEmployeeReport.name}
                   </h3>
-                  <p className="text-[10px] text-slate-400 font-bold uppercase mt-0.5 font-mono">
+                  <p className="text-[10px] text-[#7C6A3E] font-bold uppercase mt-0.5 font-mono">
                     Matricule : {selectedEmployeeReport.matricule}
                   </p>
                 </div>
@@ -914,7 +980,8 @@ export const Boulonnage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedEmployeeReport(null)}
-                className="text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 p-2 rounded-xl transition-all cursor-pointer border border-slate-700"
+                title="Fermer (Échap)"
+                className="text-[#7C6A3E] hover:bg-white p-2 rounded-xl transition-all cursor-pointer border border-[#E2C675]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -931,27 +998,27 @@ export const Boulonnage: React.FC = () => {
                     {fmtNum(employeeReportData.totalRealBolts, 0)} u.
                   </span>
                   <span className="text-[9px] font-bold text-slate-500 uppercase block mt-0.5">
-                    Sur {employeeReportData.list.length} interventions
+                    Sur {employeeReportData.list.length} fiche{employeeReportData.list.length > 1 ? 's' : ''}
                   </span>
                 </div>
                 
                 <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl">
                   <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Grillage Installé</span>
                   <span className="text-xl font-mono font-black text-slate-900 block mt-1">
-                    {fmtNum(employeeReportData.totalRealGrillage, 0)} m²
+                    {fmtNum(employeeReportData.totalRealGrillage, 1)} m²
                   </span>
                   <span className="text-[9px] font-bold text-slate-500 uppercase block mt-0.5">
-                    Renforcement voûte
+                    Grillage posé sur la période
                   </span>
                 </div>
 
                 <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl">
-                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Fiches Remplies</span>
+                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Fiches</span>
                   <span className="text-xl font-mono font-black text-slate-900 block mt-1">
                     {employeeReportData.list.length}
                   </span>
                   <span className="text-[9px] font-bold text-slate-500 uppercase block mt-0.5">
-                    Postes de travail
+                    Une fiche = un poste sur un chantier
                   </span>
                 </div>
               </div>
@@ -965,7 +1032,7 @@ export const Boulonnage: React.FC = () => {
                 <div className="overflow-x-auto rounded-xl border border-gray-200 max-h-[300px] overflow-y-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="bg-slate-900 text-[#ffd700] uppercase text-[9px] tracking-wider font-extrabold select-none border-b border-slate-700 sticky top-0 z-10">
+                      <tr className="bg-[#FFF8E1] text-[#7C6A3E] uppercase text-[9px] tracking-wider font-extrabold select-none border-b border-[#E2C675] sticky top-0 z-10">
                         <th className="p-2.5 w-32">Date</th>
                         <th className="p-2.5 w-24 text-center">Poste</th>
                         <th className="p-2.5">Chantier</th>
@@ -973,18 +1040,15 @@ export const Boulonnage: React.FC = () => {
                         <th className="p-2.5 text-center">Boulons SPLIT</th>
                         <th className="p-2.5 text-center">Grillage (m²)</th>
                         <th className="p-2.5">Co-équipier</th>
-                        <th className="p-2.5">Remarques & Incidents</th>
+                        <th className="p-2.5">Remarques</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-[10.5px] font-bold text-slate-700">
                       {employeeReportData.list.map(({ date, poste, row }, index) => {
                         const chantierName = chantierLabel(row.reel?.chantierId || row.plan?.chantierId);
-                        const teammateName = selectedEmployeeReport.role === 'miner'
-                          ? row.reel?.assistantName || row.plan?.assistantName || 'Aucun aide'
-                          : row.reel?.minerName || row.plan?.minerName || 'Aucun mineur';
-                        const teammateMatricule = selectedEmployeeReport.role === 'miner'
-                          ? row.reel?.assistantMatricule || row.plan?.assistantMatricule
-                          : row.reel?.minerMatricule || row.plan?.minerMatricule;
+                        const mate = personOf(row, selectedEmployeeReport.role === 'miner' ? 'assistant' : 'miner');
+                        const teammateName = (mate.matricule && employeesMap[mate.matricule]) || mate.name || (selectedEmployeeReport.role === 'miner' ? 'Aucun aide-mineur' : 'Aucun mineur');
+                        const teammateMatricule = mate.matricule;
 
                         return (
                           <tr key={index} className="hover:bg-slate-50 transition-colors">
@@ -1003,16 +1067,16 @@ export const Boulonnage: React.FC = () => {
                             <td className="p-2.5 text-slate-900 uppercase font-extrabold">{chantierName}</td>
                             <td className="p-2.5">
                               <span className={`inline-block px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase ${
-                                row.reel?.type === 'Soutenement' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-800'
+                                typeOf(row) === 'Soutènement' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-800'
                               }`}>
-                                {row.reel?.type || 'Boulonnage'}
+                                {typeOf(row)}
                               </span>
                             </td>
                             <td className="p-2.5 text-center font-mono text-amber-900 bg-amber-50/20">{fmtNum(whole(row.reel?.realBolts), 0)} u.</td>
-                            <td className="p-2.5 text-center font-mono">{fmtNum(whole(row.reel?.grillageQuantity), 0)} m²</td>
+                            <td className="p-2.5 text-center font-mono">{fmtNum(m2(row.reel?.grillageQuantity), 1)} m²</td>
                             <td className="p-2.5">
                               <div className="font-extrabold text-slate-800">{teammateName}</div>
-                              {teammateMatricule && <div className="text-[9px] text-slate-400 font-mono">Matr: {teammateMatricule}</div>}
+                              {teammateMatricule && <div className="text-[9px] text-slate-400 font-mono">Matricule : {teammateMatricule}</div>}
                             </td>
                             <td className="p-2.5 text-slate-500 max-w-xs truncate" title={row.reel?.remarks || ''}>
                               {row.reel?.remarks || '-'}
@@ -1023,7 +1087,7 @@ export const Boulonnage: React.FC = () => {
                       {employeeReportData.list.length === 0 && (
                         <tr>
                           <td colSpan={8} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
-                            Aucune donnée enregistrée sur cette période
+                            {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
                       )}
@@ -1037,14 +1101,14 @@ export const Boulonnage: React.FC = () => {
             {/* Footer */}
             <div className="bg-slate-50 p-4 border-t border-slate-200 flex items-center justify-between">
               <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
-                S.M.I Imiter - Service de Suivi Technique
+                {getReportSiteName()} • registres journaliers scellés
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedEmployeeReport(null)}
-                className="px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-extrabold uppercase text-[10px] tracking-wider rounded-xl transition-all shadow-md cursor-pointer"
+                className="px-5 py-2 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white font-extrabold uppercase text-[10px] tracking-wider rounded-xl transition-all shadow-md cursor-pointer"
               >
-                Fermer le Rapport
+                Fermer
               </button>
             </div>
 

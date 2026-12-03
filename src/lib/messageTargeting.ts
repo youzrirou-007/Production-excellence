@@ -26,12 +26,16 @@ export const isAddressee = (msg: any, email?: string | null, role?: string | nul
   return msg.targetRole === 'all' || (!!role && roleOf(msg.targetRole) === role);
 };
 
+/** Compte suspendu (définitivement, ou suspension temporaire encore en cours) : il ne reçoit rien et n'est jamais attendu. */
+export const isAccountSuspended = (u: any, nowMs: number = Date.now()): boolean =>
+  !!u && (u.bannedPermanently === true || (!!u.bannedUntil && new Date(u.bannedUntil).getTime() > nowMs));
+
 export interface ExpectedRecipient { email: string; name: string; role: string }
 
 /** Destinataires attendus d'une directive, d'après les comptes enregistrés (hors comptes en attente et hors expéditeur). */
 export const getExpectedRecipients = (msg: any, users: any[]): ExpectedRecipient[] => {
   const nameOf = (u: any) => (u.name || `${u.prenom || ''} ${u.nom || ''}`.trim() || u.email || 'Utilisateur');
-  const real = (users || []).filter(u => u?.email && u.role && u.role !== 'pending' && !isMessageSender(msg, u.email));
+  const real = (users || []).filter(u => u?.email && u.role && u.role !== 'pending' && !isAccountSuspended(u) && !isMessageSender(msg, u.email));
   if (msg?.targetUserEmail) {
     const u = real.find(x => normEmail(x.email) === normEmail(msg.targetUserEmail));
     return [{ email: msg.targetUserEmail, name: u ? nameOf(u) : msg.targetUserEmail, role: u?.role || '' }];
@@ -39,4 +43,21 @@ export const getExpectedRecipients = (msg: any, users: any[]): ExpectedRecipient
   return real
     .filter(u => msg?.targetRole === 'all' || u.role === roleOf(msg?.targetRole))
     .map(u => ({ email: u.email, name: nameOf(u), role: u.role }));
+};
+
+/**
+ * L'utilisateur a-t-il déjà un accusé de lecture sur cette directive ?
+ * Règle UNIQUE (page Messages et fenêtre d'alerte) : clé en minuscules, et l'ancienne clé
+ * (e-mail tel quel, points remplacés) reste reconnue pour les directives d'avant.
+ */
+export const hasRead = (msg: any, email?: string | null): boolean => {
+  if (!msg?.reads || !email) return false;
+  const legacyKey = String(email).trim().replace(/\./g, '_');
+  return !!(msg.reads[emailKeyOf(email)] || msg.reads[legacyKey]);
+};
+
+/** Accusé de l'utilisateur (nouvelle clé, puis ancienne). */
+export const myReceiptOf = (msg: any, email?: string | null): any => {
+  if (!msg?.reads || !email) return undefined;
+  return msg.reads[emailKeyOf(email)] || msg.reads[String(email).trim().replace(/\./g, '_')];
 };

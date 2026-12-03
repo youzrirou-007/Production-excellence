@@ -4,7 +4,7 @@
  * Ce module ne dépend ni de Firebase ni du navigateur : il transforme les fiches de boulonnage des
  * registres scellés en un rapport agrégé (par chantier, par jour) puis construit le classeur Excel
  * (ExcelJS est fourni par l'appelant). Le fichier ne contient AUCUN nom de mineur ni d'aide-mineur :
- * uniquement des dates, des chantiers, des boulons posés (nombre entier) et du grillage posé (m²).
+ * uniquement des dates, des chantiers, des boulons posés (nombre entier) et du grillage posé (m², au dixième).
  *
  * Charte identique au « Cahier de planification » : colonne A vide, fond blanc, aucune grille visible
  * hors des tableaux, logo en haut à droite, bandeau HydroMines (bleu · vert #92D050 · rouge),
@@ -62,6 +62,9 @@ const SECTOR_ORDER = ['Imiter 2', 'Imiter 1', 'Imiter Est'];
 const OTHER_SECTOR = 'Autres chantiers';
 const NO_CHANTIER_KEY = '__sans_chantier__';
 
+/** Arrondi au dixième (m² de grillage) : aucune décimale parasite dans les sommes. */
+const r1 = (n: number): number => Math.round(n * 10) / 10;
+
 const num = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -113,7 +116,7 @@ export function aggregateBoulonnage(lines: BoulonnageLine[], infoMap: ChantierIn
 
   lines.forEach(l => {
     const bolts = Math.max(0, Math.round(num(l.bolts)));
-    const grillage = Math.max(0, Math.round(num(l.grillage))); // m² entiers : jamais de décimale dans le rapport
+    const grillage = Math.max(0, r1(num(l.grillage))); // m² au dixième (le fichier SMI a des surfaces comme 1,3 m²)
     if (bolts === 0 && grillage === 0) return; // fiche prévue mais rien posé : pas dans le rapport
     const d = describe(l.chantierId, l.sectorGroup);
 
@@ -124,7 +127,7 @@ export function aggregateBoulonnage(lines: BoulonnageLine[], infoMap: ChantierIn
     }
     c.dates.add(l.date);
     c.bolts += bolts;
-    c.grillage += grillage;
+    c.grillage = r1(c.grillage + grillage);
 
     const dk = `${l.date}|${d.key}`;
     let r = detail.get(dk);
@@ -136,7 +139,7 @@ export function aggregateBoulonnage(lines: BoulonnageLine[], infoMap: ChantierIn
     else if (l.poste === 'Poste 2') r.p2 += bolts;
     else r.p3 += bolts;
     r.bolts += bolts;
-    r.grillage += grillage;
+    r.grillage = r1(r.grillage + grillage);
   });
 
   // Plusieurs chantiers supprimés : on les distingue par un numéro (« Chantier supprimé n°1 », …)
@@ -166,7 +169,7 @@ export function aggregateBoulonnage(lines: BoulonnageLine[], infoMap: ChantierIn
       sector,
       chantiers: list,
       bolts: list.reduce((t, c) => t + c.bolts, 0),
-      grillage: list.reduce((t, c) => t + c.grillage, 0),
+      grillage: r1(list.reduce((t, c) => t + c.grillage, 0)),
     };
   });
 
@@ -177,7 +180,7 @@ export function aggregateBoulonnage(lines: BoulonnageLine[], infoMap: ChantierIn
   })).sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label, 'fr', { numeric: true }));
 
   const totals = detailRows.reduce(
-    (t, r) => ({ ...t, bolts: t.bolts + r.bolts, grillage: t.grillage + r.grillage, p1: t.p1 + r.p1, p2: t.p2 + r.p2, p3: t.p3 + r.p3 }),
+    (t, r) => ({ ...t, bolts: t.bolts + r.bolts, grillage: r1(t.grillage + r.grillage), p1: t.p1 + r.p1, p2: t.p2 + r.p2, p3: t.p3 + r.p3 }),
     { bolts: 0, grillage: 0, p1: 0, p2: 0, p3: 0, days: 0, chantiers: 0 }
   );
   totals.days = new Set(detailRows.map(r => r.date)).size;
@@ -228,9 +231,10 @@ const HEADER_ROWS = 4;
 const HEADER_ROW_PT = 30;
 const GAP_PT = 1.5;
 const pxOf = (w: number) => Math.round(w * 7);
-// Entiers uniquement, sans séparateur de milliers ni décimale (jamais de virgule dans le rapport) ; zéro affiché « – »
+// Comptes : entiers, sans séparateur de milliers ni décimale ; zéro affiché « – »
 const COUNT_FMT = '0;-0;"–"';
-const AREA_FMT = '0;-0;"–"';
+// Grillage : m² au dixième (valeurs déjà arrondies), décimale seulement si elle existe (6 → « 6 », 1,3 → « 1,3 ») ; zéro « – »
+const AREA_FMT = '[=0]"–";General';
 
 export function buildBoulonnageWorkbook(ExcelJS: any, report: BoulonnageReport, meta: ReportMeta, logo: LogoData | null) {
   const workbook = new ExcelJS.Workbook();
@@ -530,7 +534,7 @@ export function buildBoulonnageWorkbook(ExcelJS: any, report: BoulonnageReport, 
           dataRow(ws, [dt, jour, label, r.p1, r.p2, r.p3, r.bolts, r.grillage], cols);
         });
         if (rows.length > 1) {
-          const t = rows.reduce((a, r) => ({ p1: a.p1 + r.p1, p2: a.p2 + r.p2, p3: a.p3 + r.p3, bolts: a.bolts + r.bolts, grillage: a.grillage + r.grillage }), { p1: 0, p2: 0, p3: 0, bolts: 0, grillage: 0 });
+          const t = rows.reduce((a, r) => ({ p1: a.p1 + r.p1, p2: a.p2 + r.p2, p3: a.p3 + r.p3, bolts: a.bolts + r.bolts, grillage: r1(a.grillage + r.grillage) }), { p1: 0, p2: 0, p3: 0, bolts: 0, grillage: 0 });
           totalRow(ws, [dt, jour, 'Total du jour', t.p1, t.p2, t.p3, t.bolts, t.grillage], cols);
         }
       });

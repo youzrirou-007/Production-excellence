@@ -30,11 +30,27 @@ export function isSealedRegister(doc: any): boolean {
 }
 
 /**
+ * Un document est un « modèle d'export » créé par le Pont SMI : sa racine porte `status: 'scelle'` mais au moins
+ * un de ses postes est `status: 'planifie'` (le réalisé n'y est pas encore saisi). Un vrai registre scellé n'a
+ * jamais de poste « planifie ». Ce cas doit être traité comme un registre à remplir, PAS comme un registre scellé
+ * en lecture seule — sinon la page se verrouille dès l'export et le descellement devient impossible.
+ */
+export function isExportTemplate(doc: any): boolean {
+  if (!doc) return false;
+  if (doc.status !== 'scelle') return false;
+  const postes = doc.postes && typeof doc.postes === 'object' ? Object.values(doc.postes) : [];
+  return postes.some((p: any) => p && p.status === 'planifie');
+}
+
+/**
  * Statut à afficher / tester pour un registre : le statut enregistré, ou « scelle » pour un ancien registre
  * sans statut (voir ci-dessus). `undefined` quand le document n'existe pas ou n'est pas exploitable.
+ * Un modèle d'export (racine « scelle » + poste « planifie ») est rapporté « planifie » : il est à remplir,
+ * donc éditable, et ne compte jamais comme un jour réalisé/scellé.
  */
 export function effectiveRegisterStatus(doc: any): string | undefined {
   if (!doc) return undefined;
+  if (isExportTemplate(doc)) return 'planifie';
   if (hasStatus(doc)) return doc.status;
   return isSealedRegister(doc) ? 'scelle' : undefined;
 }

@@ -1,6 +1,8 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { CheckCircle2, HelpCircle, TrendingDown, XCircle } from 'lucide-react';
+import { lowYieldThreshold } from '../../lib/nonRealisation';
+import { toFixedFr } from '../../lib/formatNumber';
 
 export type Step8Answer = 'volee_ratee' | 'rendement_faible' | 'aucune';
 
@@ -15,46 +17,55 @@ interface Step8Case {
 /**
  * Règle de l'application (page « Explications ») :
  *  - volée ratée : la ligne de minage est marquée V.R ;
- *  - rendement faible : volée réalisée dont le rendement (métrage ÷ nombre de volées) est ≤ 1,3 m (barre 1,8 m) ou ≤ 1,9 m (barre 2,4 m) ;
+ *  - rendement faible : volée réalisée dont le rendement (métrage ÷ nombre de volées) est ≤ au seuil « Faible »
+ *    de sa barre, réglé dans l'Administration (lib/yieldClassification.ts) ;
  *  - un métrage de 0 m SANS V.R n'est pas signalé.
+ * Les cas sont construits à partir des seuils ACTIFS : ils restent justes si l'Administration les change.
  */
-export const STEP8_CASES: Step8Case[] = [
-  {
-    id: 'a',
-    title: 'Cas A',
-    facts: 'Barre 1,8 m · ligne marquée V.R · 0 m',
-    answer: 'volee_ratee',
-    why: 'Une ligne marquée V.R est une volée ratée. Causes proposées : Barre conique cassée, Taillant cassé ou Autre.'
-  },
-  {
-    id: 'b',
-    title: 'Cas B',
-    facts: 'Barre 1,8 m · 1 volée · 0,9 m réalisé',
-    answer: 'rendement_faible',
-    why: '0,9 m est inférieur au seuil de 1,3 m de la barre 1,8 m : rendement faible.'
-  },
-  {
-    id: 'c',
-    title: 'Cas C',
-    facts: 'Barre 2,4 m · 1 volée · 2,0 m réalisé',
-    answer: 'aucune',
-    why: '2,0 m dépasse le seuil de 1,9 m de la barre 2,4 m : aucune explication demandée.'
-  },
-  {
-    id: 'd',
-    title: 'Cas D',
-    facts: 'Barre 1,8 m · 2 volées · 2,6 m réalisés',
-    answer: 'rendement_faible',
-    why: '2,6 m ÷ 2 volées = 1,3 m par volée. Le seuil est inclus (≤ 1,3 m) : rendement faible.'
-  },
-  {
-    id: 'e',
-    title: 'Cas E',
-    facts: 'Barre 1,8 m · 1 volée · 0 m · V.R non coché',
-    answer: 'aucune',
-    why: "0 m sans V.R n'est pas signalé : l'application croit à une volée non renseignée. Si la volée a vraiment raté, cochez V.R avant de sceller."
-  }
-];
+export const getStep8Cases = (): Step8Case[] => {
+  const t18 = lowYieldThreshold('1.8m');
+  const t24 = lowYieldThreshold('2.4m');
+  const m = (v: number) => `${toFixedFr(v, 1)} m`;
+  const lowB = Math.max(0.1, Math.round((t18 - 0.4) * 10) / 10);   // nettement sous le seuil 1,8 m
+  const highC = Math.round((t24 + 0.1) * 10) / 10;                 // juste au-dessus du seuil 2,4 m
+  return [
+    {
+      id: 'a',
+      title: 'Cas A',
+      facts: 'Barre 1,8 m · ligne marquée V.R · 0 m',
+      answer: 'volee_ratee',
+      why: 'Une ligne marquée V.R est une volée ratée. Causes proposées : Barre conique cassée, Taillant cassé ou Autre.'
+    },
+    {
+      id: 'b',
+      title: 'Cas B',
+      facts: `Barre 1,8 m · 1 volée · ${m(lowB)} réalisé`,
+      answer: 'rendement_faible',
+      why: `${m(lowB)} est inférieur au seuil de ${m(t18)} de la barre 1,8 m : rendement faible.`
+    },
+    {
+      id: 'c',
+      title: 'Cas C',
+      facts: `Barre 2,4 m · 1 volée · ${m(highC)} réalisé`,
+      answer: 'aucune',
+      why: `${m(highC)} dépasse le seuil de ${m(t24)} de la barre 2,4 m : aucune explication demandée.`
+    },
+    {
+      id: 'd',
+      title: 'Cas D',
+      facts: `Barre 1,8 m · 2 volées · ${m(t18 * 2)} réalisés`,
+      answer: 'rendement_faible',
+      why: `${m(t18 * 2)} ÷ 2 volées = ${m(t18)} par volée. Le seuil est inclus (≤ ${m(t18)}) : rendement faible.`
+    },
+    {
+      id: 'e',
+      title: 'Cas E',
+      facts: 'Barre 1,8 m · 1 volée · 0 m · V.R non coché',
+      answer: 'aucune',
+      why: "0 m sans V.R n'est pas signalé : l'application croit à une volée non renseignée. Si la volée a vraiment raté, cochez V.R avant de sceller."
+    }
+  ];
+};
 
 const ANSWER_LABELS: { val: Step8Answer; label: string }[] = [
   { val: 'volee_ratee', label: 'Volée ratée' },
@@ -64,7 +75,7 @@ const ANSWER_LABELS: { val: Step8Answer; label: string }[] = [
 
 /** Étape 8 réussie : V.R marqué, les cinq cas justes et la bonne réponse au quiz. */
 export const isStep8Complete = (voleeRateeMarked: boolean, answers: Record<string, string>, quiz: string): boolean =>
-  voleeRateeMarked && STEP8_CASES.every(c => answers[c.id] === c.answer) && quiz === 'explications';
+  voleeRateeMarked && getStep8Cases().every(c => answers[c.id] === c.answer) && quiz === 'explications';
 
 interface Step8Props {
   step8VR: boolean;
@@ -84,6 +95,7 @@ export const Step8FailedBlasts: React.FC<Step8Props> = ({
   setStep8Q
 }) => {
 
+  const STEP8_CASES = getStep8Cases();
   const allCasesCorrect = STEP8_CASES.every(c => step8Answers[c.id] === c.answer);
   // Valeurs de la ligne d'exemple : « avant » le marquage V.R, puis remises à zéro par l'application.
   const cells = step8VR

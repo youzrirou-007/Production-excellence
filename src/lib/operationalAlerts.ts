@@ -6,6 +6,9 @@
  * uniquement les fiches de planning qu'on lui donne : le périmètre (période choisie ou tout l'historique) est
  * décidé par l'appelant.
  */
+import { realMatriculesOfPoste } from './planPresence';
+import { chantierSection } from './operationTypes';
+import { plannedAgentsOfPost } from './presence';
 import { format, parseISO } from 'date-fns';
 import { avgPerRound, countsInYieldAverage, classifyYield, barLabel, YIELD_THRESHOLDS } from './yieldClassification';
 import { planningIdForProductionDate, type AdvanceSettings } from './plannedMeterage';
@@ -34,7 +37,7 @@ export const RED_BELOW_PCT = 80;
 
 export const severityOrder: Record<AlertType, number> = { red: 0, amber: 1, blue: 2 };
 
-const GALLERY_LABELS: Record<string, string> = { '9m2': '9 m²', '12m2': '12 m²' };
+const GALLERY_LABELS: Record<string, string> = { '9m2': '9 m²', '12m2': '12 m²', '9m2_intl': '9 m² (international)', '12m2_intl': '12 m² (international)' };
 
 export interface OperationalAlertsInput {
   /** Registres de production SCELLÉS du périmètre analysé. */
@@ -80,7 +83,7 @@ export function generateOperationalAlerts({ sealedDocs, planningSheets, chantier
   let overallM18 = 0, overallR18 = 0, overallM24 = 0, overallR24 = 0;
   // Explosifs spécifiques : on compare un chantier aux chantiers du MÊME gabarit (une galerie de 12 m² consomme plus qu'une de 9 m²)
   const gabaritTotals: Record<string, { meters: number; explosives: number }> = {};
-  const gabaritOf = (cid: string): string => chantierById.get(cid)?.galleryType || 'inconnu';
+  const gabaritOf = (cid: string): string => { const sct = chantierSection(chantierById.get(cid)); return sct ? `${sct}m2` : 'inconnu'; };
 
   sealedDocs.forEach(pDoc => {
     const date = docDateOf(pDoc) || String(pDoc.id);
@@ -91,13 +94,13 @@ export function generateOperationalAlerts({ sealedDocs, planningSheets, chantier
         if (!c) return;
         if (!specs[c.id]) specs[c.id] = { meters: 0, explosives: 0, m18: 0, r18: 0, m24: 0, r24: 0 };
         const sp = specs[c.id];
-        const explosives = r.anfo + r.tovex;
+        const explosives = r.anfo; // ANFO seul, jamais additionné au Tovex
         sp.meters += r.meters;
         sp.explosives += explosives;
         if (countsInYieldAverage(r.meters, r.rounds, r.isRatee)) {
           if (r.bar === '2.4m') {
             sp.m24 += r.meters; sp.r24 += r.rounds; overallM24 += r.meters; overallR24 += r.rounds;
-          } else {
+          } else if (r.bar === '1.8m') {
             sp.m18 += r.meters; sp.r18 += r.rounds; overallM18 += r.meters; overallR18 += r.rounds;
           }
         }
@@ -129,8 +132,8 @@ export function generateOperationalAlerts({ sealedDocs, planningSheets, chantier
       list.push({
         id: `exp-${cId}`,
         type: 'red',
-        title: "SURCONSOMMATION D'EXPLOSIFS",
-        message: `Le chantier "${nameOf(cId)}" consomme ${toFixedFr(specExp, 1)} kg d'explosifs par mètre foré, contre une moyenne de ${toFixedFr(groupAvg, 1)} kg/m pour ${groupLabel}.`,
+        title: "SURCONSOMMATION D'ANFO",
+        message: `Le chantier "${nameOf(cId)}" consomme ${toFixedFr(specExp, 1)} kg d'ANFO par mètre foré, contre une moyenne de ${toFixedFr(groupAvg, 1)} kg/m pour ${groupLabel}.`,
         category: 'ÉNERGIE',
         metric: `${toFixedFr(specExp, 1)} kg/m`,
         deviation: `+${pct.toFixed(0)}%`
@@ -197,21 +200,11 @@ export function generateOperationalAlerts({ sealedDocs, planningSheets, chantier
     let dailyRealPres = 0;
     let dailyPlanPres = 0;
 
-    const collect = (post: any, set: Set<string>, src: 'reel' | 'plan') => {
-      const pick = (r: any) => (src === 'reel' ? (r.reel || r) : (r.plan || r));
-      (post.minage || []).forEach((r: any) => { const x = pick(r); [x.minerMatricule, x.assistantMatricule].forEach(m => m && set.add(String(m).trim().toUpperCase())); });
-      (post.deblayage || []).forEach((r: any) => { const x = pick(r); if (x.driverMatricule) set.add(String(x.driverMatricule).trim().toUpperCase()); });
-      (post.extraction || []).forEach((r: any) => {
-        const x = pick(r);
-        [x.treuilliste, x.equipier1, x.equipier2, x.equipier3, x.equipier4].forEach(m => m && set.add(String(m).trim().toUpperCase()));
-      });
-    };
-
     POSTES.forEach(pKey => {
       const realSet = new Set<string>();
       const planSet = new Set<string>();
-      collect(pDoc.postes?.[pKey] || {}, realSet, 'reel');
-      collect(sDoc.postes?.[pKey] || {}, planSet, 'plan');
+      realMatriculesOfPoste(pDoc.postes?.[pKey]).forEach(m => realSet.add(m));
+      plannedAgentsOfPost(sDoc.postes?.[pKey]).forEach(m => planSet.add(m));
       dailyRealPres += realSet.size;
       dailyPlanPres += planSet.size;
     });

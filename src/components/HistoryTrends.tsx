@@ -2,7 +2,9 @@ import React, { useState, useMemo } from 'react';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { plannedWagonsOfRow } from '../lib/daySummaries';
 import { recordSectorOf, normalizeSectorName } from '../lib/sectorAggregates';
-import { normalizeBarType, countsInYieldAverage } from '../lib/yieldClassification';
+import { presentAgentsOfRegister } from '../lib/presence';
+import { countsInYieldAverage } from '../lib/yieldClassification';
+import { barOfRow } from '../lib/operationTypes';
 import { 
   ResponsiveContainer, 
   AreaChart, 
@@ -28,7 +30,7 @@ import {
 import { format, parseISO } from 'date-fns';
 import { chartTooltipFormatter, toFixedFr, axisTickFr } from '../lib/formatNumber';
 import { plannedMeterageOf, planningIdForProductionDate, productionDateForPlanningId, type AdvanceSettings } from '../lib/plannedMeterage';
-import { serverNow } from '../lib/serverClock';
+import { serverNow, serverMiningDayStr } from '../lib/serverClock';
 
 interface HistoryTrendsProps {
   allProductionDocs: any[];
@@ -61,7 +63,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
   const compiledHistory = useMemo(() => {
     // Jours de l'historique : tous les registres scellés + les jours PASSÉS planifiés sans registre scellé
     // (prévu non réalisé : ils comptent avec 0 m réalisé, jamais un jour à venir).
-    const todayStr = format(new Date(serverNow()), 'yyyy-MM-dd');
+    const todayStr = serverMiningDayStr();
     const prodByDate = new Map<string, any>();
     allProductionDocs.forEach(d => prodByDate.set(d.id, d));
     const dateSet = new Set<string>(prodByDate.keys());
@@ -98,9 +100,8 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
       let met18 = 0, rnd18 = 0, met24 = 0, rnd24 = 0;
       let realAnfo = 0;
       let realTovex = 0;
-      // Agents distincts du jour (mêmes champs que le tableau de bord)
-      const presentAgents = new Set<string>();
-      const addAgent = (m: unknown) => { if (typeof m === 'string' && m.trim()) presentAgents.add(m.trim().toUpperCase()); };
+      // Agents distincts du jour : règle unique partagée (lib/presence)
+      const presentAgents = presentAgentsOfRegister(pDoc, chantiers);
 
       // Extract real minage & deblayage & extraction
       if (pDoc.postes) {
@@ -116,10 +117,11 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
                 const vMet = Number(r.realMeterage || 0);
                 const vRnd = Number(r.realRounds || 0);
                 if (countsInYieldAverage(vMet, vRnd, r.volee_ratee)) {
-                  if (normalizeBarType(r.barType || row.plan?.barType) === '2.4m') {
+                  const bar = barOfRow(row);
+                  if (bar === '2.4m') {
                     met24 += vMet;
                     rnd24 += vRnd;
-                  } else {
+                  } else if (bar === '1.8m') {
                     met18 += vMet;
                     rnd18 += vRnd;
                   }
@@ -127,8 +129,6 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
               }
               realAnfo += Number(r.anfo || 0);
               realTovex += Number(r.tovex || 0);
-              addAgent(r.minerMatricule);
-              addAgent(r.assistantMatricule);
             }
           });
 
@@ -136,18 +136,12 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
             if (isTargetSector(getRecordSectorGroup(row))) {
               const r = row.reel || row || {};
               realVol += Number(r.volumeEstimated || 0);
-              addAgent(r.driverMatricule);
             }
           });
 
           (post.extraction || []).forEach((row: any) => {
             const r = row.reel || row || {};
             realWag += Number(r.wagonsActual || 0);
-            addAgent(r.treuilliste);
-            addAgent(r.equipier1);
-            addAgent(r.equipier2);
-            addAgent(r.equipier3);
-            addAgent(r.equipier4);
           });
         });
       }
@@ -210,8 +204,10 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         formattedDate = format(parseISO(dateStr), 'dd/MM');
       } catch(e){}
 
-      const totalExplosives = realAnfo + realTovex;
-      const specificExplosive = realMet > 0 ? totalExplosives / realMet : 0;
+      const totalExplosives = realAnfo; // ANFO seul (Tovex et amorces à part)
+      const specificExplosive = realMet > 0 ? totalExplosives / realMet : null;
+      // Un jour passé planifié sans registre scellé : son prévu compte dans le cumul, mais il n'a pas de « réalisé » à tracer
+      const hasRegister = prodByDate.has(dateStr);
 
       return {
         date: dateStr,
@@ -224,8 +220,9 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         planWag,
         realPresence: presentAgents.size,
         realExplosives: totalExplosives,
-        realAnfoTovex: totalExplosives,
-        specificExplosive: Number(specificExplosive.toFixed(2)),
+        realTovex: Number(realTovex.toFixed(2)),
+        specificExplosive: specificExplosive === null ? null : Number(specificExplosive.toFixed(2)),
+        hasRegister,
         met18: Number(met18.toFixed(2)),
         rnd18,
         met24: Number(met24.toFixed(2)),
@@ -248,8 +245,10 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
       let sumM18 = 0, sumR18 = 0, sumM24 = 0, sumR24 = 0;
       let count = 0;
 
+      // Fenêtre de N jours calendaires ; seuls les jours avec un registre scellé entrent dans la moyenne
       const windowSize = maWindow;
       for (let i = Math.max(0, idx - (windowSize - 1)); i <= idx; i++) {
+        if (!arr[i].hasRegister) continue;
         sumMet += arr[i].realMet;
         sumVol += arr[i].realVol;
         sumWag += arr[i].realWag;
@@ -262,16 +261,17 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         count++;
       }
 
+      const avg = (v: number, d: number) => (count > 0 ? Number((v / count).toFixed(d)) : null);
       return {
         ...p,
-        movingAvgMeters: Number((sumMet / count).toFixed(1)),
-        movingAvgVolume: Number((sumVol / count).toFixed(1)),
-        movingAvgWagons: Number((sumWag / count).toFixed(1)),
+        movingAvgMeters: avg(sumMet, 1),
+        movingAvgVolume: avg(sumVol, 1),
+        movingAvgWagons: avg(sumWag, 1),
         movingAvgYield18: sumR18 > 0 ? Number((sumM18 / sumR18).toFixed(2)) : null,
         movingAvgYield24: sumR24 > 0 ? Number((sumM24 / sumR24).toFixed(2)) : null,
         // Ratio explosifs de la fenêtre : total kg ÷ total mètres (et non la moyenne de ratios journaliers)
         movingAvgExplosive: sumMet > 0 ? Number((sumExpKg / sumMet).toFixed(2)) : null,
-        movingAvgPresence: Number((sumPres / count).toFixed(1))
+        movingAvgPresence: avg(sumPres, 1)
       };
     });
   }, [allProductionDocs, allPlanningSheets, maWindow, chantiers, wagonsTargetForRegister, advances]);
@@ -310,8 +310,9 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
     const prevStart = addDays(curStart, -windowDays);
     // La période précédente doit être entièrement couverte par l'historique
     if (compiledHistory[0].date > prevStart) return null;
-    const currentPeriod = compiledHistory.filter(p => p.date >= curStart);
-    const precedingPeriod = compiledHistory.filter(p => p.date >= prevStart && p.date < curStart);
+    // Moyennes par jour de registre scellé (un registre manquant n'est pas un jour à 0)
+    const currentPeriod = compiledHistory.filter(p => p.date >= curStart && p.hasRegister);
+    const precedingPeriod = compiledHistory.filter(p => p.date >= prevStart && p.date < curStart && p.hasRegister);
     if (currentPeriod.length === 0 || precedingPeriod.length === 0) return null;
 
     const calcAvg = (arr: any[], key: string) => {
@@ -366,11 +367,28 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
   }, [compiledHistory, windowDays, lastDate, metricTab]);
 
   // Overall metric totals for display
-  const metricStats = useMemo(() => ({
-    totalMet: filteredHistory.reduce((acc, p) => acc + p.realMet, 0),
-    totalVol: filteredHistory.reduce((acc, p) => acc + p.realVol, 0),
-    totalWag: filteredHistory.reduce((acc, p) => acc + p.realWag, 0)
-  }), [filteredHistory]);
+  const metricStats = useMemo(() => {
+    const reg = filteredHistory.filter(p => p.hasRegister);
+    const sum = (f: (p: any) => number) => reg.reduce((acc, p) => acc + (f(p) || 0), 0);
+    const met18 = sum(p => p.met18), rnd18 = sum(p => p.rnd18), met24 = sum(p => p.met24), rnd24 = sum(p => p.rnd24);
+    const totalMet = sum(p => p.realMet);
+    return {
+      totalMet,
+      totalVol: sum(p => p.realVol),
+      totalWag: sum(p => p.realWag),
+      yield18: rnd18 > 0 ? met18 / rnd18 : null,
+      yield24: rnd24 > 0 ? met24 / rnd24 : null,
+      explosive: totalMet > 0 ? sum(p => p.realExplosives) / totalMet : null,
+      presence: reg.length > 0 ? sum(p => p.realPresence) / reg.length : null,
+      registered: reg.length,
+      missing: filteredHistory.filter(p => !p.hasRegister).map(p => p.date),
+    };
+  }, [filteredHistory]);
+
+  // Courbes : rien n'est tracé pour un jour sans registre scellé (pas de faux « 0 »)
+  const chartData = useMemo(() => filteredHistory.map(p => (p.hasRegister ? p : {
+    ...p, realMet: null, realVol: null, realWag: null, realPresence: null, specificExplosive: null, yieldPerVol18: null, yieldPerVol24: null,
+  })), [filteredHistory]);
 
   const activeMetricLabel = useMemo(() => {
     switch (metricTab) {
@@ -379,7 +397,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
       case 'extraction': return { name: 'Wagons extraits', unit: 'wagons', maKey: 'movingAvgWagons', rawKey: 'realWag', targetKey: 'planWag', color: '#6366f1' };
       case 'rendement18': return { name: 'Rendement de tir — barre 1,8 m', unit: 'm/volée', maKey: 'movingAvgYield18', rawKey: 'yieldPerVol18', color: '#10b981' };
       case 'rendement24': return { name: 'Rendement de tir — barre 2,4 m', unit: 'm/volée', maKey: 'movingAvgYield24', rawKey: 'yieldPerVol24', color: '#16a34a' };
-      case 'explosifs': return { name: 'Explosifs par mètre foré', unit: 'kg/m', maKey: 'movingAvgExplosive', rawKey: 'specificExplosive', color: '#f43f5e' };
+      case 'explosifs': return { name: 'ANFO par mètre foré', unit: 'kg/m', maKey: 'movingAvgExplosive', rawKey: 'specificExplosive', color: '#f43f5e' };
       default: return { name: 'Agents présents', unit: 'agents', maKey: 'movingAvgPresence', rawKey: 'realPresence', color: '#8b5cf6' };
     }
   }, [metricTab]);
@@ -387,8 +405,8 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Top filter dashboard */}
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-slate-50 border border-[#d4af37]/35 p-4.5 rounded-2xl relative overflow-hidden shadow-2xs">
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-white border border-[#d4af37]/35 p-4.5 rounded-2xl relative overflow-hidden shadow-2xs">
+        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#b8860b] via-[#e0b83a] to-[#b8860b]" />
         <div className="flex items-center gap-2 mt-1">
           <ChartIcon className="w-5 h-5 text-[#b8860b]" />
           <div>
@@ -412,7 +430,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
                 key={tf.id}
                 onClick={() => setTimeframe(tf.id as any)}
                 className={`text-[9.5px] font-black uppercase py-1.5 px-3 rounded-lg cursor-pointer transition-all ${
-                  timeframe === tf.id ? 'bg-[#b8860b] text-white' : 'text-slate-500 hover:text-slate-800'
+                  timeframe === tf.id ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 {tf.label}
@@ -426,7 +444,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
             <button
               onClick={() => setMaWindow(7)}
               className={`text-[9.5px] font-black uppercase py-1 px-2.5 rounded-lg cursor-pointer transition-all ${
-                maWindow === 7 ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-800'
+                maWindow === 7 ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               7 jours
@@ -434,7 +452,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
             <button
               onClick={() => setMaWindow(30)}
               className={`text-[9.5px] font-black uppercase py-1 px-2.5 rounded-lg cursor-pointer transition-all ${
-                maWindow === 30 ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-800'
+                maWindow === 30 ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               30 jours
@@ -444,26 +462,26 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
       </div>
 
       {/* METRIC SELECTION TABS */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
         {[
           { id: 'forage', label: 'Forage (m)', icon: <Activity className="w-3.5 h-3.5" />, val: `${toFixedFr(metricStats.totalMet, 0)} m` },
           { id: 'deblayage', label: 'Déblayage (m³)', icon: <Tractor className="w-3.5 h-3.5" />, val: `${toFixedFr(metricStats.totalVol, 0)} m³` },
           { id: 'extraction', label: 'Extraction (wagons)', icon: <Zap className="w-3.5 h-3.5" />, val: `${metricStats.totalWag} wagons` },
-          { id: 'rendement18', label: 'Rendement 1,8 m', icon: <TrendingUp className="w-3.5 h-3.5" />, val: 'm/volée' },
-          { id: 'rendement24', label: 'Rendement 2,4 m', icon: <TrendingUp className="w-3.5 h-3.5" />, val: 'm/volée' },
-          { id: 'explosifs', label: 'Explosifs', icon: <Bomb className="w-3.5 h-3.5" />, val: 'kg/m' },
-          { id: 'presences', label: 'Présences', icon: <Users className="w-3.5 h-3.5" />, val: 'agents/jour' }
+          { id: 'rendement18', label: 'Rendement 1,8 m', icon: <TrendingUp className="w-3.5 h-3.5" />, val: metricStats.yield18 === null ? '—' : `${toFixedFr(metricStats.yield18, 2)} m/volée` },
+          { id: 'rendement24', label: 'Rendement 2,4 m', icon: <TrendingUp className="w-3.5 h-3.5" />, val: metricStats.yield24 === null ? '—' : `${toFixedFr(metricStats.yield24, 2)} m/volée` },
+          { id: 'explosifs', label: 'ANFO', icon: <Bomb className="w-3.5 h-3.5" />, val: metricStats.explosive === null ? '—' : `${toFixedFr(metricStats.explosive, 2)} kg/m` },
+          { id: 'presences', label: 'Présences', icon: <Users className="w-3.5 h-3.5" />, val: metricStats.presence === null ? '—' : `${toFixedFr(metricStats.presence, 1)} agents/jour` }
         ].map(m => (
           <button
             key={m.id}
             onClick={() => setMetricTab(m.id as any)}
             className={`p-3 border rounded-xl flex flex-col justify-between items-start text-left cursor-pointer transition-all shadow-3xs relative overflow-hidden ${
               metricTab === m.id 
-                ? 'border-[#d4af37] bg-amber-50/10 text-[#b8860b]' 
+                ? 'border-[#d4af37] bg-[#FFF8E1] text-[#9C7A2B] ring-1 ring-[#E9D49A]' 
                 : 'border-[#d4af37]/35 bg-white text-slate-500 hover:border-[#d4af37]/75'
             }`}
           >
-            <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
+            <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-[#b8860b] via-[#e0b83a] to-[#b8860b]" />
             <div className="flex items-center gap-1.5 mt-1">
               {m.icon}
               <span className="text-[9.5px] font-black uppercase tracking-wide">{m.label}</span>
@@ -473,17 +491,25 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         ))}
       </div>
 
+      {metricStats.missing.length > 0 && (
+        <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+          {metricStats.missing.length} jour{metricStats.missing.length > 1 ? 's' : ''} planifié{metricStats.missing.length > 1 ? 's' : ''} sans registre scellé sur la période :{' '}
+          {metricStats.missing.slice(-10).map(d => d.split('-').reverse().join('/')).join(', ')}{metricStats.missing.length > 10 ? '…' : ''}.
+          {' '}Ces jours ne sont pas tracés ; leur prévu reste dans le cumul.
+        </p>
+      )}
+
       {/* COMPARISON AND CHART GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
         {/* Period-over-period comparison card */}
         <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-5 flex flex-col justify-between space-y-4 relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
+          <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#b8860b] via-[#e0b83a] to-[#b8860b]" />
           <div className="mt-1">
             <span className="text-[8.5px] font-extrabold text-slate-400 uppercase tracking-widest block">Comparaison de périodes</span>
             <h3 className="text-xs font-black uppercase text-slate-800 mt-1">Évolution de la performance</h3>
             <p className="text-[9.5px] text-slate-400 uppercase font-bold leading-normal mt-1.5">
-              {windowDays === null ? 'Choisissez une durée (30, 90, 180 ou 365 jours) pour comparer à la période précédente.' : `Compare la moyenne par jour des ${windowDays} derniers jours avec celle des ${windowDays} jours immédiatement précédents.`}
+              {windowDays === null ? 'Choisissez une durée (30, 90, 180 ou 365 jours) pour comparer à la période précédente.' : `Compare la moyenne par jour de registre scellé des ${windowDays} derniers jours avec celle des ${windowDays} jours précédents.`}
             </p>
           </div>
 
@@ -534,23 +560,23 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
 
           {/* Dynamic helper alert */}
           <div className="bg-slate-50 border border-slate-100 p-3 rounded-xl text-[9px] font-medium text-slate-500 leading-normal">
-            <strong className="font-extrabold text-slate-800 uppercase">Lecture :</strong> la moyenne mobile porte sur les {maWindow} derniers jours de production ; elle lisse les variations d'un jour à l'autre pour faire ressortir la tendance. Les jours passés planifiés sans registre scellé comptent pour 0 m réalisé.
+            <strong className="font-extrabold text-slate-800 uppercase">Lecture :</strong> la moyenne mobile porte sur les registres scellés des {maWindow} derniers jours ; elle lisse les variations d'un jour à l'autre. Un jour sans registre scellé n'est pas tracé (aucun faux « 0 ») ; son prévu reste dans le cumul.
           </div>
         </div>
 
         {/* Main Chart Card */}
         <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-5 col-span-1 lg:col-span-2 space-y-4 relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
+          <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#b8860b] via-[#e0b83a] to-[#b8860b]" />
           <div className="flex justify-between items-center border-b border-slate-100 pb-3 mt-1">
             <h3 className="text-xs font-black uppercase text-slate-800 tracking-wide flex items-center gap-1.5">
               <Activity className="w-4 h-4 text-[#b8860b]" /> {activeMetricLabel.name} ({activeMetricLabel.unit})
             </h3>
-            <span className="text-[8px] font-black uppercase bg-slate-100 px-2 py-0.5 rounded text-slate-500">Moyenne mobile : {maWindow} derniers jours de production</span>
+            <span className="text-[8px] font-black uppercase bg-slate-100 px-2 py-0.5 rounded text-slate-500">Moyenne mobile : registres scellés des {maWindow} derniers jours</span>
           </div>
 
           <div className="h-72 w-full font-mono text-[9px]">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={filteredHistory} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorMetricDynamic" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor={activeMetricLabel.color} stopOpacity={0.2}/>
@@ -579,7 +605,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
                   name={`Moyenne mobile (${activeMetricLabel.unit})`} 
                   type="monotone" 
                   dataKey={activeMetricLabel.maKey} 
-                  stroke="#0f172a" 
+                  stroke="#7C6A3E" 
                   strokeWidth={2.5} 
                   dot={false} 
                   strokeDasharray="4 4" 
@@ -606,7 +632,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
 
       {/* CUMULATIVE GAP ANALYSIS (DÉFICIT AVANCEMENT linéaire) */}
       <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-5 space-y-4 relative overflow-hidden">
-        <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
+        <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#b8860b] via-[#e0b83a] to-[#b8860b]" />
         <h3 className="text-xs font-black uppercase text-slate-800 mt-1">Forage cumulé : réalisé et prévu</h3>
         <p className="text-[10px] text-slate-500 uppercase leading-relaxed">
           Suit le forage cumulé (m) depuis le début de la période choisie par rapport au prévu. L'écart entre les deux courbes est le retard (ou l'avance) cumulé.

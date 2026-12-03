@@ -1,7 +1,4 @@
-import React, { useMemo, useState } from 'react';
-import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
-import { readWagonsTarget, docDateOf } from '../lib/wagonsTarget';
-import { normalizeBarType, countsInYieldAverage } from '../lib/yieldClassification';
+import React, { useEffect, useState } from 'react';
 import { YieldByBar } from './YieldByBar';
 import { 
   Award, 
@@ -15,13 +12,10 @@ import {
 } from 'lucide-react';
 import { toFixedFr } from '../lib/formatNumber';
 import { RankBadge } from './RankBadge';
+import { useLeaderboards } from './useLeaderboards';
 import type { AdvanceSettings } from '../lib/plannedMeterage';
-import { findChantierForRow } from '../lib/chantierProgress';
-import { calculateChiefStats } from '../lib/rhCalculations';
-import { computeSectorAggregates, recordSectorOf, normalizeSectorName } from '../lib/sectorAggregates';
-import { buildAlignedDays, type AlignedDay } from '../lib/alignedDays';
-import { serverNow } from '../lib/serverClock';
-import { format } from 'date-fns';
+import { normalizeSectorName } from '../lib/sectorAggregates';
+import type { AlignedDay } from '../lib/alignedDays';
 
 interface GlobalRankingsProps {
   allProductionDocs: any[];
@@ -37,6 +31,10 @@ interface GlobalRankingsProps {
   advances?: AdvanceSettings | null;
   /** Conservé pour compatibilité avec l'appelant (non utilisé ici). */
   engines?: any[];
+  /** Masque l'onglet « Secteurs » (Espace DT : la Santé des secteurs le montre déjà). */
+  hideSectors?: boolean;
+  /** Chiffre clé remonté à l'appelant (Espace DT) : le premier mineur du classement affiché. */
+  onSummary?: (summary: { name: string; meters: number } | null) => void;
 }
 
 // Couleur d'un taux de réalisation : mêmes seuils partout (vert ≥ 100 %, orange 80–99 %, rouge < 80 %)
@@ -47,7 +45,6 @@ const rateBadge = (rate: number | null): string =>
     : 'text-rose-700 bg-rose-50 border-rose-200';
 const rateText = (rate: number | null): string => (rate === null ? 'sans prévu' : `${rate.toFixed(0)}%`);
 
-const POSTES = ['poste1', 'poste2', 'poste3'] as const;
 
 export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
   allProductionDocs,
@@ -58,210 +55,29 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
   filterDate,
   filterMonth,
   alignedDays: alignedDaysProp,
-  advances
+  advances,
+  hideSectors = false,
+  onSummary
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'mineurs' | 'conducteurs' | 'chefs' | 'chantiers' | 'secteurs' | 'equipes'>('mineurs');
   const [searchQuery, setSearchQuery] = useState('');
-  const { wagonsTargetForRegister } = usePlatformSettings();
 
-  const getPersonnelName = (matricule: string) => {
-    if (!matricule) return '—';
-    const match = employees.find(e => e.matricule?.toUpperCase() === matricule.toUpperCase());
-    return match ? `${match.nom} ${match.prenom}` : matricule;
-  };
+  // Calcul des classements : hook partagé avec le podium de l'Espace DT (mêmes chiffres partout).
+  const { leaderboards, getPersonnelName } = useLeaderboards({
+    allProductionDocs, allPlanningSheets, chantiers, employees,
+    reportType, filterDate, filterMonth, alignedDays: alignedDaysProp, advances
+  });
 
-  const getChantierName = (id: string) => {
-    if (!id) return '—';
-    if (id.startsWith('stock_')) return id.replace('stock_', 'STOCK : ').toUpperCase();
-    const match = chantiers.find(c => c.id === id);
-    return match ? match.name : id;
-  };
+  // Premier mineur du classement (même liste que le tableau) remonté à l'appelant qui le demande.
+  const topMiner = leaderboards.miners[0];
+  const topMinerName = topMiner && topMiner.meters > 0 ? topMiner.name : null;
+  const topMinerMeters = topMiner ? topMiner.meters : 0;
+  useEffect(() => {
+    if (!onSummary) return;
+    onSummary(topMinerName ? { name: topMinerName, meters: topMinerMeters } : null);
+  }, [onSummary, topMinerName, topMinerMeters]);
 
-  // Jours d'analyse : fournis par le tableau de bord, sinon calculés avec la même règle
-  const alignedDays: AlignedDay[] = useMemo(
-    () => alignedDaysProp ?? buildAlignedDays({
-      reportType, filterDate, filterMonth,
-      productionDocs: allProductionDocs, planningSheets: allPlanningSheets,
-      todayStr: format(new Date(serverNow()), 'yyyy-MM-dd')
-    }),
-    [alignedDaysProp, reportType, filterDate, filterMonth, allProductionDocs, allPlanningSheets]
-  );
-
-  const leaderboards = useMemo(() => {
-    type Miner = { matricule: string; name: string; meters: number; rounds: number; anfo: number; tovex: number; shifts: Set<string>; m18: number; r18: number; m24: number; r24: number };
-    type Driver = { matricule: string; name: string; volume: number; godets: number; shifts: Set<string> };
-    type Chantier = { id: string; name: string; sector: string; meters: number; volume: number; rounds: number };
-    type Crew = { treuilliste: string; equipiers: string[]; wagonsActual: number; wagonsTarget: number; postes: number };
-
-    const minerData: Record<string, Miner> = {};
-    const driverData: Record<string, Driver> = {};
-    const chantierProgress: Record<string, Chantier> = {};
-    const crewData: Record<string, Crew> = {};
-    const chiefMatricules = new Set<string>();
-    const chiefNames: Record<string, string> = {};
-    const prodDocs: any[] = [];
-
-    const chantierEntry = (rowChantierId: string | undefined, names: Array<string | undefined>, date: string, secName: string): Chantier | null => {
-      if (!rowChantierId) return null;
-      const matched = findChantierForRow(chantiers as Array<{ id: string; name?: string; sector?: string }>, rowChantierId, names, date);
-      const key = matched?.id || rowChantierId;
-      if (!chantierProgress[key]) {
-        chantierProgress[key] = { id: key, name: getChantierName(key), sector: matched?.sector || secName, meters: 0, volume: 0, rounds: 0 };
-      }
-      return chantierProgress[key];
-    };
-
-    alignedDays.forEach(({ prodDate, prodDoc }) => {
-      if (!prodDoc) return;
-      prodDocs.push(prodDoc);
-      const date = docDateOf(prodDoc) || prodDate;
-
-      POSTES.forEach(pKey => {
-        const postObj = prodDoc.postes?.[pKey] || {};
-        const shiftKey = `${date}|${pKey}`;
-
-        // Chefs présents sur ce poste (chef de poste, second, chefs de secteur) — règle des Dossiers RH
-        const addChief = (mat: unknown, name?: string) => {
-          if (typeof mat !== 'string' || !mat.trim()) return;
-          const m = mat.trim().toUpperCase();
-          chiefMatricules.add(m);
-          if (name && !chiefNames[m]) chiefNames[m] = name;
-        };
-        addChief(postObj.chiefMatricule, postObj.chiefName);
-        addChief(postObj.secondChiefMatricule);
-        Object.values(postObj.sectorChefs || {}).forEach((sc: any) => {
-          addChief(sc?.chiefMatricule, sc?.chiefName);
-          addChief(sc?.secondChiefMatricule);
-        });
-
-        // Minage : mineurs et chantiers
-        (postObj.minage || []).forEach((row: any) => {
-          const r = row.reel || row || {};
-          const plan = row.plan || {};
-          const secName = recordSectorOf(row, chantiers);
-          const meters = Number(r.realMeterage || 0);
-          const rounds = Number(r.realRounds || 0);
-          const anfo = Number(r.anfo || 0);
-          const tovex = Number(r.tovex || 0);
-
-          if (r.minerMatricule) {
-            const mat = String(r.minerMatricule).toUpperCase().trim();
-            if (!minerData[mat]) {
-              minerData[mat] = { matricule: mat, name: getPersonnelName(mat), meters: 0, rounds: 0, anfo: 0, tovex: 0, shifts: new Set<string>(), m18: 0, r18: 0, m24: 0, r24: 0 };
-            }
-            const m = minerData[mat];
-            m.meters += meters;
-            m.rounds += rounds;
-            m.anfo += anfo;
-            m.tovex += tovex;
-            m.shifts.add(shiftKey);
-            // Cumul par barre : 1,8 m et 2,4 m ne sont jamais mélangées dans une moyenne ; seules les volées réalisées comptent
-            if (countsInYieldAverage(meters, rounds, r.volee_ratee)) {
-              if (normalizeBarType(r.barType || plan.barType) === '2.4m') { m.m24 += meters; m.r24 += rounds; }
-              else { m.m18 += meters; m.r18 += rounds; }
-            }
-          }
-
-          const entry = chantierEntry(r.chantierId || plan.chantierId || row.chantierId, [row.chantierName, r.chantierName], date, secName);
-          if (entry) { entry.meters += meters; entry.rounds += rounds; }
-        });
-
-        // Déblayage : conducteurs et chantiers
-        (postObj.deblayage || []).forEach((row: any) => {
-          const r = row.reel || row || {};
-          const plan = row.plan || {};
-          const secName = recordSectorOf(row, chantiers);
-          const vol = Number(r.volumeEstimated || 0);
-          const godets = Number(r.godets || 0);
-
-          if (r.driverMatricule) {
-            const mat = String(r.driverMatricule).toUpperCase().trim();
-            if (!driverData[mat]) {
-              driverData[mat] = { matricule: mat, name: getPersonnelName(mat), volume: 0, godets: 0, shifts: new Set<string>() };
-            }
-            driverData[mat].volume += vol;
-            driverData[mat].godets += godets;
-            driverData[mat].shifts.add(shiftKey);
-          }
-
-          const entry = chantierEntry(r.chantierId || plan.chantierId || row.chantierId, [row.chantierName, r.chantierName], date, secName);
-          if (entry) entry.volume += vol;
-        });
-
-        // Extraction : équipes (treuilliste + équipiers)
-        (postObj.extraction || []).forEach((row: any) => {
-          const r = row.reel || row || {};
-          const plan = row.plan || {};
-          const treuilliste = r.treuilliste;
-          if (!treuilliste) return;
-          const wAct = Number(r.wagonsActual || 0);
-          const wTarget = readWagonsTarget(plan.wagonsTarget) ?? readWagonsTarget(r.wagonsTarget) ?? wagonsTargetForRegister(docDateOf(prodDoc));
-          const crewKey = `${String(treuilliste).toUpperCase().trim()}_${r.equipier1 || ''}_${r.equipier2 || ''}`;
-          if (!crewData[crewKey]) {
-            crewData[crewKey] = {
-              treuilliste,
-              equipiers: [r.equipier1, r.equipier2, r.equipier3, r.equipier4].filter(Boolean),
-              wagonsActual: 0, wagonsTarget: 0, postes: 0
-            };
-          }
-          crewData[crewKey].wagonsActual += wAct;
-          crewData[crewKey].wagonsTarget += wTarget;
-          crewData[crewKey].postes += 1;
-        });
-      });
-    });
-
-    // Classés par la mesure principale (aucun « score » à pondération arbitraire)
-    const miners = Object.values(minerData).map(m => {
-      const explosivesTotal = m.anfo + m.tovex;
-      return {
-        ...m,
-        shiftsCount: m.shifts.size,
-        explosivesTotal,
-        explosiveEfficiency: m.meters > 0 ? explosivesTotal / m.meters : 0 // kg/m
-      };
-    }).sort((a, b) => b.meters - a.meters || b.rounds - a.rounds);
-
-    const drivers = Object.values(driverData).map(d => ({
-      ...d,
-      shiftsCount: d.shifts.size,
-      avgVolumePerGodet: d.godets > 0 ? d.volume / d.godets : 0
-    })).sort((a, b) => b.volume - a.volume || b.godets - a.godets);
-
-    // Chefs : mêmes calculs que le Dossier RH (postes dirigés, forage sous sa direction, prévu de la veille)
-    const chiefs = Array.from(chiefMatricules).map(mat => {
-      const st = calculateChiefStats(mat, prodDocs, allPlanningSheets, advances);
-      return { ...st, name: getPersonnelName(mat) !== mat ? getPersonnelName(mat) : (chiefNames[mat] || mat) };
-    }).sort((a, b) => {
-      const ra = a.metersAchievementRate, rb = b.metersAchievementRate;
-      if (ra === null && rb !== null) return 1;
-      if (ra !== null && rb === null) return -1;
-      if (ra !== null && rb !== null && rb !== ra) return rb - ra;
-      return b.totalMetersUnderManagement - a.totalMetersUnderManagement;
-    });
-
-    const totalMeters = Object.values(chantierProgress).reduce((acc, c) => acc + c.meters, 0);
-    const chantiersList = Object.values(chantierProgress).map(ch => ({
-      ...ch,
-      share: totalMeters > 0 ? (ch.meters / totalMeters) * 100 : 0
-    })).sort((a, b) => b.meters - a.meters || b.volume - a.volume);
-
-    const crews = Object.values(crewData).map(cr => ({
-      ...cr,
-      rate: cr.wagonsTarget > 0 ? (cr.wagonsActual / cr.wagonsTarget) * 100 : null as number | null,
-      wagonsPerPoste: cr.postes > 0 ? cr.wagonsActual / cr.postes : 0
-    })).sort((a, b) => {
-      if (a.rate === null && b.rate !== null) return 1;
-      if (a.rate !== null && b.rate === null) return -1;
-      if (a.rate !== null && b.rate !== null && b.rate !== a.rate) return b.rate - a.rate;
-      return b.wagonsActual - a.wagonsActual;
-    });
-
-    const { sectors, bure } = computeSectorAggregates(alignedDays, chantiers, advances);
-    return { miners, drivers, chiefs, chantiersList, crews, sectors, bure };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [alignedDays, chantiers, employees, allPlanningSheets, advances, wagonsTargetForRegister]);
-
+  /* Le rang (médaille) est celui du classement complet, jamais celui de la liste filtrée par la recherche. */
   const filterBySearch = (list: any[], fields: string[]) => {
     if (!searchQuery) return list;
     const q = searchQuery.toLowerCase().trim();
@@ -312,7 +128,7 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
           { id: 'chantiers', label: 'Chantiers', icon: <MapPin className="w-4 h-4" /> },
           { id: 'equipes', label: 'Équipes d\'extraction', icon: <Train className="w-4 h-4" /> },
           { id: 'secteurs', label: 'Secteurs', icon: <Layers className="w-4 h-4" /> }
-        ].map(tb => (
+        ].filter(tb => !(hideSectors && tb.id === 'secteurs')).map(tb => (
           <button
             key={tb.id}
             onClick={() => { setActiveSubTab(tb.id as any); setSearchQuery(''); }}
@@ -342,21 +158,21 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
             <div className="overflow-x-auto border border-slate-100 rounded-xl">
               <table className="w-full text-left border-collapse text-[10.5px]">
                 <thead>
-                  <tr className="bg-slate-900 text-white uppercase text-[8.5px] font-bold">
+                  <tr className="bg-[#FFF8E1] text-[#7C6A3E] border-b border-[#E9D49A] uppercase text-[8.5px] font-bold">
                     <Th>Rang</Th>
                     <Th center={false}>Mineur</Th>
                     <Th>Postes</Th>
                     <Th>Mètres forés</Th>
                     <Th>Volées tirées</Th>
                     <Th>Rendement (m / volée)</Th>
-                    <Th>Explosifs (kg)</Th>
-                    <Th>Explosifs (kg/m)</Th>
+                    <Th>ANFO (kg)</Th>
+                    <Th>ANFO (kg/m)</Th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filterBySearch(leaderboards.miners, ['name', 'matricule']).map((m, idx) => (
-                    <tr key={m.matricule} className={`hover:bg-slate-50/50 ${idx < 3 ? 'bg-amber-50/5' : ''}`}>
-                      <td className="p-3 text-center font-black text-xs">{getRankMedal(idx)}</td>
+                  {filterBySearch(leaderboards.miners, ['name', 'matricule']).map((m) => (
+                    <tr key={m.matricule} className={`hover:bg-slate-50/50 ${leaderboards.miners.indexOf(m) < 3 ? 'bg-amber-50/5' : ''}`}>
+                      <td className="p-3 text-center font-black text-xs">{getRankMedal(leaderboards.miners.indexOf(m))}</td>
                       <td className="p-3">
                         <div className="font-black uppercase text-slate-800">{m.name}</div>
                         <div className="text-[8.5px] font-mono text-slate-400 uppercase">Matricule : {m.matricule}</div>
@@ -365,10 +181,10 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
                       <td className="p-3 text-center font-mono font-black text-slate-800">{toFixedFr(m.meters, 1)} m</td>
                       <td className="p-3 text-center font-mono text-slate-600">{m.rounds}</td>
                       <td className="p-3 text-center">
-                        <YieldByBar meterage18={m.m18} rounds18={m.r18} meterage24={m.m24} rounds24={m.r24} size="sm" showCount={false} />
+                        <YieldByBar byBar={m.byBar} meterage18={m.m18} rounds18={m.r18} meterage24={m.m24} rounds24={m.r24} size="sm" showCount={false} />
                       </td>
-                      <td className="p-3 text-center font-mono text-slate-500">{toFixedFr(m.explosivesTotal, 0)} kg</td>
-                      <td className="p-3 text-center font-mono font-bold text-orange-600">{m.explosiveEfficiency > 0 ? `${toFixedFr(m.explosiveEfficiency, 1)} kg/m` : '—'}</td>
+                      <td className="p-3 text-center font-mono text-slate-500">{toFixedFr(m.anfoTotal, 0)} kg</td>
+                      <td className="p-3 text-center font-mono font-bold text-orange-600">{m.anfoPerMeter > 0 ? `${toFixedFr(m.anfoPerMeter, 1)} kg/m` : '—'}</td>
                     </tr>
                   ))}
                   {leaderboards.miners.length === 0 && (
@@ -393,7 +209,7 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
             <div className="overflow-x-auto border border-slate-100 rounded-xl">
               <table className="w-full text-left border-collapse text-[10.5px]">
                 <thead>
-                  <tr className="bg-slate-900 text-white uppercase text-[8.5px] font-bold">
+                  <tr className="bg-[#FFF8E1] text-[#7C6A3E] border-b border-[#E9D49A] uppercase text-[8.5px] font-bold">
                     <Th>Rang</Th>
                     <Th center={false}>Conducteur</Th>
                     <Th>Postes</Th>
@@ -403,9 +219,9 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filterBySearch(leaderboards.drivers, ['name', 'matricule']).map((d, idx) => (
-                    <tr key={d.matricule} className={`hover:bg-slate-50/50 ${idx < 3 ? 'bg-amber-50/5' : ''}`}>
-                      <td className="p-3 text-center font-black text-xs">{getRankMedal(idx)}</td>
+                  {filterBySearch(leaderboards.drivers, ['name', 'matricule']).map((d) => (
+                    <tr key={d.matricule} className={`hover:bg-slate-50/50 ${leaderboards.drivers.indexOf(d) < 3 ? 'bg-amber-50/5' : ''}`}>
+                      <td className="p-3 text-center font-black text-xs">{getRankMedal(leaderboards.drivers.indexOf(d))}</td>
                       <td className="p-3">
                         <div className="font-black uppercase text-slate-800">{d.name}</div>
                         <div className="text-[8.5px] font-mono text-slate-400 uppercase">Matricule : {d.matricule}</div>
@@ -438,7 +254,7 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
             <div className="overflow-x-auto border border-slate-100 rounded-xl">
               <table className="w-full text-left border-collapse text-[10.5px]">
                 <thead>
-                  <tr className="bg-slate-900 text-white uppercase text-[8.5px] font-bold">
+                  <tr className="bg-[#FFF8E1] text-[#7C6A3E] border-b border-[#E9D49A] uppercase text-[8.5px] font-bold">
                     <Th>Rang</Th>
                     <Th center={false}>Chef de poste</Th>
                     <Th>Postes dirigés</Th>
@@ -449,9 +265,9 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filterBySearch(leaderboards.chiefs, ['name', 'matricule']).map((c, idx) => (
+                  {filterBySearch(leaderboards.chiefs, ['name', 'matricule']).map((c) => (
                     <tr key={c.matricule} className="hover:bg-slate-50/50">
-                      <td className="p-3 text-center font-black text-xs">{getRankMedal(idx)}</td>
+                      <td className="p-3 text-center font-black text-xs">{getRankMedal(leaderboards.chiefs.indexOf(c))}</td>
                       <td className="p-3">
                         <div className="font-black uppercase text-slate-800">{c.name}</div>
                         <div className="text-[8.5px] font-mono text-slate-400 uppercase">Matricule : {c.matricule}</div>
@@ -489,7 +305,7 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
             <div className="overflow-x-auto border border-slate-100 rounded-xl">
               <table className="w-full text-left border-collapse text-[10.5px]">
                 <thead>
-                  <tr className="bg-slate-900 text-white uppercase text-[8.5px] font-bold">
+                  <tr className="bg-[#FFF8E1] text-[#7C6A3E] border-b border-[#E9D49A] uppercase text-[8.5px] font-bold">
                     <Th>Rang</Th>
                     <Th center={false}>Chantier</Th>
                     <Th center={false}>Secteur</Th>
@@ -500,9 +316,9 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filterBySearch(leaderboards.chantiersList, ['name', 'sector']).map((ch, idx) => (
+                  {filterBySearch(leaderboards.chantiersList, ['name', 'sector']).map((ch) => (
                     <tr key={ch.id} className="hover:bg-slate-50/50">
-                      <td className="p-3 text-center font-black text-xs">{getRankMedal(idx)}</td>
+                      <td className="p-3 text-center font-black text-xs">{getRankMedal(leaderboards.chantiersList.indexOf(ch))}</td>
                       <td className="p-3 font-black uppercase text-[#b8860b]">{ch.name}</td>
                       <td className="p-3 uppercase font-bold text-slate-400">{sectorLabel(ch.sector)}</td>
                       <td className="p-3 text-center font-mono font-black text-slate-800">{toFixedFr(ch.meters, 1)} m</td>
@@ -538,7 +354,7 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
             <div className="overflow-x-auto border border-slate-100 rounded-xl">
               <table className="w-full text-left border-collapse text-[10.5px]">
                 <thead>
-                  <tr className="bg-slate-900 text-white uppercase text-[8.5px] font-bold">
+                  <tr className="bg-[#FFF8E1] text-[#7C6A3E] border-b border-[#E9D49A] uppercase text-[8.5px] font-bold">
                     <Th>Rang</Th>
                     <Th center={false}>Treuilliste</Th>
                     <Th center={false}>Équipiers</Th>
@@ -551,9 +367,9 @@ export const GlobalRankings: React.FC<GlobalRankingsProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filterBySearch(leaderboards.crews, ['treuilliste']).map((cr, idx) => (
-                    <tr key={`${cr.treuilliste}-${idx}`} className="hover:bg-slate-50/50">
-                      <td className="p-3 text-center font-black text-xs">{getRankMedal(idx)}</td>
+                  {filterBySearch(leaderboards.crews, ['treuilliste']).map((cr) => (
+                    <tr key={`${cr.treuilliste}-${leaderboards.crews.indexOf(cr)}`} className="hover:bg-slate-50/50">
+                      <td className="p-3 text-center font-black text-xs">{getRankMedal(leaderboards.crews.indexOf(cr))}</td>
                       <td className="p-3 font-black uppercase text-indigo-700">
                         {getPersonnelName(cr.treuilliste)}
                       </td>

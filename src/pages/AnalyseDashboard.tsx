@@ -1,14 +1,11 @@
-import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { recordSectorOf } from '../lib/sectorAggregates';
 import { summarizeDay } from '../lib/daySummaries';
 import { 
-  Calendar,
   Layers,
   HardHat,
   Bomb,
-  Truck,
-  Cpu,
   AlertTriangle,
   CheckCircle,
   Gauge,
@@ -25,10 +22,9 @@ import {
   FileText,
   ArrowRight
 } from 'lucide-react';
-import { collection, query, onSnapshot, where, doc } from 'firebase/firestore';
+import { onSnapshot, doc, collection, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
-import { CausesChart } from '../components/CausesChart';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db } from '../lib/firebase';
 import { format, parseISO, eachDayOfInterval } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { getMonthPeriod, monthKeyForDate, previousMonthKey } from '../lib/closurePeriods';
@@ -39,7 +35,6 @@ import { findChantierForRow, rowReal, chantierStartDate } from '../lib/chantierP
 import { generateOperationalAlerts, severityOrder, RED_BELOW_PCT, type AlertItem } from '../lib/operationalAlerts';
 import { isSealedRegister } from '../lib/registerStatus';
 import { isMaintenanceRowFilled, maintenanceReelOf, maintenanceHoursOf } from '../lib/maintenanceRows';
-import { GAP_KIND_LABELS, MINAGE_ACTIVITY, type MinageGapKind } from '../lib/nonRealisation';
 import { 
   ResponsiveContainer,
   BarChart,
@@ -52,25 +47,30 @@ import {
   AreaChart,
   Area
 } from 'recharts';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
-import { classifyYield, normalizeBarType, countsInYieldAverage } from '../lib/yieldClassification';
+import { AnalyseBanner, LampTabs, GoldSegment, FrPeriodField } from '../components/analyse/AnalyseHeader';
+import { Anchor, CollapsibleSection, NewsTicker, SectionNav, SummaryPill, useBlockState, prefersReducedMotion, type NavItem, type TickerItem, type TickerStatus } from '../components/dt/VueEnsembleKit';
+import { MineShaft, type ShaftLevel } from '../components/dt/MineShaft';
+import { usePresentationMode, PresentationButton, PresentationBar, PRESENTATION_WRAPPER } from '../components/dt/PresentationMode';
+import { KpiCard } from '../components/KpiCard';
+import { RhPodium } from '../components/dt/RhPodium';
+import { classifyYield, countsInYieldAverage } from '../lib/yieldClassification';
+import { addToBarTotals, barOfRow, advanceOf, type BarTotalsMap } from '../lib/operationTypes';
+import { theoreticalAnfoOfRow } from '../lib/theoreticalAnfo';
 import { YieldByBar } from '../components/YieldByBar';
-import { RankBadge } from '../components/RankBadge';
 import { explosifsEcartState, EXPLOSIFS_ECART_LABEL, gabaritOfMinageRow } from '../lib/explosifsDeviation';
 import { getExplosifsData } from './TechniqueMiniere/explosifsCalc';
 import { fmtNum, fmtKg, fmtTovexKg, chartTooltipFormatter, toFixedFr, axisTickFr } from '../lib/formatNumber';
 
 const SectorsCompare = lazy(() => import('../components/SectorsCompare').then(m => ({ default: m.SectorsCompare })));
-const GlobalRankings = lazy(() => import('../components/GlobalRankings').then(m => ({ default: m.GlobalRankings })));
-const HistoryTrends = lazy(() => import('../components/HistoryTrends').then(m => ({ default: m.HistoryTrends })));
+const MonthlyCompare = lazy(() => import('../components/dt/MonthlyCompare').then(m => ({ default: m.MonthlyCompare })));
 const ChantierAnalysisPremium = lazy(() => import('../components/ChantierAnalysisPremium').then(m => ({ default: m.ChantierAnalysisPremium })));
 const BureImiterEstPremium = lazy(() => import('../components/BureImiterEstPremium').then(m => ({ default: m.BureImiterEstPremium })));
 const SmartAlertsCenter = lazy(() => import('../components/SmartAlertsCenter').then(m => ({ default: m.SmartAlertsCenter })));
 const PredictiveIntelligencePremium = lazy(() => import('../components/PredictiveIntelligencePremium').then(m => ({ default: m.PredictiveIntelligencePremium })));
+const CausesPanel = lazy(() => import('../components/analyse/CausesPanel').then(m => ({ default: m.CausesPanel })));
+const MaterielPanel = lazy(() => import('../components/analyse/MaterielPanel').then(m => ({ default: m.MaterielPanel })));
 const RHDossiersPremium = lazy(() => import('../components/RHDossiersPremium').then(m => ({ default: m.RHDossiersPremium })));
 import { 
-  calculateMinerStats, 
-  calculateDriverStats, 
   calculateChiefStats, 
   calculateAssistantMinerStats 
 } from '../lib/rhCalculations';
@@ -80,20 +80,6 @@ import { subscribeShared } from '../lib/sharedData';
 const PERIOD_TABS: string[] = ['cockpit', 'secteurs', 'rh', 'materiel', 'sectors_compare', 'rankings', 'bure'];
 
 // Causes des explications de non-réalisation du FORAGE & MINAGE (règle actuelle + anciennes causes encore en base)
-const CAUSE_COLORS: Record<string, string> = {
-  'barre_conique_cassee': '#F59E0B',
-  'taillant_casse': '#059669',
-  'non_respect_alignement_trous': '#BE185D',
-  'non_respect_methodes_forage': '#7C3AED',
-  'roches_dures': '#9E1A1A',
-  'panne_engin': '#B8860B',
-  'manque_personnel': '#00BFFF',
-  'chantier_danger': '#EF4444',
-  'taillant_mauvais_etat': '#10B981',
-  'autre': '#94A3B8'
-};
-
-interface CauseSlice { id: string; name: string; value: number; color: string; }
 
 // Pastille de couleur des secteurs : classes écrites en entier (Tailwind ne génère pas `bg-${couleur}-500`)
 const SECTOR_DOT_CLASS: Record<string, string> = {
@@ -121,6 +107,14 @@ const dayNum = (s: string): number => {
 const pctText = (rate: number | null): string => (rate === null ? 'sans prévu' : `${rate.toFixed(0)}%`);
 
 /** 'YYYY-MM-DD' -> 'jj/mm/aaaa' */
+/** Veille d'une date AAAA-MM-JJ (calcul UTC). */
+const prevDayOf = (iso: string): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  if (!m) return iso;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1));
+  return d.toISOString().slice(0, 10);
+};
+
 const dateFr = (iso: string): string => {
   try { return format(parseISO(iso), 'dd/MM/yyyy'); } catch { return iso; }
 };
@@ -128,6 +122,37 @@ const dateFr = (iso: string): string => {
 export interface AnalyseDashboardProps {
   pillar?: 'strategie' | 'terrain' | 'rh' | 'logistique';
 }
+
+// Blocs du Cockpit (ordre du puits de mine).
+const COCKPIT_BLOCKS = ['ck_activites', 'ck_synthese', 'ck_priorites', 'ck_explosifs', 'ck_evolution'];
+/** Couleur d'un taux de réalisation : règle unique de la plateforme (vert ≥ 100 %, ambre 80–99 %, rouge < 80 %). */
+const rateTone = (pct: number | null): 'ok' | 'warn' | 'bad' | 'none' =>
+  pct === null ? 'none' : pct >= 100 ? 'ok' : pct >= RED_BELOW_PCT ? 'warn' : 'bad';
+
+// Titre et pictogramme de chaque page d'analyse (avant : « Pilotage de la direction » partout).
+const PILLAR_TITLES: Record<string, { title: string; icon: React.ReactNode }> = {
+  strategie: { title: 'Pilotage & stratégie', icon: <Activity /> },
+  terrain: { title: 'Performance terrain', icon: <Layers /> },
+  rh: { title: 'Ressources humaines', icon: <HardHat /> },
+  logistique: { title: 'Matériel & historiques', icon: <Wrench /> },
+  none: { title: 'Analyses de la direction', icon: <Activity /> },
+};
+
+// Nom de chaque module (capsule du mode présentation).
+const TAB_LABELS: Record<string, string> = {
+  cockpit: 'Cockpit direction', alerts: "Centre d'alertes", predictive: 'Échéancier chantiers',
+  chantiers_premium: 'Analyse chantiers', secteurs: 'Détail secteurs', sectors_compare: 'Comparatif secteurs', bure: 'Focus Bure Imiter Est',
+  rh_premium: 'Dossiers RH', rh: 'Classements & palmarès', rankings: 'Classements & palmarès',
+  materiel: 'Matériels & maintenance', trends: 'Historique & tendances', causes: 'Causes de non-réalisation',
+};
+
+// Pictogramme de chaque module (onglets éclairés par le casque).
+const TAB_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  cockpit: Activity, alerts: ShieldAlert, predictive: Sparkles,
+  chantiers_premium: Gauge, secteurs: Layers, sectors_compare: Filter, bure: Train,
+  rh_premium: FileText, rh: Award, rankings: Award,
+  materiel: Wrench, trends: TrendingUp, causes: AlertTriangle,
+};
 
 export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) => {
   const { user } = useAuth();
@@ -150,8 +175,13 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
 
   // Tabs State
   const [activeTab, setActiveTab] = useState<'cockpit' | 'alerts' | 'predictive' | 'chantiers_premium' | 'rh_premium' | 'sectors_compare' | 'rankings' | 'trends' | 'bure' | 'secteurs' | 'rh' | 'materiel' | 'causes'>(defaultTab);
-  const [selectedBriefingActor, setSelectedBriefingActor] = useState<'dg' | 'dt' | 'smi' | 'expert'>('expert');
-  const [showAlerts, setShowAlerts] = useState(false);
+  // Cockpit au langage de l'Espace DT : blocs repliables (mémorisés) et mode présentation.
+  const cockpitBlocks = useBlockState(COCKPIT_BLOCKS);
+  // Détail secteurs : tableaux repliables, affichés par tranches (les mois complets comptent des centaines de volées).
+  const terrainBlocks = useBlockState(['tr_tirees', 'tr_deblayage']);
+  const [tireesShown, setTireesShown] = useState(40);
+  const [deblayageShown, setDeblayageShown] = useState(40);
+  const presentation = usePresentationMode();
   // Périmètre des alertes : la période choisie en haut de page, ou tout l'historique
   const [alertScope, setAlertScope] = useState<'period' | 'all'>('period');
 
@@ -159,104 +189,19 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
   useEffect(() => {
     setActiveTab(defaultTab);
   }, [defaultTab]);
-  const [hrSearchMatricule, setHrSearchMatricule] = useState('');
   
   // Drilldown sub-filters inside Secteurs tab
   const [selectedPosteFilter, setSelectedPosteFilter] = useState<'Tous' | 'Poste 1' | 'Poste 2' | 'Poste 3'>('Tous');
 
   // Database States
   const [chantiers, setChantiers] = useState<any[]>([]);
+  const [attachements, setAttachements] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
   const [allPlanningSheets, setAllPlanningSheets] = useState<any[]>([]);
   const [allProductionDocs, setAllProductionDocs] = useState<any[]>([]);
   const [platformSettings, setPlatformSettings] = useState<any>({});
   const [loading, setLoading] = useState(true);
 
-  // Causes States & Config
-  const [selectedCauseMonth, setSelectedCauseMonth] = useState(format(new Date(serverNow()), 'yyyy-MM'));
-  const [selectedCauseKind, setSelectedCauseKind] = useState<'all' | MinageGapKind>('all');
-
-  const [globalCausesData, setGlobalCausesData] = useState<CauseSlice[]>([]);
-  const [voleeRateeCausesData, setVoleeRateeCausesData] = useState<CauseSlice[]>([]);
-  const [rendementFaibleCausesData, setRendementFaibleCausesData] = useState<CauseSlice[]>([]);
-  const [unjustifiedCount, setUnjustifiedCount] = useState(0);
-
-  useEffect(() => {
-    if (!user || activeTab !== 'causes') return;
-
-    // Période réelle du mois (Règle B : clôture à date variable), et non le mois calendaire
-    const { start: startStr, end: endStr } = getMonthPeriod(selectedCauseMonth, closures);
-
-    const q = query(
-      collection(db, 'non_realisation_explanations'),
-      where('date', '>=', startStr),
-      where('date', '<=', endStr)
-    );
-
-    const unsub = onSnapshot(q, (snap) => {
-      // Forage & Minage uniquement. Seules les explications avec une cause enregistrée entrent dans les camemberts ;
-      // les « non justifiées » sont comptées à part.
-      const all = snap.docs.map(d => d.data()).filter(e => !e.activity || e.activity === MINAGE_ACTIVITY);
-      const explanations = all.filter(e => e.status === 'explained' && e.cause);
-      setUnjustifiedCount(all.filter(e => e.status === 'unjustified').length);
-
-      const groupByCause = (kind?: MinageGapKind): CauseSlice[] => {
-        const filtered = kind ? explanations.filter(e => e.gapType === kind) : explanations;
-
-        const grouped = filtered.reduce((acc, exp) => {
-          const cause = exp.cause;
-          if (!acc[cause]) {
-            acc[cause] = {
-              id: cause,
-              name: exp.causeLabel || cause,
-              value: 0,
-              color: CAUSE_COLORS[cause] || '#94A3B8'
-            };
-          }
-          acc[cause].value++;
-          return acc;
-        }, {} as Record<string, CauseSlice>);
-
-        return Object.values(grouped).sort((a, b) => b.value - a.value);
-      };
-
-      setGlobalCausesData(groupByCause());
-      setVoleeRateeCausesData(groupByCause('volee_ratee'));
-      setRendementFaibleCausesData(groupByCause('rendement_faible'));
-    }, (err) => {
-      handleFirestoreError(err, OperationType.GET, 'non_realisation_explanations');
-    });
-
-    return () => unsub();
-  }, [user, activeTab, selectedCauseMonth, closures]);
-
-  const getTop3Causes = (kind: MinageGapKind) => {
-    const data = kind === 'volee_ratee' ? voleeRateeCausesData : rendementFaibleCausesData;
-    const total = data.reduce((sum, d) => sum + d.value, 0);
-
-    return data.slice(0, 3).map(d => ({
-      id: d.id,
-      label: d.name,
-      count: d.value,
-      percentage: total > 0 ? Math.round((d.value / total) * 100) : 0
-    }));
-  };
-
-  // 12 derniers mois d'exploitation, à partir du mois EN COURS selon la Règle B (clôture variable)
-  const last12Months = useMemo(() => {
-    const months: { value: string; label: string }[] = [];
-    let key = monthKeyForDate(format(new Date(serverNow()), 'yyyy-MM-dd'), closures);
-    for (let i = 0; i < 12; i++) {
-      months.push({ value: key, label: monthLabelFr(key) });
-      key = previousMonthKey(key);
-    }
-    return months;
-  }, [closures]);
-
-  const selectedCauseMonthLabel = useMemo(() => {
-    const match = last12Months.find(m => m.value === selectedCauseMonth);
-    return match ? match.label : selectedCauseMonth;
-  }, [selectedCauseMonth, last12Months]);
 
   // Inject animations
   useEffect(() => {
@@ -318,7 +263,6 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
     monthInitRef.current = true;
     const key = monthKeyForDate(format(new Date(serverNow()), 'yyyy-MM-dd'), closures);
     setFilterMonth(key);
-    setSelectedCauseMonth(key);
   }, [closuresLoaded, closures]);
 
   // Firestore Subscriptions
@@ -342,6 +286,11 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
     }, (err) => {
       console.warn("AnalyseDashboard: Error loading daily_planning_sheets", err);
     });
+    // Attachements (certification géomètre + consommation réelle) : lisibles seulement par Superadmin et Direction.
+    // Les autres rôles reçoivent une erreur de permission : on garde la liste vide et le RH reste au déclaré.
+    const unsubAtt = onSnapshot(query(collection(db, 'attachements'), where('siteId', '==', 'SMI')),
+      (snap) => setAttachements(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      () => setAttachements([]));
     const unsubProd = subscribeShared('production', {}, (docs) => {
       // Analyse = registres SCELLÉS uniquement : un brouillon ne doit jamais gonfler ni fausser les chiffres
       setAllProductionDocs(docs.filter(isSealedRegister));
@@ -355,6 +304,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
       unsubChantiers();
       unsubRH();
       unsubPlannings();
+      unsubAtt();
       unsubProd();
     };
   }, [user]);
@@ -421,6 +371,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
     let totalPlanMeterage = 0;
     let totalRealRounds = 0;
     let realMeterage18 = 0;
+    const realByBar: BarTotalsMap = {};
     let realRounds18 = 0;
     let realMeterage24 = 0;
     let realRounds24 = 0;
@@ -478,13 +429,15 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
             totalRealRounds += Number(reel.realRounds || 0);
             // Cumul par barre : 1.8m et 2.4m ne sont jamais mélangées dans une moyenne
             if (countsInYieldAverage(Number(reel.realMeterage || 0), Number(reel.realRounds || 0), reel.volee_ratee)) {
-              if (normalizeBarType(reel.barType || plan.barType) === '2.4m') {
+              const bar = barOfRow(r);
+              if (bar === '2.4m') {
                 realMeterage24 += Number(reel.realMeterage || 0);
                 realRounds24 += Number(reel.realRounds || 0);
-              } else {
+              } else if (bar === '1.8m') {
                 realMeterage18 += Number(reel.realMeterage || 0);
                 realRounds18 += Number(reel.realRounds || 0);
               }
+              addToBarTotals(realByBar, bar, Number(reel.realMeterage || 0), Number(reel.realRounds || 0));
             }
             totalRealAnfo += Number(reel.anfo || 0);
             totalRealTovex += Number(reel.tovex || 0);
@@ -728,6 +681,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
       totalPlanMeterage,
       totalRealRounds,
       realMeterage18,
+      realByBar,
       realRounds18,
       realMeterage24,
       realRounds24,
@@ -758,13 +712,37 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
 
   // Taux de réalisation par pilier (réel ÷ prévu). Il n'y a volontairement PAS de score global pondéré :
   // les poids étaient arbitraires et masquaient quel pilier est en retard. `null` = rien n'était planifié.
+  // Règle de secteur du Cockpit (trois secteurs d'exploitation), partagée avec l'onglet Matériels
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const inThreeSectors = useCallback((row: any) => isTargetSector(getRecordSectorGroup(row)), [chantiers]);
+  // Registres de la période choisie (mêmes jours que toute l'Analyse) pour le Dossier RH
+  const rhPeriodDocs = useMemo(() => metrics.alignedDays.map(d => d.prodDoc).filter(Boolean), [metrics.alignedDays]);
+  // Classements : période précédente (mois de clôture précédent, ou veille) pour l'évolution des rangs du podium.
+  const prevAlignedDays = useMemo(() => buildAlignedDays({
+    reportType, filterDate: prevDayOf(filterDate), filterMonth: previousMonthKey(filterMonth), closures,
+    productionDocs: allProductionDocs, planningSheets: allPlanningSheets, todayStr: format(new Date(serverNow()), 'yyyy-MM-dd')
+  }), [reportType, filterDate, filterMonth, closures, allProductionDocs, allPlanningSheets]);
+  const rankAssistants = (days: AlignedDay[]) => {
+    const docs = days.map(d => d.prodDoc).filter(Boolean);
+    return employees
+      .filter((e: any) => e.fonction === 'AIDE_MINEUR' && e.status === 'actif')
+      .map((e: any) => ({ ...calculateAssistantMinerStats(e.matricule, docs), name: `${e.nom || ''} ${e.prenom || ''}`.trim() }))
+      .filter((st: any) => st.totalMetersAssisted > 0)
+      .sort((a: any, b: any) => b.totalMetersAssisted - a.totalMetersAssisted || b.roundsAssisted - a.roundsAssisted);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const assistantsRank = useMemo(() => rankAssistants(metrics.alignedDays), [metrics.alignedDays, employees]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const assistantsPrevRank = useMemo(() => rankAssistants(prevAlignedDays), [prevAlignedDays, employees]);
+
   const minageRate = metrics.totalPlanMeterage > 0 ? (metrics.totalRealMeterage / metrics.totalPlanMeterage) * 100 : null;
   const deblayageRate = metrics.totalPlanVolume > 0 ? (metrics.totalRealVolume / metrics.totalPlanVolume) * 100 : null;
   const extractionRate = metrics.totalPlanWagons > 0 ? (metrics.totalRealWagons / metrics.totalPlanWagons) * 100 : null;
 
   // Specific explosive calculations
-  const realExpTotal = metrics.totalRealAnfo + metrics.totalRealTovex;
-  const realSpecificExp = metrics.totalRealMeterage > 0 ? realExpTotal / metrics.totalRealMeterage : 0;
+  // ANFO seul : Tovex et amorces ne sont jamais additionnés à l'ANFO
+  const realSpecificExp = metrics.totalRealMeterage > 0 ? metrics.totalRealAnfo / metrics.totalRealMeterage : 0;
+  const realSpecificTovex = metrics.totalRealMeterage > 0 ? metrics.totalRealTovex / metrics.totalRealMeterage : 0;
 
   // Théorique = calcul technique (getExplosifsData), ligne par ligne, sur les volées RÉELLEMENT tirées —
   // même méthode que l'Espace DT. Pas le prévu déclaré en planification (plan.anfo/plan.tovex), qui peut
@@ -773,26 +751,17 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
   let theorExpTotal = 0;
   let knownRealMeterage = 0;
   metrics.consolidatedMinageRows.forEach((r: any) => {
-    const gab = gabaritOfMinageRow(r, chantiers);
-    if (!gab) return;
+    // Théorique par type d'avancement, section et barre (réglages de l'Administration) ; null = ligne exclue
+    const theo = theoreticalAnfoOfRow(r, chantiers);
+    if (theo === null) return;
     const reel = r.reel || r;
-    const rounds = Number(reel.realRounds || 0);
-    const bar = normalizeBarType(reel.barType || r.plan?.barType) === '2.4m' ? '2.4' : '1.8';
-    theorExpTotal += rounds * getExplosifsData(gab as any, bar).totalExplosifKg;
+    theorExpTotal += theo;
     knownRealMeterage += Number(reel.realMeterage || 0);
   });
   const theorSpecificExp = knownRealMeterage > 0 ? theorExpTotal / knownRealMeterage : 0;
   // Écart au théorique : `null` quand le théorique n'est pas calculable (aucune ligne de gabarit connu)
   const expVariancePct: number | null = theorSpecificExp > 0 ? ((realSpecificExp - theorSpecificExp) / theorSpecificExp) * 100 : null;
   const expEcartState = explosifsEcartState(expVariancePct);
-
-  // Seuils uniques : vert ≥ 100 %, orange de 80 à 99 %, rouge < 80 %
-  const getPerformanceBarColor = (pct: number | null) => {
-    if (pct === null) return 'bg-slate-300';
-    if (pct >= 100) return 'bg-emerald-500';
-    if (pct >= RED_BELOW_PCT) return 'bg-amber-500';
-    return 'bg-red-500';
-  };
 
   // Jours analysés par les alertes : la période choisie en haut de page, ou tout l'historique
   // (registres scellés + jours PASSÉS planifiés sans registre scellé = prévu non réalisé ; jamais un planning à venir).
@@ -983,7 +952,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
     });
     const chiefRates: { matricule: string; rate: number }[] = [];
     chiefMatricules.forEach(mat => {
-      const st = calculateChiefStats(mat, sealedDocsInScope, allPlanningSheets, advances);
+      const st = calculateChiefStats(mat, sealedDocsInScope, allPlanningSheets, advances, chantiers);
       if (st.totalPlannedMetersUnderManagement > 5 && st.metersAchievementRate !== null) {
         chiefRates.push({ matricule: mat, rate: st.metersAchievementRate });
       }
@@ -1137,95 +1106,8 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
     }
   })();
 
-  // RH Individual Rankings logic
-  const getRHLeaderboards = () => {
-    const minerStats: { [matricule: string]: { name: string; meters: number; holes: number; rounds: number } } = {};
-    // « Postes » d'un conducteur = nombre de postes DISTINCTS (jour + poste) où il a déblayé, pas le nombre de lignes de saisie
-    const driverStats: { [matricule: string]: { name: string; volume: number; godets: number; slots: Set<string> } } = {};
-
-    metrics.consolidatedMinageRows.forEach(row => {
-      const r = row.reel || {};
-      const mat = r.minerMatricule;
-      if (mat) {
-        const uMat = mat.toUpperCase().trim();
-        if (!minerStats[uMat]) {
-          minerStats[uMat] = { name: getPersonnelName(mat), meters: 0, holes: 0, rounds: 0 };
-        }
-        minerStats[uMat].meters += Number(r.realMeterage || 0);
-        minerStats[uMat].holes += Number(r.realHoles || 0);
-        minerStats[uMat].rounds += Number(r.realRounds || 0);
-      }
-    });
-
-    metrics.consolidatedDeblayageRows.forEach(row => {
-      const r = row.reel || {};
-      const mat = r.driverMatricule;
-      if (mat) {
-        const uMat = mat.toUpperCase().trim();
-        if (!driverStats[uMat]) {
-          driverStats[uMat] = { name: getPersonnelName(mat), volume: 0, godets: 0, slots: new Set<string>() };
-        }
-        driverStats[uMat].volume += Number(r.volumeEstimated || 0);
-        driverStats[uMat].godets += Number(r.godets || 0);
-        driverStats[uMat].slots.add(`${row.date}|${row.poste}`);
-      }
-    });
-
-    const rankedMiners = Object.entries(minerStats)
-      .map(([matricule, data]) => ({ matricule, ...data }))
-      .sort((a, b) => b.meters - a.meters);
-
-    const rankedDrivers = Object.entries(driverStats)
-      .map(([matricule, data]) => ({ matricule, name: data.name, volume: data.volume, godets: data.godets, count: data.slots.size }))
-      .sort((a, b) => b.volume - a.volume);
-
-    return { rankedMiners, rankedDrivers };
-  };
-
-  const leaderboards = useMemo(() => getRHLeaderboards(), [metrics.consolidatedMinageRows, metrics.consolidatedDeblayageRows, employeesMap]);
-
   // Parc d'engins (scooptrams) : volume déblayé et heures RÉELLES de la brigade technique, par engin.
   // Une ligne sans engin n'invente pas de machine : elle est regroupée sous « Engin non précisé ».
-  const ENGIN_NON_PRECISE = 'NON PRÉCISÉ';
-  const getLHDStats = () => {
-    const stats: { [code: string]: { code: string; volume: number; hoursMaint: number; countDeblayage: number; countMaint: number } } = {};
-    const ensure = (code: string) => {
-      if (!stats[code]) stats[code] = { code, volume: 0, hoursMaint: 0, countDeblayage: 0, countMaint: 0 };
-      return stats[code];
-    };
-
-    metrics.consolidatedDeblayageRows.forEach(row => {
-      const r = row.reel || {};
-      // Ligne vide du tableau de saisie : aucun godet ni volume → pas de travail, pas d'engin actif
-      if (!(Number(r.godets) > 0 || Number(r.volumeEstimated) > 0)) return;
-      const code = String(r.engineCode || r.engineId || '').toUpperCase().trim() || ENGIN_NON_PRECISE;
-      const s = ensure(code);
-      s.volume += Number(r.volumeEstimated || 0);
-      s.countDeblayage += 1;
-    });
-
-    metrics.consolidatedMaintenanceRows.forEach(row => {
-      const r = maintenanceReelOf(row);
-      const code = String(r.engineCode || r.engineId || '').toUpperCase().trim() || ENGIN_NON_PRECISE;
-      const s = ensure(code);
-      s.hoursMaint += maintenanceHoursOf(row);
-      s.countMaint += 1;
-    });
-
-    // Engins identifiés d'abord (par volume décroissant), « non précisé » en dernier
-    return Object.values(stats).sort((a, b) => {
-      if ((a.code === ENGIN_NON_PRECISE) !== (b.code === ENGIN_NON_PRECISE)) return a.code === ENGIN_NON_PRECISE ? 1 : -1;
-      return b.volume - a.volume;
-    });
-  };
-
-  const lhdStats = useMemo(() => getLHDStats(), [metrics.consolidatedDeblayageRows, metrics.consolidatedMaintenanceRows]);
-  // « Engins actifs » = engins identifiés ayant réellement déblayé (la maintenance seule ne rend pas un engin actif)
-  const activeEngines = lhdStats.filter(e => e.code !== ENGIN_NON_PRECISE && e.countDeblayage > 0);
-  const avgVolumePerEngine = activeEngines.length > 0
-    ? activeEngines.reduce((s, e) => s + e.volume, 0) / activeEngines.length
-    : 0;
-
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-40 bg-white">
@@ -1255,14 +1137,14 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
   // Périmètre des alertes : période choisie en haut de page, ou tout l'historique
   const alertScopeLabel = alertScope === 'all' ? "Tout l'historique" : periodShortLabel;
   const alertScopeControl = (
-    <div className="inline-flex rounded-lg bg-slate-800 p-0.5">
+    <div className="inline-flex rounded-lg bg-[#F6F1E3] border border-[#E8DDBE] p-0.5">
       {([['period', 'Période choisie'], ['all', "Tout l'historique"]] as const).map(([val, label]) => (
         <button
           key={val}
           type="button"
           onClick={() => setAlertScope(val)}
           className={`px-3 py-1.5 rounded-md text-[9.5px] font-black uppercase transition-all cursor-pointer ${
-            alertScope === val ? 'bg-white text-slate-900' : 'text-slate-400 hover:text-white'
+            alertScope === val ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white' : 'text-[#7C6A3E] hover:text-[#4A3A16]'
           }`}
         >
           {label}
@@ -1272,78 +1154,30 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
   );
 
   return (
-    <div className="space-y-8 max-w-7xl mx-auto pb-16 font-sans bg-white p-2 sm:p-4 rounded-3xl">
+    <div className="an-theme space-y-8 max-w-7xl mx-auto pb-16 font-sans p-2 sm:p-4">
       
-      {/* BANNER HEADER with Banner excellence image */}
-      <div 
-        id="analyse-dashboard-header" 
-        className="p-6 md:p-8 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-6"
-      >
-        {/* Banner Image Background (100% original, untouched) */}
-        <div 
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-          style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-        />
-
-        <div className="relative z-10 w-full flex flex-col lg:flex-row items-center justify-center gap-6">
-
-          <div className="flex-1 flex flex-col items-center text-center space-y-2 w-full">
-            <div className="subtle-glow-line w-2/3 opacity-60" />
-            <h1 className="gold-title text-base sm:text-lg md:text-xl tracking-[0.08em] font-black leading-none py-1">
-              PILOTAGE DE LA DIRECTION
-            </h1>
-            <div className="subtle-glow-line w-2/3 opacity-60" />
-            <p className="uppercase tracking-[0.15em] text-[9px] font-extrabold text-slate-700">
-              HYDROMINES • Analyse des données d'exploitation : {renderPeriodLabel()}
-            </p>
-          </div>
-
-          <div className="shrink-0 flex flex-col items-center lg:items-end gap-3 w-full lg:w-auto">
-            <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/50">
-              <button
-                type="button"
-                onClick={() => setReportType('day')}
-                className={`text-[9.5px] font-black uppercase py-2 px-4 rounded-lg cursor-pointer ${
-                  reportType === 'day' ? 'bg-[#b8860b] text-white' : 'text-gray-500'
-                }`}
-              >
-                Quotidien
-              </button>
-              <button
-                type="button"
-                onClick={() => setReportType('month')}
-                className={`text-[9.5px] font-black uppercase py-2 px-4 rounded-lg cursor-pointer ${
-                  reportType === 'month' ? 'bg-[#b8860b] text-white' : 'text-gray-500'
-                }`}
-              >
-                Mensuel
-              </button>
-            </div>
-
-            <div className="inline-flex items-center gap-2 bg-amber-50/40 border border-amber-100 px-3 py-1.5 rounded-xl">
-              <Calendar className="w-3.5 h-3.5 text-amber-600" />
-              <span className="text-[10px] font-black uppercase text-[#b8860b]">
-                Période :
-              </span>
-              {reportType === 'day' ? (
-                <input 
-                  type="date" 
-                  value={filterDate}
-                  onChange={e => setFilterDate(e.target.value)}
-                  className="text-xs font-black uppercase text-slate-900 outline-none cursor-pointer bg-white border border-amber-200 rounded-lg px-2 py-0.5"
-                />
-              ) : (
-                <input 
-                  type="month" 
-                  value={filterMonth}
-                  onChange={e => setFilterMonth(e.target.value)}
-                  className="text-xs font-black uppercase text-slate-900 outline-none cursor-pointer bg-white border border-amber-200 rounded-lg px-2 py-0.5"
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* En-tête au langage de l'Espace DT : titre propre à chaque page, réglages de période dans l'écrin de droite */}
+      <AnalyseBanner
+        id="analyse-dashboard-header"
+        title={PILLAR_TITLES[pillar || 'none'].title}
+        subtitle={<>HydroMines · Mine d'Imiter (SMI) · {renderPeriodLabel()}</>}
+        icon={PILLAR_TITLES[pillar || 'none'].icon}
+        controls={
+          <>
+            <GoldSegment
+              ariaLabel="Type de période"
+              value={reportType}
+              options={[['day', 'Quotidien'], ['month', 'Mensuel']] as const}
+              onChange={(v) => setReportType(v)}
+            />
+            {reportType === 'day' ? (
+              <FrPeriodField kind="date" label="Jour" value={filterDate} onChange={setFilterDate} />
+            ) : (
+              <FrPeriodField kind="month" label="Mois" value={filterMonth} onChange={setFilterMonth} />
+            )}
+          </>
+        }
+      />
 
       {/* SECTIONS CATÉGORIES (PILIERS DE DIRECTION) */}
       {!pillar && (
@@ -1401,8 +1235,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
                 iconBgInactive: 'bg-slate-50 text-slate-400 group-hover:bg-slate-100 group-hover:text-slate-600',
                 tabs: [
                   { id: 'rh_premium', label: 'Dossiers RH' },
-                  { id: 'rh', label: 'Ressources Humaines' },
-                  { id: 'rankings', label: 'Classements & Palmarès' },
+                  { id: 'rh', label: 'Classements & palmarès' },
                 ]
               },
               {
@@ -1486,8 +1319,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
             id: 'rh',
             tabs: [
               { id: 'rh_premium', label: 'Dossiers RH', icon: <FileText className="w-4 h-4 text-amber-500" /> },
-              { id: 'rh', label: 'Ressources Humaines', icon: <HardHat className="w-4 h-4" /> },
-              { id: 'rankings', label: 'Classements & Palmarès', icon: <Award className="w-4 h-4" /> },
+              { id: 'rh', label: 'Classements & palmarès', icon: <Award className="w-4 h-4" /> },
             ]
           },
           {
@@ -1505,35 +1337,76 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
           : (categoriesData.find(cat => cat.tabs.some(t => t.id === activeTab)) || { tabs: [] });
 
         return (
-          <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 border border-slate-200/50 p-1.5 rounded-2xl w-full">
-            <span className="text-[9px] font-black uppercase text-slate-400 tracking-wider pl-2 pr-2.5 border-r border-slate-200 shrink-0">
-              Module Actif :
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {activeCategoryData.tabs.map(t => {
-                const isSubTabActive = activeTab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => setActiveTab(t.id as any)}
-                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl font-bold text-[10.5px] uppercase tracking-wide transition-all cursor-pointer ${
-                      isSubTabActive 
-                        ? 'bg-white border border-slate-200/80 text-slate-800 shadow-3xs font-black' 
-                        : 'border border-transparent text-slate-500 hover:text-slate-800 hover:bg-white/40'
-                    }`}
-                  >
-                    {t.icon}
-                    {t.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <LampTabs
+            ariaLabel="Modules de la page"
+            layoutId="an-helmet"
+            active={activeTab}
+            onTab={(id) => setActiveTab(id as any)}
+            tabs={activeCategoryData.tabs.map(t => ({ id: t.id, label: t.label, icon: TAB_ICONS[t.id] || Activity }))}
+          />
         );
       })()}
 
       {/* RENDER ACTIVE TAB */}
-      <div key={activeTab} className="space-y-8">
+      <div key={activeTab} className={presentation.on && activeTab !== 'cockpit' ? PRESENTATION_WRAPPER : 'space-y-8'}>
+          {/* Performance terrain : accroche et mode présentation (le Cockpit a les siens) */}
+          {pillar === 'terrain' && (() => {
+            const sb = metrics.sectorBreakdown;
+            const r = (x: { realMet: number; planMet: number }) => (x.planMet > 0 ? (x.realMet / x.planMet) * 100 : null);
+            const toneCls = (p: number | null) => rateTone(p) === 'bad' ? 'text-rose-700' : rateTone(p) === 'warn' ? 'text-[#b8860b]' : rateTone(p) === 'ok' ? 'text-emerald-700' : 'text-slate-500';
+            return (
+              <>
+                {presentation.on && <PresentationBar title="Performance terrain" subtitle={`${TAB_LABELS[activeTab] || ''} · ${periodShortLabel}`} onExit={presentation.exit} />}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <p className="text-[15px] font-medium text-slate-700 leading-relaxed">
+                    Forage à <span className={`font-black ${toneCls(minageRate)}`}>{pctText(minageRate)}</span> du prévu sur {periodShortLabel}
+                    {' '}— Imiter 1 <span className={`font-black ${toneCls(r(sb.imiter1))}`}>{pctText(r(sb.imiter1))}</span>,
+                    {' '}Imiter 2 <span className={`font-black ${toneCls(r(sb.imiter2))}`}>{pctText(r(sb.imiter2))}</span>,
+                    {' '}Imiter Est <span className={`font-black ${toneCls(r(sb.imiterEst))}`}>{pctText(r(sb.imiterEst))}</span>.
+                  </p>
+                  {!presentation.on && <PresentationButton onClick={presentation.enter} />}
+                </div>
+              </>
+            );
+          })()}
+          {/* Matériel & historiques : accroche et mode présentation */}
+          {pillar === 'logistique' && (() => {
+            const t = rateTone(deblayageRate);
+            const toneCls = t === 'bad' ? 'text-rose-700' : t === 'warn' ? 'text-[#b8860b]' : t === 'ok' ? 'text-emerald-700' : 'text-slate-500';
+            return (
+              <>
+                {presentation.on && <PresentationBar title="Matériel & historiques" subtitle={`${TAB_LABELS[activeTab] || ''} · ${periodShortLabel}`} onExit={presentation.exit} />}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <p className="text-[15px] font-medium text-slate-700 leading-relaxed">
+                    Déblayage : <span className="font-black text-slate-900">{fmtNum(metrics.totalRealVolume, 1)} m³</span> sur {periodShortLabel}
+                    {deblayageRate !== null ? <> — <span className={`font-black ${toneCls}`}>{pctText(deblayageRate)}</span> du prévu</> : null}
+                    {' '}· brigade technique : <span className="font-black text-slate-900">{toFixedFr(metrics.totalRealMaintHours, 1)} h</span>.
+                  </p>
+                  {!presentation.on && <PresentationButton onClick={presentation.enter} />}
+                </div>
+              </>
+            );
+          })()}
+
+          {/* Ressources humaines : accroche et mode présentation */}
+          {pillar === 'rh' && (() => {
+            const pp = metrics.planPresence > 0 ? (metrics.plannedPresent / metrics.planPresence) * 100 : null;
+            const toneCls = rateTone(pp) === 'bad' ? 'text-rose-700' : rateTone(pp) === 'warn' ? 'text-[#b8860b]' : rateTone(pp) === 'ok' ? 'text-emerald-700' : 'text-slate-500';
+            return (
+              <>
+                {presentation.on && <PresentationBar title="Ressources humaines" subtitle={`${TAB_LABELS[activeTab] || ''} · ${periodShortLabel}`} onExit={presentation.exit} />}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <p className="text-[15px] font-medium text-slate-700 leading-relaxed">
+                    <span className="font-black text-slate-900">{metrics.realPresence}</span> agents ont travaillé sur {periodShortLabel}
+                    {pp !== null
+                      ? <> — <span className={`font-black ${toneCls}`}>{pctText(pp)}</span> des agents planifiés étaient présents ({metrics.plannedPresent} sur {metrics.planPresence}).</>
+                      : <> — aucun agent planifié sur la période.</>}
+                  </p>
+                  {!presentation.on && <PresentationButton onClick={presentation.enter} />}
+                </div>
+              </>
+            );
+          })()}
           {/* EMPTY DATA WARNING STATE */}
           {PERIOD_TABS.includes(activeTab) && (metrics.alignedDays.length === 0 || (metrics.consolidatedMinageRows.length === 0 && metrics.consolidatedExtractionRows.length === 0)) ? (
             <div className="bg-amber-50/40 border border-amber-100 p-8 rounded-3xl text-center space-y-3">
@@ -1607,425 +1480,276 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
               )}
 
               {/* TAB: CLASSEMENTS GLOBALS */}
-              {activeTab === 'rankings' && (
-                <GlobalRankings 
-                  allProductionDocs={allProductionDocs}
-                  allPlanningSheets={allPlanningSheets}
-                  chantiers={chantiers}
-                  employees={employees}
-                  reportType={reportType}
-                  filterDate={filterDate}
-                  filterMonth={filterMonth}
-                  alignedDays={metrics.alignedDays}
-                  advances={advances}
-                />
-              )}
 
               {/* TAB: TENDANCES HISTORIQUES */}
               {activeTab === 'trends' && (
-                <HistoryTrends 
-                  allProductionDocs={allProductionDocs}
-                  allPlanningSheets={allPlanningSheets}
-                  chantiers={chantiers}
-                  advances={advances}
-                />
+                <div className="kpi-card kpi-card--stack !p-5">
+                  <MonthlyCompare
+                    allProductionDocs={allProductionDocs}
+                    allPlanningSheets={allPlanningSheets}
+                    chantiers={chantiers}
+                    advances={advances}
+                    closures={closures}
+                    month={reportType === 'month' ? filterMonth : monthKeyForDate(filterDate, closures)}
+                    todayStr={format(new Date(serverNow()), 'yyyy-MM-dd')}
+                    wagonsTargetOf={wagonsTargetForRegister}
+                  />
+                </div>
               )}
 
               {/* TAB 1: COCKPIT DIRECTION GÉNÉRALE */}
-              {activeTab === 'cockpit' && (
-                <div className="space-y-6 animate-fade-in">
-                  
-                  {/* Executive Grid: Stakeholders Interactive Briefing & Actions Prioritaires */}
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    
-                    {/* Interactive Stakeholder Briefing (Parole des Responsables) */}
-                    <div id="executive-briefing-panel" className="lg:col-span-2 bg-white border border-[#d4af37]/35 rounded-3xl p-5 text-slate-800 relative overflow-hidden shadow-xs flex flex-col justify-between">
-                      {/* Hydromines identity lines */}
-                      <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      
-                      <div className="space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                          <div className="flex items-center gap-2">
-                            <span className="p-1.5 bg-[#0ea5e9]/10 text-[#0ea5e9] rounded-lg">
-                              <Sparkles className="w-4 h-4 text-[#0ea5e9]" />
-                            </span>
-                            <div>
-                              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
-                                Synthèse Décisionnelle Consolidée
-                              </h3>
-                              <p className="text-[9px] text-slate-400 font-bold uppercase">Chiffres calculés sur les registres scellés</p>
-                            </div>
-                          </div>
-                          <span className="text-[8.5px] font-black uppercase bg-slate-100 border border-slate-200 text-slate-700 px-2.5 py-1 rounded-lg">
-                            {periodShortLabel}
-                          </span>
+              {activeTab === 'cockpit' && (() => {
+                const open = (id: string) => presentation.on || cockpitBlocks.isOpen(id);
+                const crit = smartExecutiveAlerts.filter(a => a.type === 'red');
+                const warn = smartExecutiveAlerts.filter(a => a.type === 'amber');
+                const goToSection = (id: string) => {
+                  cockpitBlocks.setOpen(id, true);
+                  window.setTimeout(() => document.getElementById(`dt-${id}`)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' }), 120);
+                };
+                const scrollToTop = () => document.getElementById('dt-ck_top')?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+                const navItems: NavItem[] = [
+                  { id: 'ck_activites', label: 'Activités' },
+                  { id: 'ck_synthese', label: 'Rendement' },
+                  { id: 'ck_priorites', label: 'Priorités', badge: crit.length > 0 ? { count: crit.length, tone: 'bad' } : warn.length > 0 ? { count: warn.length, tone: 'warn' } : undefined },
+                  { id: 'ck_explosifs', label: 'Explosifs' },
+                  ...(reportType === 'month' ? [{ id: 'ck_evolution', label: 'Évolution' }] : []),
+                ];
+                const shaftLevels: ShaftLevel[] = navItems.map(n => ({ id: n.id, label: n.label, tone: n.id === 'ck_priorites' ? n.badge?.tone : undefined }));
+                const tickerItems: TickerItem[] = [
+                  ...crit.map(a => ({ text: `${a.title} — ${a.message}`, tone: 'bad' as const, target: 'ck_priorites' })),
+                  ...warn.map(a => ({ text: `${a.title} — ${a.message}`, tone: 'warn' as const, target: 'ck_priorites' })),
+                  { text: `Forage ${periodShortLabel} : ${toFixedFr(metrics.totalRealMeterage, 1)} m sur ${toFixedFr(metrics.totalPlanMeterage, 1)} m prévus (${pctText(minageRate)})`, tone: 'info' as const, target: 'ck_activites' },
+                  { text: `Déblayage : ${toFixedFr(metrics.totalRealVolume, 1)} m³ sur ${toFixedFr(metrics.totalPlanVolume, 1)} m³ prévus (${pctText(deblayageRate)})`, tone: 'info' as const, target: 'ck_activites' },
+                  { text: `Extraction : ${metrics.totalRealWagons} wagons sur ${metrics.totalPlanWagons} prévus (${pctText(extractionRate)})`, tone: 'info' as const, target: 'ck_activites' },
+                  { text: `ANFO : ${toFixedFr(realSpecificExp, 2)} kg/m réels${theorSpecificExp > 0 ? ` pour ${toFixedFr(theorSpecificExp, 2)} kg/m théoriques` : ''}`, tone: 'info' as const, target: 'ck_explosifs' },
+                ];
+                const tickerStatus: TickerStatus = crit.length > 0
+                  ? { tone: 'bad', label: `${crit.length} critique${crit.length > 1 ? 's' : ''}`, extra: warn.length > 0 ? `+ ${warn.length} à surveiller` : undefined, onClick: () => goToSection('ck_priorites') }
+                  : warn.length > 0
+                  ? { tone: 'warn', label: `${warn.length} à surveiller`, onClick: () => goToSection('ck_priorites') }
+                  : { tone: 'ok', label: 'Tout est nominal' };
+
+                // Courbes du mois : rien n'est dessiné après le dernier registre scellé (pas de faux « 0 m »).
+                const lastSealed = metrics.alignedDays.filter(d => d.prodDoc).map(d => d.prodDate).sort().pop() || '';
+                const chartRows = chartData.map(r => r.date > lastSealed
+                  ? { ...r, realMeterage: null, realWagons: null, planMeterage: r.planMeterage || null, planWagons: r.planWagons || null }
+                  : r);
+
+                const activityCard = (label: string, icon: React.ReactNode, real: string, unit: string, plan: string, rate: number | null) => {
+                  const tone = rateTone(rate);
+                  const bar = tone === 'ok' ? 'bg-emerald-500' : tone === 'warn' ? 'bg-amber-500' : tone === 'bad' ? 'bg-rose-500' : 'bg-slate-300';
+                  return (
+                    <KpiCard
+                      layout="stack"
+                      label={label}
+                      icon={icon}
+                      tone={tone === 'none' ? 'neutral' : tone}
+                      value={real}
+                      unit={unit}
+                      note={plan}
+                    >
+                      <div className="flex items-center gap-2 pt-1">
+                        <div className="flex-1 h-1.5 rounded-full bg-[#F1E9D2] overflow-hidden">
+                          <div className={`h-full rounded-full ${bar}`} style={{ width: `${Math.min(100, rate ?? 0)}%` }} />
                         </div>
-
-                        {/* Interactive Tabs for Stakeholders */}
-                        <div className="grid grid-cols-4 gap-1.5 bg-slate-50 p-1 rounded-xl border border-slate-200/50">
-                          <button
-                            id="btn-briefing-dg"
-                            onClick={() => setSelectedBriefingActor('dg')}
-                            className={`px-1 py-1.5 rounded-lg text-[8.5px] font-black uppercase transition-all cursor-pointer text-center ${
-                              selectedBriefingActor === 'dg' 
-                                ? 'bg-white text-slate-900 border border-slate-200 shadow-3xs font-extrabold' 
-                                : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            Global
-                          </button>
-                          <button
-                            id="btn-briefing-dt"
-                            onClick={() => setSelectedBriefingActor('dt')}
-                            className={`px-1 py-1.5 rounded-lg text-[8.5px] font-black uppercase transition-all cursor-pointer text-center ${
-                              selectedBriefingActor === 'dt' 
-                                ? 'bg-white text-slate-900 border border-slate-200 shadow-3xs font-extrabold' 
-                                : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            Forage
-                          </button>
-                          <button
-                            id="btn-briefing-smi"
-                            onClick={() => setSelectedBriefingActor('smi')}
-                            className={`px-1 py-1.5 rounded-lg text-[8.5px] font-black uppercase transition-all cursor-pointer text-center ${
-                              selectedBriefingActor === 'smi' 
-                                ? 'bg-white text-slate-900 border border-slate-200 shadow-3xs font-extrabold' 
-                                : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            Évacuation
-                          </button>
-                          <button
-                            id="btn-briefing-expert"
-                            onClick={() => setSelectedBriefingActor('expert')}
-                            className={`px-1 py-1.5 rounded-lg text-[8.5px] font-black uppercase transition-all cursor-pointer text-center ${
-                              selectedBriefingActor === 'expert' 
-                                ? 'bg-white text-slate-900 border border-slate-200 shadow-3xs font-extrabold' 
-                                : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            Effectifs
-                          </button>
-                        </div>
-
-                        {/* Briefing Text Content — uniquement des chiffres calculés sur les registres scellés */}
-                        <div className="min-h-[105px] bg-slate-50/50 border border-slate-100 rounded-xl p-3 text-[10px] leading-relaxed font-medium text-slate-600 transition-all">
-                          {selectedBriefingActor === 'dg' && (
-                            <div className="space-y-2 animate-fade-in">
-                              <div className="flex items-center gap-1.5 mb-1">
-                                <span className="text-xs font-black uppercase text-slate-900">Vue d'ensemble</span>
-                                <span className="text-[7.5px] font-bold bg-[#0ea5e9]/10 text-[#0ea5e9] px-1.5 py-0.2 rounded uppercase">Réalisation du plan</span>
-                              </div>
-                              <p>
-                                Réalisation du plan sur {periodShortLabel} : forage <strong className="text-slate-950">{pctText(minageRate)}</strong>, déblayage <strong className="text-slate-950">{pctText(deblayageRate)}</strong>, extraction <strong className="text-slate-950">{pctText(extractionRate)}</strong> des objectifs planifiés.
-                              </p>
-                            </div>
-                          )}
-
-                          {selectedBriefingActor === 'dt' && (
-                            <div className="space-y-2 animate-fade-in">
-                              <div className="flex items-center gap-1.5 mb-1">
-                                <span className="text-xs font-black uppercase text-slate-900">Forage & Minage</span>
-                                <span className="text-[7.5px] font-bold bg-[#ef4444]/10 text-[#ef4444] px-1.5 py-0.2 rounded uppercase">Efficience & Rendement</span>
-                              </div>
-                              <p>
-                                <strong className="text-slate-950 font-mono">{toFixedFr(metrics.totalRealMeterage, 1)} m</strong> forés sur <strong className="text-slate-950 font-mono">{toFixedFr(metrics.totalPlanMeterage, 1)} m</strong> prévus (<strong className="text-slate-950 font-black">{pctText(minageRate)}</strong>), pour <strong className="text-slate-950">{metrics.totalRealRounds}</strong> volées tirées.
-                              </p>
-                              <p className="flex flex-wrap items-center gap-2">
-                                <span>Rendement par barre :</span>
-                                <YieldByBar meterage18={metrics.realMeterage18} rounds18={metrics.realRounds18} meterage24={metrics.realMeterage24} rounds24={metrics.realRounds24} size="sm" layout="row" />
-                              </p>
-                            </div>
-                          )}
-
-                          {selectedBriefingActor === 'smi' && (
-                            <div className="space-y-2 animate-fade-in">
-                              <div className="flex items-center gap-1.5 mb-1">
-                                <span className="text-xs font-black uppercase text-slate-900">Déblayage & Extraction</span>
-                                <span className="text-[7.5px] font-bold bg-[#b8860b]/10 text-[#b8860b] px-1.5 py-0.2 rounded uppercase">Évacuation</span>
-                              </div>
-                              <p>
-                                Déblayage : <strong className="text-slate-950 font-mono">{toFixedFr(metrics.totalRealVolume, 1)} m³</strong> sur <strong className="text-slate-950 font-mono">{toFixedFr(metrics.totalPlanVolume, 1)} m³</strong> prévus (<strong className="text-slate-950">{pctText(deblayageRate)}</strong>).
-                              </p>
-                              <p>
-                                Extraction : <strong className="text-slate-950 font-black">{metrics.totalRealWagons} wagons</strong> sur une cible de <strong className="text-slate-950">{metrics.totalPlanWagons}</strong> (<strong className="text-slate-950">{pctText(extractionRate)}</strong>).
-                              </p>
-                            </div>
-                          )}
-
-                          {selectedBriefingActor === 'expert' && (
-                            <div className="space-y-2 animate-fade-in text-slate-800">
-                              <div className="flex items-center gap-1.5 mb-1">
-                                <span className="text-xs font-black uppercase text-amber-700">Effectifs</span>
-                                <span className="text-[7.5px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded uppercase">Présence & Explosifs</span>
-                              </div>
-                              <p className="leading-relaxed">
-                                <strong className="text-slate-950">{metrics.realPresence}</strong> agents distincts ont travaillé sur la période, pour <strong className="text-slate-950">{metrics.planPresence}</strong> prévus au planning.
-                              </p>
-                              <p className="leading-relaxed">
-                                Consommation spécifique d'explosifs : <strong className="text-slate-950 font-mono">{toFixedFr(realSpecificExp, 2)} kg/m</strong> réels{theorSpecificExp > 0 ? <> pour <strong className="text-slate-950 font-mono">{toFixedFr(theorSpecificExp, 2)} kg/m</strong> théoriques</> : null}.
-                              </p>
-                            </div>
-                          )}
-                        </div>
+                        <SummaryPill tone={tone}>{pctText(rate)}</SummaryPill>
                       </div>
+                    </KpiCard>
+                  );
+                };
 
-                      {/* Micro-briefing credit */}
-                      <div className="text-[8px] text-slate-400 font-bold uppercase mt-3 pt-2 border-t border-slate-100 flex justify-between items-center">
-                        <span>HYDROMINES • Production SMI</span>
-                        <span>Période : {periodShortLabel}</span>
-                      </div>
-                    </div>
+                return (
+                <div className={presentation.on ? PRESENTATION_WRAPPER : 'space-y-6'}>
+                  {presentation.on && <PresentationBar title="Pilotage & stratégie" subtitle={periodShortLabel} onExit={presentation.exit} />}
+                  <div id="dt-ck_top" className="scroll-mt-16" />
 
-                    {/* Actions Prioritaires du Jour (Side-by-side to save scroll) */}
-                    <div id="priority-actions-panel" className="bg-white border border-[#d4af37]/35 rounded-3xl p-5 text-slate-800 shadow-xs flex flex-col justify-between relative overflow-hidden">
-                      <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                          <div className="flex items-center gap-2">
-                            <span className="p-1.5 bg-[#ef4444]/10 text-[#ef4444] rounded-lg">
-                              <ShieldAlert className="w-4 h-4 text-[#ef4444]" />
-                            </span>
-                            <span className="text-xs font-black uppercase text-slate-800 tracking-wide">Priorités d'Action</span>
-                          </div>
-                          {smartExecutiveAlerts.some(a => a.type === 'red') ? (
-                            <span className="text-[8px] font-black bg-rose-600 text-white px-2 py-0.5 rounded-full animate-pulse">
-                              CRITIQUE
-                            </span>
-                          ) : smartExecutiveAlerts.some(a => a.type === 'amber') ? (
-                            <span className="text-[8px] font-black bg-amber-500 text-white px-2 py-0.5 rounded-full">
-                              À SURVEILLER
-                            </span>
-                          ) : null}
-                        </div>
-
-                        <div className="space-y-3 max-h-[175px] overflow-y-auto pr-0.5">
-                          {(() => {
-                            const priorities = smartExecutiveAlerts.filter(a => a.type === 'red' || a.type === 'amber').slice(0, 2);
-                            if (priorities.length > 0) {
-                              return priorities.map((alert, idx) => {
-                                const borderStyle = alert.type === 'red' ? 'border-rose-100 bg-rose-50/10' : 'border-amber-100 bg-amber-50/10';
-                                const colorText = alert.type === 'red' ? 'text-rose-900' : 'text-amber-950';
-                                const dotColor = alert.type === 'red' ? 'bg-rose-500' : 'bg-amber-500';
-                                return (
-                                  <div key={idx} className={`border rounded-xl p-3 space-y-1 ${borderStyle} ${colorText}`}>
-                                    <div className="flex items-center gap-1.5">
-                                      <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
-                                      <span className="text-[9.5px] font-black uppercase tracking-wide truncate">{alert.title}</span>
-                                    </div>
-                                    <p className="text-[9px] text-slate-500 font-medium leading-relaxed">{alert.message}</p>
-                                  </div>
-                                );
-                              });
-                            } else {
-                              return (
-                                <div className="text-center py-6 border border-dashed border-slate-100 bg-slate-50/50 rounded-xl">
-                                  <CheckCircle className="w-6 h-6 text-emerald-500 mx-auto animate-pulse mb-1.5" />
-                                  <h4 className="text-[10px] font-black uppercase text-slate-700">Aucune alerte prioritaire</h4>
-                                  <p className="text-[8px] text-slate-400 uppercase font-bold">Aucun écart détecté dans les registres scellés.</p>
-                                </div>
-                              );
-                            }
-                          })()}
-                        </div>
-                      </div>
-
-                      {/* Actions count indicator */}
-                      <div className="text-[8px] text-slate-400 font-black uppercase mt-3 pt-2 border-t border-slate-100 flex justify-between items-center">
-                        <span>Alertes — {alertScopeLabel} : {smartExecutiveAlerts.length}</span>
-                        <button type="button" onClick={() => setActiveTab('alerts')} className="text-[#0ea5e9] font-black uppercase cursor-pointer hover:underline">
-                          Ouvrir le Centre d'Alertes <ArrowRight className="inline w-3 h-3 -mt-0.5" />
-                        </button>
-                      </div>
-                    </div>
+                  {/* Accroche + mode présentation */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <p className="text-[15px] font-medium text-slate-700 leading-relaxed">
+                      Forage à <span className={`font-black ${rateTone(minageRate) === 'bad' ? 'text-rose-700' : rateTone(minageRate) === 'warn' ? 'text-[#b8860b]' : 'text-emerald-700'}`}>{pctText(minageRate)}</span> du prévu sur {periodShortLabel}
+                      {' '}— déblayage <span className="font-black text-[#00A0E3]">{pctText(deblayageRate)}</span>, extraction <span className="font-black text-[#00A0E3]">{pctText(extractionRate)}</span>.
+                    </p>
+                    {!presentation.on && <PresentationButton onClick={presentation.enter} />}
                   </div>
 
-                  {/* KPI Row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
-                    {/* Forage */}
-                    <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-4 shadow-2xs relative overflow-hidden flex flex-col justify-between">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="flex justify-between items-start mt-1">
-                        <span className="text-[9.5px] font-bold text-slate-400 uppercase">1. Forage & Minage</span>
-                        <span className="text-[#b8860b]"><Bomb className="w-4 h-4" /></span>
-                      </div>
-                      <div className="my-2.5">
-                        <span className="text-xl font-black text-slate-800">{toFixedFr(metrics.totalRealMeterage, 1)} m</span>
-                        <span className="text-[9px] text-slate-500 block font-bold mt-0.5">
-                          Prévu : {toFixedFr(metrics.totalPlanMeterage, 1)} m ({pctText(minageRate)})
-                        </span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-1 rounded-full overflow-hidden mt-1.5">
-                        <div className={`h-full ${getPerformanceBarColor(minageRate)}`} style={{ width: `${Math.min(100, minageRate ?? 0)}%` }} />
-                      </div>
-                    </div>
-
-                    {/* Déblayage */}
-                    <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-4 shadow-2xs relative overflow-hidden flex flex-col justify-between">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="flex justify-between items-start mt-1">
-                        <span className="text-[9.5px] font-bold text-slate-400 uppercase">2. Déblayage & Charge</span>
-                        <span className="text-sky-600"><Tractor className="w-4 h-4" /></span>
-                      </div>
-                      <div className="my-2.5">
-                        <span className="text-xl font-black text-slate-800">{toFixedFr(metrics.totalRealVolume, 1)} m³</span>
-                        <span className="text-[9px] text-slate-500 block font-bold mt-0.5">
-                          Prévu : {toFixedFr(metrics.totalPlanVolume, 1)} m³ ({pctText(deblayageRate)})
-                        </span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-1 rounded-full overflow-hidden mt-1.5">
-                        <div className={`h-full ${getPerformanceBarColor(deblayageRate)}`} style={{ width: `${Math.min(100, deblayageRate ?? 0)}%` }} />
-                      </div>
-                    </div>
-
-                    {/* Extraction */}
-                    <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-4 shadow-2xs relative overflow-hidden flex flex-col justify-between">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="flex justify-between items-start mt-1">
-                        <span className="text-[9.5px] font-bold text-slate-400 uppercase">3. Extraction Wagons</span>
-                        <span className="text-indigo-600"><Train className="w-4 h-4" /></span>
-                      </div>
-                      <div className="my-2.5">
-                        <span className="text-xl font-black text-slate-800">{metrics.totalRealWagons} wagons</span>
-                        <span className="text-[9px] text-slate-500 block font-bold mt-0.5">
-                          Cible : {metrics.totalPlanWagons} wagons ({pctText(extractionRate)})
-                        </span>
-                      </div>
-                      <div className="w-full bg-slate-100 h-1 rounded-full overflow-hidden mt-1.5">
-                        <div className={`h-full ${getPerformanceBarColor(extractionRate)}`} style={{ width: `${Math.min(100, extractionRate ?? 0)}%` }} />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Consommation spécifique d'explosifs */}
-                  <div className="grid grid-cols-1 gap-6">
-                    <div className="bg-white border border-[#d4af37]/35 p-6 rounded-2xl space-y-4 relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="flex justify-between items-center border-b border-slate-100 pb-2 mt-1">
-                        <span className="text-slate-800 font-black text-xs uppercase tracking-wide">Ratio Spécifique Explosifs</span>
-                        <span className={`text-[9.5px] font-bold px-2 py-0.5 rounded uppercase ${
-                          expEcartState === 'sur' ? 'bg-rose-50 text-rose-700'
-                          : expEcartState === 'sous' ? 'bg-amber-50 text-amber-700'
-                          : expEcartState === 'normal' ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-100 text-slate-500'
-                        }`}>
-                          {expVariancePct === null
-                            ? 'Sans théorique'
-                            : `${EXPLOSIFS_ECART_LABEL[expEcartState]} (${expVariancePct > 0 ? '+' : ''}${toFixedFr(expVariancePct, 1)} %)`}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <span className="text-2xl font-black text-slate-800">{toFixedFr(realSpecificExp, 2)} <span className="text-xs text-slate-400">kg/m</span></span>
-                          <span className="text-[9px] text-slate-400 block uppercase font-bold mt-1">Spécifique Réel</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-sm font-black text-slate-500 block">{theorSpecificExp > 0 ? `${toFixedFr(theorSpecificExp, 2)} kg/m` : '—'}</span>
-                          <span className="text-[9.5px] text-slate-400 uppercase font-bold">Cible Théorique</span>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-xl">
-                        <div>
-                          <span className="text-slate-400 text-[9px] block uppercase font-black">Total ANFO</span>
-                          <span className="text-sm font-black text-rose-700">{fmtKg(metrics.totalRealAnfo)} kg</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 text-[9px] block uppercase font-black">Total TOVEX</span>
-                          <span className="text-sm font-black text-cyan-700">{fmtTovexKg(metrics.totalRealTovex)} kg</span>
-                        </div>
-                      </div>
-                    </div>
-
-                  </div>
-
-                  {/* Monthly Charts */}
-                  {reportType === 'month' && chartData.length > 0 && (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 bg-white border border-[#d4af37]/35 rounded-2xl p-6 relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="space-y-2 mt-1">
-                        <h4 className="text-xs font-black uppercase text-slate-800">Évolution Quotidienne Minage (m)</h4>
-                        <div className="h-64 font-mono text-[9px]">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <AreaChart data={chartData} margin={{ top: 10, right: 5, left: -25, bottom: 0 }}>
-                              <defs>
-                                <linearGradient id="colorMet" x1="0" y1="0" x2="0" y2="1">
-                                  <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.25}/>
-                                  <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0}/>
-                                </linearGradient>
-                              </defs>
-                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                              <XAxis dataKey="day" stroke="#94a3b8" />
-                              <YAxis tickFormatter={axisTickFr} stroke="#94a3b8" unit="m" />
-                              <Tooltip formatter={chartTooltipFormatter} labelFormatter={(_l, pl) => dateFr(String((pl as any)?.[0]?.payload?.date || ''))} contentStyle={{ background: '#1e293b', border: 'none', borderRadius: '8px', color: '#fff', fontSize: '10px' }} />
-                              <Legend iconType="plainline" wrapperStyle={{ fontSize: '10px' }} />
-                              <Area type="monotone" dataKey="realMeterage" name="Réel (m)" stroke="#0ea5e9" strokeWidth={2.5} fill="url(#colorMet)" />
-                              <Area type="monotone" dataKey="planMeterage" name="Prévu (m)" stroke="#94a3b8" strokeWidth={2} strokeDasharray="4 4" fill="none" />
-                            </AreaChart>
-                          </ResponsiveContainer>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2 mt-1">
-                        <h4 className="text-xs font-black uppercase text-slate-800">Évolution Quotidienne Extraction (wagons)</h4>
-                        <div className="h-64 font-mono text-[9px]">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={chartData} margin={{ top: 10, right: 5, left: -25, bottom: 0 }}>
-                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                              <XAxis dataKey="day" stroke="#94a3b8" />
-                              <YAxis tickFormatter={axisTickFr} stroke="#94a3b8" />
-                              <Tooltip formatter={chartTooltipFormatter} labelFormatter={(_l, pl) => dateFr(String((pl as any)?.[0]?.payload?.date || ''))} contentStyle={{ background: '#1e293b', border: 'none', borderRadius: '8px', color: '#fff', fontSize: '10px' }} />
-                              <Legend iconType="square" wrapperStyle={{ fontSize: '10px' }} />
-                              <Bar dataKey="realWagons" name="Réel (wagons)" fill="#0ea5e9" radius={[2, 2, 0, 0]} />
-                              <Bar dataKey="planWagons" name="Prévu (wagons)" fill="#cbd5e1" radius={[2, 2, 0, 0]} />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </div>
-                      </div>
-                    </div>
+                  <NewsTicker items={tickerItems} status={tickerStatus} onItemClick={goToSection} />
+                  {!presentation.on && (
+                    <SectionNav
+                      items={navItems}
+                      onGo={goToSection}
+                      onTop={scrollToTop}
+                      allOpen={cockpitBlocks.allOpen}
+                      onToggleAll={() => cockpitBlocks.setAll(!cockpitBlocks.allOpen)}
+                    />
                   )}
 
-                  {/* AUTOMATIC ALERTS SYSTEM */}
-                  <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-6 relative overflow-hidden shadow-2xs">
-                    <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-1">
-                      <div className="flex items-center gap-3">
-                        <span className="p-2.5 bg-rose-50 text-rose-600 rounded-xl border border-rose-100">
-                          <ShieldAlert className="w-5 h-5 animate-pulse" />
-                        </span>
-                        <div>
-                          <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider">Centre d'Alertes</h4>
-                          <p className="text-[10px] text-slate-500 font-medium">Anomalies de production et écarts d'exploitation relevés dans les registres scellés</p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowAlerts(prev => !prev)}
-                        className={`px-5 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all duration-300 cursor-pointer flex items-center gap-2 ${
-                          showAlerts 
-                            ? 'bg-slate-900 text-white hover:bg-slate-800' 
-                            : 'bg-gradient-to-r from-[#0ea5e9] to-[#ef4444] text-white hover:opacity-90 shadow-sm'
-                        }`}
-                      >
-                        {showAlerts ? 'Masquer les alertes' : 'Afficher les alertes'}
-                      </button>
-                    </div>
+                  <div className="dt-shaft-layout">
+                    <MineShaft levels={shaftLevels} onGo={goToSection} scrollKey={presentation.on} />
 
-                    {showAlerts && (
-                      <div className="mt-6 border-t border-slate-100 pt-6 animate-fade-in text-slate-800">
-                        <SmartAlertsCenter 
-                          allProductionDocs={allProductionDocs}
-                          allPlanningSheets={allPlanningSheets}
-                          chantiers={chantiers}
-                          smartExecutiveAlerts={smartExecutiveAlerts}
-                          scopeLabel={alertScopeLabel}
-                          scopeControl={alertScopeControl}
-                        />
-                      </div>
+                    {/* N1 · Les trois activités */}
+                    <Anchor id="ck_activites">
+                      <CollapsibleSection
+                        id="ck_activites"
+                        title="Les trois activités"
+                        icon={<Gauge />}
+                        summary={<SummaryPill tone={rateTone(minageRate)}>Forage : {pctText(minageRate)} du plan</SummaryPill>}
+                        open={open('ck_activites')}
+                        onToggle={(o) => cockpitBlocks.setOpen('ck_activites', o)}
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          {activityCard('Forage et minage', <Bomb />, toFixedFr(metrics.totalRealMeterage, 1), 'm', `sur ${toFixedFr(metrics.totalPlanMeterage, 1)} m prévus · ${metrics.totalRealRounds} volées`, minageRate)}
+                          {activityCard('Déblayage', <Tractor />, toFixedFr(metrics.totalRealVolume, 1), 'm³', `sur ${toFixedFr(metrics.totalPlanVolume, 1)} m³ prévus`, deblayageRate)}
+                          {activityCard('Extraction', <Train />, String(metrics.totalRealWagons), 'wagons', `sur ${metrics.totalPlanWagons} wagons prévus`, extractionRate)}
+                        </div>
+                      </CollapsibleSection>
+                    </Anchor>
+
+                    {/* N2 · Rendement et effectifs (le reste de l'ancienne « synthèse » répétait les blocs voisins) */}
+                    <Anchor id="ck_synthese">
+                      <CollapsibleSection
+                        id="ck_synthese"
+                        title="Rendement et effectifs"
+                        icon={<HardHat />}
+                        summary={<SummaryPill tone="none">{metrics.totalRealRounds} volées · {metrics.realPresence} agents</SummaryPill>}
+                        open={open('ck_synthese')}
+                        onToggle={(o) => cockpitBlocks.setOpen('ck_synthese', o)}
+                      >
+                        <div id="executive-briefing-panel" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <KpiCard layout="stack" label="Rendement de tir" icon={<Gauge />} value={String(metrics.totalRealRounds)} unit="volées tirées" note="moyenne par barre, jamais mélangées">
+                            <YieldByBar byBar={metrics.realByBar} meterage18={metrics.realMeterage18} rounds18={metrics.realRounds18} meterage24={metrics.realMeterage24} rounds24={metrics.realRounds24} size="sm" layout="row" />
+                          </KpiCard>
+                          <KpiCard layout="stack" label="Agents présents" icon={<HardHat />} value={String(metrics.realPresence)} unit="agents distincts" note={`pour ${metrics.planPresence} prévus au planning`} />
+                        </div>
+                      </CollapsibleSection>
+                    </Anchor>
+
+                    {/* N3 · Priorités d'action */}
+                    <Anchor id="ck_priorites">
+                      <CollapsibleSection
+                        id="ck_priorites"
+                        title="Priorités d'action"
+                        icon={<ShieldAlert />}
+                        summary={crit.length + warn.length === 0
+                          ? <SummaryPill tone="ok">Aucune alerte prioritaire</SummaryPill>
+                          : <>
+                              {crit.length > 0 && <SummaryPill tone="bad">{crit.length} critique{crit.length > 1 ? 's' : ''}</SummaryPill>}
+                              {warn.length > 0 && <SummaryPill tone="warn">{warn.length} à surveiller</SummaryPill>}
+                            </>}
+                        open={open('ck_priorites')}
+                        onToggle={(o) => cockpitBlocks.setOpen('ck_priorites', o)}
+                      >
+                        <div id="priority-actions-panel" className="space-y-2.5">
+                          {crit.length + warn.length === 0 ? (
+                            <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[12px] font-bold text-emerald-800">
+                              <CheckCircle className="w-4 h-4" /> Aucun écart prioritaire dans les registres scellés de {alertScopeLabel.toLowerCase() === "tout l'historique" ? "l'historique" : periodShortLabel}.
+                            </div>
+                          ) : (
+                            [...crit, ...warn].slice(0, 8).map((a, i) => (
+                              <div key={a.id || i} className={`flex items-start gap-3 rounded-2xl border px-4 py-3 bg-white ${a.type === 'red' ? 'border-rose-200' : 'border-amber-200'}`}>
+                                <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${a.type === 'red' ? 'bg-rose-500' : 'bg-amber-500'}`} />
+                                <div className="min-w-0">
+                                  <p className={`text-[12px] font-black ${a.type === 'red' ? 'text-rose-800' : 'text-amber-800'}`}>{a.title}</p>
+                                  <p className="text-[11.5px] font-medium text-slate-600 leading-relaxed">{a.message}</p>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10.5px] font-bold text-slate-500">
+                            <span>Alertes — {alertScopeLabel} : {smartExecutiveAlerts.length}{crit.length + warn.length > 8 ? ` (8 premières affichées)` : ''}</span>
+                            <button type="button" onClick={() => setActiveTab('alerts')} className="inline-flex items-center gap-1 text-[#9C7A2B] font-black hover:underline cursor-pointer">
+                              Ouvrir le centre d'alertes <ArrowRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </CollapsibleSection>
+                    </Anchor>
+
+                    {/* N4 · Explosifs */}
+                    <Anchor id="ck_explosifs">
+                      <CollapsibleSection
+                        id="ck_explosifs"
+                        title="Consommation d'explosifs"
+                        icon={<Bomb />}
+                        summary={<SummaryPill tone={expEcartState === 'sur' ? 'bad' : expEcartState === 'sous' ? 'warn' : expEcartState === 'normal' ? 'ok' : 'none'}>
+                          {expVariancePct === null ? 'Sans théorique' : `${EXPLOSIFS_ECART_LABEL[expEcartState]} (${expVariancePct > 0 ? '+' : ''}${toFixedFr(expVariancePct, 1)} %)`}
+                        </SummaryPill>}
+                        open={open('ck_explosifs')}
+                        onToggle={(o) => cockpitBlocks.setOpen('ck_explosifs', o)}
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                          <KpiCard label="Spécifique réel" icon={<Bomb />} value={toFixedFr(realSpecificExp, 2)} unit="kg/m" note={`ANFO par mètre foré · Tovex ${toFixedFr(realSpecificTovex, 2)} kg/m`} tone={expEcartState === 'sur' ? 'bad' : expEcartState === 'sous' ? 'warn' : expEcartState === 'normal' ? 'ok' : 'neutral'} />
+                          <KpiCard label="Cible théorique" icon={<Gauge />} value={theorSpecificExp > 0 ? toFixedFr(theorSpecificExp, 2) : '—'} unit={theorSpecificExp > 0 ? 'kg/m' : ''} note="selon les gabarits et les barres" />
+                          <KpiCard label="ANFO consommé" icon={<Bomb />} value={fmtKg(metrics.totalRealAnfo)} unit="kg" note={periodShortLabel} />
+                          <KpiCard label="Tovex consommé" icon={<Bomb />} value={fmtTovexKg(metrics.totalRealTovex)} unit="kg" note={periodShortLabel} />
+                        </div>
+                      </CollapsibleSection>
+                    </Anchor>
+
+                    {/* N5 · Évolution quotidienne (mois) */}
+                    {reportType === 'month' && (
+                      <Anchor id="ck_evolution">
+                        <CollapsibleSection
+                          id="ck_evolution"
+                          title="Évolution quotidienne"
+                          icon={<TrendingUp />}
+                          summary={<SummaryPill tone="none">{lastSealed ? `Jusqu'au ${dateFr(lastSealed)}` : 'Aucun registre scellé'}</SummaryPill>}
+                          open={open('ck_evolution')}
+                          onToggle={(o) => cockpitBlocks.setOpen('ck_evolution', o)}
+                        >
+                          {chartRows.length === 0 ? (
+                            <p className="text-[12px] font-bold text-slate-500">Aucune donnée pour cette période.</p>
+                          ) : (
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                              <div className="rounded-2xl border border-[#E8E4DA] bg-white p-4">
+                                <h4 className="text-center text-[12px] font-black uppercase tracking-wider text-[#0E2A38]">Métrage foré</h4>
+                                <p className="text-center text-[10.5px] font-semibold text-slate-500 mb-2">mètres par jour · réalisé et prévu</p>
+                                <div className="h-60 font-mono text-[9px]">
+                                  <ResponsiveContainer width="100%" height="100%">
+                                    <AreaChart data={chartRows} margin={{ top: 10, right: 8, left: -22, bottom: 0 }}>
+                                      <defs>
+                                        <linearGradient id="ckMet" x1="0" y1="0" x2="0" y2="1">
+                                          <stop offset="5%" stopColor="#B8860B" stopOpacity={0.28} />
+                                          <stop offset="95%" stopColor="#B8860B" stopOpacity={0} />
+                                        </linearGradient>
+                                      </defs>
+                                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1E9D2" />
+                                      <XAxis dataKey="day" stroke="#94a3b8" />
+                                      <YAxis tickFormatter={axisTickFr} stroke="#94a3b8" unit=" m" />
+                                      <Tooltip formatter={chartTooltipFormatter} labelFormatter={(_l, pl) => dateFr(String((pl as any)?.[0]?.payload?.date || ''))} contentStyle={{ background: '#FFFDF6', border: '1px solid #E2C675', borderRadius: '10px', color: '#0E2A38', fontSize: '11px' }} />
+                                      <Legend iconType="plainline" wrapperStyle={{ fontSize: '10px' }} />
+                                      <Area type="monotone" dataKey="realMeterage" name="Réalisé (m)" stroke="#B8860B" strokeWidth={2.5} fill="url(#ckMet)" connectNulls={false} />
+                                      <Area type="monotone" dataKey="planMeterage" name="Prévu (m)" stroke="#94a3b8" strokeWidth={2} strokeDasharray="4 4" fill="none" connectNulls={false} />
+                                    </AreaChart>
+                                  </ResponsiveContainer>
+                                </div>
+                              </div>
+                              <div className="rounded-2xl border border-[#E8E4DA] bg-white p-4">
+                                <h4 className="text-center text-[12px] font-black uppercase tracking-wider text-[#0E2A38]">Wagons extraits</h4>
+                                <p className="text-center text-[10.5px] font-semibold text-slate-500 mb-2">wagons par jour · réalisé et prévu</p>
+                                <div className="h-60 font-mono text-[9px]">
+                                  <ResponsiveContainer width="100%" height="100%">
+                                    <BarChart data={chartRows} margin={{ top: 10, right: 8, left: -22, bottom: 0 }}>
+                                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1E9D2" />
+                                      <XAxis dataKey="day" stroke="#94a3b8" />
+                                      <YAxis tickFormatter={axisTickFr} stroke="#94a3b8" />
+                                      <Tooltip formatter={chartTooltipFormatter} labelFormatter={(_l, pl) => dateFr(String((pl as any)?.[0]?.payload?.date || ''))} contentStyle={{ background: '#FFFDF6', border: '1px solid #E2C675', borderRadius: '10px', color: '#0E2A38', fontSize: '11px' }} />
+                                      <Legend iconType="square" wrapperStyle={{ fontSize: '10px' }} />
+                                      <Bar dataKey="realWagons" name="Réalisé (wagons)" fill="#0E2A38" radius={[3, 3, 0, 0]} />
+                                      <Bar dataKey="planWagons" name="Prévu (wagons)" fill="#E6DCC0" radius={[3, 3, 0, 0]} />
+                                    </BarChart>
+                                  </ResponsiveContainer>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </CollapsibleSection>
+                      </Anchor>
                     )}
+
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* TAB 2: FOCUS BURE IMITER EST (Extraction stratégique) */}
               {activeTab === 'bure' && (
@@ -2039,88 +1763,97 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
               )}
 
               {/* TAB 3: SECTEURS & POSTES (Drilldown and Comparison) */}
-              {activeTab === 'secteurs' && (
-                <div className="space-y-8">
-                  {/* Sectors Quick Cards Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {activeTab === 'secteurs' && (() => {
+                const tirees = metrics.consolidatedMinageRows.filter(row => selectedPosteFilter === 'Tous' || row.poste === selectedPosteFilter);
+                const deblais = metrics.consolidatedDeblayageRows.filter(row => selectedPosteFilter === 'Tous' || row.poste === selectedPosteFilter);
+                const TH = 'p-2.5 text-[9.5px] font-black uppercase tracking-wider text-[#7C6A3E]';
+                const moreBtn = (shown: number, total: number, set: (n: number) => void) => total > shown ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-3">
+                    <span className="text-[11px] font-bold text-slate-500">{shown} lignes affichées sur {total}</span>
+                    <button type="button" onClick={() => set(shown + 40)} className="rounded-xl border border-[#E2C675] bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#7C6A3E] hover:border-[#B8860B] cursor-pointer">Afficher 40 de plus</button>
+                    <button type="button" onClick={() => set(total)} className="rounded-xl border border-[#E8E4DA] bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500 hover:border-[#D9B45A] cursor-pointer">Tout afficher</button>
+                  </div>
+                ) : null;
+                return (
+                <div className="space-y-6">
+                  {/* Un secteur = une carte : réalisé, prévu, taux */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     {[
-                      { id: 'imiter1', label: 'Secteur Imiter 1', totals: metrics.sectorBreakdown.imiter1, color: 'sky', bure: null as null | typeof metrics.sectorBreakdown.bureImiterEst },
-                      { id: 'imiter2', label: 'Secteur Imiter 2', totals: metrics.sectorBreakdown.imiter2, color: 'red', bure: null as null | typeof metrics.sectorBreakdown.bureImiterEst },
-                      { id: 'imiterEst', label: 'Secteur Imiter Est (Bure inclus)', totals: metrics.sectorBreakdown.imiterEst, color: 'teal', bure: metrics.sectorBreakdown.bureImiterEst }
-                    ].map(s => {
-                      const real = s.totals.realMet;
-                      const plan = s.totals.planMet;
-                      const pct = plan > 0 ? (real / plan) * 100 : 0;
+                      { id: 'imiter1', label: 'Imiter 1', totals: metrics.sectorBreakdown.imiter1, color: 'sky', bure: null as null | typeof metrics.sectorBreakdown.bureImiterEst },
+                      { id: 'imiter2', label: 'Imiter 2', totals: metrics.sectorBreakdown.imiter2, color: 'red', bure: null as null | typeof metrics.sectorBreakdown.bureImiterEst },
+                      { id: 'imiterEst', label: 'Imiter Est (Bure inclus)', totals: metrics.sectorBreakdown.imiterEst, color: 'teal', bure: metrics.sectorBreakdown.bureImiterEst }
+                    ].map(sc => {
+                      const real = sc.totals.realMet;
+                      const plan = sc.totals.planMet;
+                      const rate = plan > 0 ? (real / plan) * 100 : null;
+                      const tone = rateTone(rate);
+                      const bar = tone === 'ok' ? 'bg-emerald-500' : tone === 'warn' ? 'bg-amber-500' : tone === 'bad' ? 'bg-rose-500' : 'bg-slate-300';
                       return (
-                        <div key={s.id} className="border border-[#d4af37]/35 p-4 rounded-xl flex flex-col justify-between hover:shadow-2xs transition-all bg-white relative overflow-hidden">
-                          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                          <div className="flex justify-between items-center mb-2 mt-1">
-                            <span className="text-[10px] font-black uppercase text-slate-500">{s.label}</span>
-                            <span className={`w-2 h-2 rounded-full ${SECTOR_DOT_CLASS[s.color]}`} />
+                        <KpiCard
+                          key={sc.id}
+                          layout="stack"
+                          label={<span className="inline-flex items-center gap-2"><span className={`w-2 h-2 rounded-full ${SECTOR_DOT_CLASS[sc.color]}`} />Secteur {sc.label}</span>}
+                          icon={<Layers />}
+                          tone={tone === 'none' ? 'neutral' : tone}
+                          value={toFixedFr(real, 1)}
+                          unit="m"
+                          note={plan > 0 ? `sur ${toFixedFr(plan, 1)} m prévus` : 'sans prévu sur la période'}
+                        >
+                          <div className="flex items-center gap-2 pt-1">
+                            <div className="flex-1 h-1.5 rounded-full bg-[#F1E9D2] overflow-hidden">
+                              <div className={`h-full rounded-full ${bar}`} style={{ width: `${Math.min(100, rate ?? 0)}%` }} />
+                            </div>
+                            <SummaryPill tone={tone}>{pctText(rate)}</SummaryPill>
                           </div>
-                          <div className="my-1.5">
-                            <span className="text-xl font-black text-slate-800">{toFixedFr(real, 1)} m</span>
-                            <span className="text-[9.5px] text-slate-400 font-bold block mt-0.5">Objectif : {toFixedFr(plan, 1)} m ({plan > 0 ? `${pct.toFixed(0)}%` : 'sans prévu'})</span>
-                            {s.bure && (
-                              <span className="text-[9px] text-slate-500 font-bold block mt-1">
-                                dont Bure Imiter Est : {toFixedFr(s.bure.realMet, 1)} m / {toFixedFr(s.bure.planMet, 1)} m prévus
-                              </span>
-                            )}
-                          </div>
-                          <div className="w-full bg-slate-100 h-1 rounded-full overflow-hidden mt-2">
-                            <div className={`h-full ${getPerformanceBarColor(plan > 0 ? pct : null)}`} style={{ width: `${Math.min(100, pct)}%` }} />
-                          </div>
-                        </div>
+                          {sc.bure && (
+                            <span className="block text-[10.5px] font-bold text-slate-500">dont Bure Imiter Est : {toFixedFr(sc.bure.realMet, 1)} m / {toFixedFr(sc.bure.planMet, 1)} m prévus</span>
+                          )}
+                        </KpiCard>
                       );
                     })}
                   </div>
 
-                  {/* Poste drilldown selector */}
-                  <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                    <div className="flex items-center gap-2">
-                      <Filter className="w-4 h-4 text-slate-500" />
-                      <span className="text-xs font-black uppercase text-slate-800">Filtrer par poste de travail :</span>
-                    </div>
-
-                    <div className="inline-flex p-1 bg-white border border-slate-200 rounded-xl">
-                      {['Tous', 'Poste 1', 'Poste 2', 'Poste 3'].map(p => (
-                        <button
-                          key={p}
-                          onClick={() => setSelectedPosteFilter(p as any)}
-                          className={`text-[9.5px] font-black uppercase py-1.5 px-3 rounded-lg cursor-pointer transition-all ${
-                            selectedPosteFilter === p ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          {p}
-                        </button>
-                      ))}
+                  {/* Filtre par poste */}
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-[#7C6A3E]"><Filter className="w-4 h-4" /> Poste de travail</span>
+                    <div className="w-full sm:w-[420px]">
+                      <GoldSegment
+                        ariaLabel="Poste de travail"
+                        value={selectedPosteFilter}
+                        options={[['Tous', 'Tous'], ['Poste 1', 'Poste 1'], ['Poste 2', 'Poste 2'], ['Poste 3', 'Poste 3']] as const}
+                        onChange={(v) => { setSelectedPosteFilter(v as any); setTireesShown(40); setDeblayageShown(40); }}
+                      />
                     </div>
                   </div>
 
-                  {/* Drilling & Minage Master Table */}
-                  <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-5 space-y-4 relative overflow-hidden shadow-2xs">
-                    <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                    <h3 className="text-xs font-black uppercase text-slate-800 mt-1">Détail des Tirées (Forage & Minage)</h3>
-                    <div className="overflow-x-auto border border-gray-100 rounded-xl">
-                      <table className="w-full text-left border-collapse text-[10.5px]">
-                        <thead>
-                          <tr className="bg-slate-900 text-white uppercase text-[9px] font-bold">
-                            <th className="p-2.5">Date</th>
-                            <th className="p-2.5">Poste</th>
-                            <th className="p-2.5">Secteur</th>
-                            <th className="p-2.5">Chantier / Galerie</th>
-                            <th className="p-2.5">Forateur / Aide</th>
-                            <th className="p-2.5 text-center">Trous Réels</th>
-                            <th className="p-2.5 text-center">Réalisé (m)</th>
-                            <th className="p-2.5 text-center">Cible (m)</th>
-                            <th className="p-2.5 text-center">Rendement m/v</th>
-                            <th className="p-2.5">Explosifs</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {metrics.consolidatedMinageRows
-                            .filter(row => selectedPosteFilter === 'Tous' || row.poste === selectedPosteFilter)
-                            .map((row, idx) => {
+                  {/* Détail des tirées */}
+                  <Anchor id="tr_tirees">
+                    <CollapsibleSection
+                      id="tr_tirees"
+                      title="Détail des tirées"
+                      icon={<Bomb />}
+                      summary={<SummaryPill tone="none">{tirees.length} volée{tirees.length > 1 ? 's' : ''} · {selectedPosteFilter === 'Tous' ? 'tous postes' : selectedPosteFilter}</SummaryPill>}
+                      open={presentation.on || terrainBlocks.isOpen('tr_tirees')}
+                      onToggle={(o) => terrainBlocks.setOpen('tr_tirees', o)}
+                    >
+                      <div className="overflow-x-auto rounded-xl border border-[#E8E4DA] bg-white">
+                        <table className="w-full text-left border-collapse text-[10.5px]">
+                          <thead>
+                            <tr className="bg-[#FFF8E1] border-b border-[#E9D49A]">
+                              <th className={TH}>Date</th>
+                              <th className={TH}>Poste</th>
+                              <th className={TH}>Secteur</th>
+                              <th className={TH}>Chantier</th>
+                              <th className={TH}>Mineur / aide-mineur</th>
+                              <th className={`${TH} text-center`}>Trous réels</th>
+                              <th className={`${TH} text-center`}>Réalisé</th>
+                              <th className={`${TH} text-center`}>Prévu</th>
+                              <th className={`${TH} text-center`}>Rendement</th>
+                              <th className={TH}>Explosifs</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#F1EADB]">
+                            {tirees.slice(0, tireesShown).map((row, idx) => {
                               const r = row.reel || {};
                               const plan = row.plan || {};
                               const yields = r.realRounds > 0 ? (r.realMeterage / r.realRounds) : 0;
@@ -2129,618 +1862,173 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
                                 const yieldLevel = classifyYield(yields, r.barType);
                                 if (yieldLevel === 'performant') statusBadge = 'bg-emerald-50 text-emerald-800 border-emerald-200';
                                 else if (yieldLevel === 'acceptable') statusBadge = 'bg-amber-50 text-amber-800 border-amber-200';
-                                else statusBadge = 'bg-rose-50 text-rose-800 border-rose-200 animate-pulse';
+                                else statusBadge = 'bg-rose-50 text-rose-800 border-rose-200';
                               }
-
                               return (
-                                <tr key={idx} className="hover:bg-slate-50/50">
+                                <tr key={idx} className="hover:bg-[#FFFCF1]">
                                   <td className="p-2.5 font-mono text-slate-500">{dateFr(row.date)}</td>
-                                  <td className="p-2.5 text-[#b8860b] font-black">{row.poste}</td>
-                                  <td className="p-2.5 uppercase font-bold text-slate-400">{row.sectorGroup}</td>
-                                  <td className="p-2.5 font-black uppercase text-[#b8860b]">{getChantierName(r.chantierId)}</td>
+                                  <td className="p-2.5 text-[#9C7A2B] font-black">{row.poste}</td>
+                                  <td className="p-2.5 font-bold text-slate-500">{row.sectorGroup}</td>
+                                  <td className="p-2.5 font-black uppercase text-[#0E2A38]">{getChantierName(r.chantierId)}</td>
                                   <td className="p-2.5 leading-tight">
-                                    <div className="font-bold uppercase">{getPersonnelName(r.minerMatricule)}</div>
-                                    <div className="text-[8.5px] text-slate-400 uppercase">Aide: {getPersonnelName(r.assistantMatricule) || 'Aucun'}</div>
+                                    <div className="font-bold">{getPersonnelName(r.minerMatricule)}</div>
+                                    <div className="text-[9.5px] text-slate-400">Aide : {getPersonnelName(r.assistantMatricule) || 'aucun'}</div>
                                   </td>
-                                  <td className="p-2.5 text-center font-mono">{r.realHoles || 0} trs / {plan.plannedHoles || 0}</td>
+                                  <td className="p-2.5 text-center font-mono">{r.realHoles || 0} / {plan.plannedHoles || 0}</td>
                                   <td className="p-2.5 text-center font-mono font-black">{fmtNum(r.realMeterage, 2)} m</td>
                                   <td className="p-2.5 text-center font-mono text-slate-400">{toFixedFr(plannedMeterageOf(plan, advances), 1)} m</td>
                                   <td className="p-2.5 text-center">
-                                    <span className={`px-1.5 py-0.5 border text-[8px] font-black rounded uppercase ${statusBadge}`}>
-                                      {yields > 0 ? `${toFixedFr(yields, 2)} m/v` : '—'}
+                                    <span className={`px-1.5 py-0.5 border text-[9px] font-black rounded ${statusBadge}`}>
+                                      {yields > 0 ? `${toFixedFr(yields, 2)} m/volée` : '—'}
                                     </span>
                                   </td>
-                                  <td className="p-2.5 font-mono text-[8.5px]">
-                                    ANFO {fmtKg(r.anfo)} kg | TOVEX {fmtTovexKg(r.tovex)} kg
-                                  </td>
+                                  <td className="p-2.5 font-mono text-[9.5px] text-slate-600">ANFO {fmtKg(r.anfo)} kg · Tovex {fmtTovexKg(r.tovex)} kg</td>
                                 </tr>
                               );
                             })}
-                          {metrics.consolidatedMinageRows.filter(row => selectedPosteFilter === 'Tous' || row.poste === selectedPosteFilter).length === 0 && (
-                            <tr>
-                              <td colSpan={10} className="p-6 text-center text-slate-400 uppercase font-black">Aucune tirée enregistrée pour ce poste</td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                            {tirees.length === 0 && (
+                              <tr><td colSpan={10} className="p-6 text-center text-slate-400 font-bold">Aucune volée enregistrée pour ce poste.</td></tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                      {moreBtn(tireesShown, tirees.length, setTireesShown)}
+                    </CollapsibleSection>
+                  </Anchor>
 
-                  {/* Deblayage LHD table */}
-                  <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-5 space-y-4 relative overflow-hidden shadow-2xs">
-                    <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                    <h3 className="text-xs font-black uppercase text-slate-800 mt-1">Déblayage par Chargeuse LHD</h3>
-                    <div className="overflow-x-auto border border-gray-100 rounded-xl">
-                      <table className="w-full text-left border-collapse text-[10.5px]">
-                        <thead>
-                          <tr className="bg-slate-900 text-white uppercase text-[9px] font-bold">
-                            <th className="p-2.5">Date</th>
-                            <th className="p-2.5">Poste</th>
-                            <th className="p-2.5">Code Engin</th>
-                            <th className="p-2.5">Chantier / Galerie</th>
-                            <th className="p-2.5">Conducteur de l'Engin</th>
-                            <th className="p-2.5 text-center">Godets</th>
-                            <th className="p-2.5 text-center">Volume Prévu</th>
-                            <th className="p-2.5 text-center">Volume Réel</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {metrics.consolidatedDeblayageRows
-                            .filter(row => selectedPosteFilter === 'Tous' || row.poste === selectedPosteFilter)
-                            .map((row, idx) => {
+                  {/* Déblayage par chargeuse */}
+                  <Anchor id="tr_deblayage">
+                    <CollapsibleSection
+                      id="tr_deblayage"
+                      title="Déblayage par chargeuse"
+                      icon={<Tractor />}
+                      summary={<SummaryPill tone="none">{deblais.length} ligne{deblais.length > 1 ? 's' : ''} · {fmtNum(deblais.reduce((t, row) => t + (Number((row.reel || {}).volumeEstimated) || 0), 0), 1)} m³</SummaryPill>}
+                      open={presentation.on || terrainBlocks.isOpen('tr_deblayage')}
+                      onToggle={(o) => terrainBlocks.setOpen('tr_deblayage', o)}
+                    >
+                      <div className="overflow-x-auto rounded-xl border border-[#E8E4DA] bg-white">
+                        <table className="w-full text-left border-collapse text-[10.5px]">
+                          <thead>
+                            <tr className="bg-[#FFF8E1] border-b border-[#E9D49A]">
+                              <th className={TH}>Date</th>
+                              <th className={TH}>Poste</th>
+                              <th className={TH}>Engin</th>
+                              <th className={TH}>Chantier</th>
+                              <th className={TH}>Conducteur</th>
+                              <th className={`${TH} text-center`}>Godets</th>
+                              <th className={`${TH} text-center`}>Volume prévu</th>
+                              <th className={`${TH} text-center`}>Volume réel</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#F1EADB]">
+                            {deblais.slice(0, deblayageShown).map((row, idx) => {
                               const r = row.reel || {};
                               const plan = row.plan || {};
                               return (
-                                <tr key={idx} className="hover:bg-slate-50/50">
+                                <tr key={idx} className="hover:bg-[#FFFCF1]">
                                   <td className="p-2.5 font-mono text-slate-500">{dateFr(row.date)}</td>
-                                  <td className="p-2.5 text-sky-700 font-black">{row.poste}</td>
-                                  <td className="p-2.5"><span className="font-mono bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-[9.5px] font-bold">{String(r.engineCode || r.engineId || '').toUpperCase().trim() || ENGIN_NON_PRECISE}</span></td>
-                                  <td className="p-2.5 font-black uppercase text-[#b8860b]">{getChantierName(r.chantierId)}</td>
-                                  <td className="p-2.5 uppercase font-bold">{getPersonnelName(r.driverMatricule)}</td>
+                                  <td className="p-2.5 text-[#9C7A2B] font-black">{row.poste}</td>
+                                  <td className="p-2.5"><span className="font-mono bg-[#FFFDF6] border border-[#E9D49A] px-2 py-0.5 rounded text-[9.5px] font-bold">{String(r.engineCode || r.engineId || '').toUpperCase().trim() || 'Non précisé'}</span></td>
+                                  <td className="p-2.5 font-black uppercase text-[#0E2A38]">{getChantierName(r.chantierId)}</td>
+                                  <td className="p-2.5 font-bold">{getPersonnelName(r.driverMatricule)}</td>
                                   <td className="p-2.5 text-center font-mono">{r.godets || 0}</td>
-                                  <td className="p-2.5 text-center font-mono text-slate-400">{toFixedFr((plan.volumeEstimated || 0), 1)} m³</td>
-                                  <td className="p-2.5 text-center font-mono font-black text-slate-800 bg-sky-50/20">{toFixedFr((r.volumeEstimated || 0), 1)} m³</td>
+                                  <td className="p-2.5 text-center font-mono text-slate-400">{Number(plan.volumeEstimated) > 0 ? `${toFixedFr(plan.volumeEstimated, 1)} m³` : '—'}</td>
+                                  <td className="p-2.5 text-center font-mono font-black text-[#0E2A38]">{toFixedFr((r.volumeEstimated || 0), 1)} m³</td>
                                 </tr>
                               );
                             })}
-                          {metrics.consolidatedDeblayageRows.filter(row => selectedPosteFilter === 'Tous' || row.poste === selectedPosteFilter).length === 0 && (
-                            <tr>
-                              <td colSpan={8} className="p-6 text-center text-slate-400 uppercase font-black">Aucun déblayage enregistré pour ce poste</td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                            {deblais.length === 0 && (
+                              <tr><td colSpan={8} className="p-6 text-center text-slate-400 font-bold">Aucun déblayage enregistré pour ce poste.</td></tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                      {moreBtn(deblayageShown, deblais.length, setDeblayageShown)}
+                    </CollapsibleSection>
+                  </Anchor>
                 </div>
-              )}
+                );
+              })()}
 
               {/* TAB 4: PERFORMANCE RESSOURCES HUMAINES */}
               {activeTab === 'rh' && (
-                <div className="space-y-8">
-                  {/* Attendance info block */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex items-center justify-between relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="mt-1">
-                        <span className="text-[10px] text-slate-400 font-black uppercase">Présence Réelle</span>
-                        <h4 className="text-2xl font-black text-slate-800 my-1">{metrics.realPresence} agents</h4>
-                        <span className="text-[9px] text-slate-500 font-bold uppercase">Agents distincts sur la période</span>
-                      </div>
-                      <HardHat className="w-8 h-8 text-[#b8860b]" />
-                    </div>
-
-                    <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex items-center justify-between relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="mt-1">
-                        <span className="text-[10px] text-slate-400 font-black uppercase">Agents planifiés présents</span>
-                        <h4 className="text-2xl font-black text-slate-800 my-1">
-                          {metrics.planPresence > 0 ? `${toFixedFr((metrics.plannedPresent / metrics.planPresence) * 100, 0)} %` : 'sans prévu'}
-                        </h4>
-                        <span className="text-[9px] text-slate-500 font-bold uppercase">
-                          {metrics.planPresence > 0 ? `${metrics.plannedPresent} sur ${metrics.planPresence} agents planifiés` : 'Aucun agent planifié'}
-                        </span>
-                      </div>
-                      <Activity className="w-8 h-8 text-sky-600" />
-                    </div>
-
-                    <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex items-center justify-between relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="mt-1">
-                        <span className="text-[10px] text-slate-400 font-black uppercase">Productivité Forage Moyenne</span>
-                        <h4 className="text-2xl font-black text-slate-800 my-1">
-                          <YieldByBar meterage18={metrics.realMeterage18} rounds18={metrics.realRounds18} meterage24={metrics.realMeterage24} rounds24={metrics.realRounds24} size="lg" layout="row" />
-                        </h4>
-                        <span className="text-[9px] text-slate-500 font-bold uppercase">Sur {metrics.totalRealRounds} volées tirées</span>
-                      </div>
-                      <Award className="w-8 h-8 text-emerald-600" />
-                    </div>
+                <div className="space-y-6">
+                  {/* Trois chiffres de la période */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <KpiCard layout="stack" label="Présence réelle" icon={<HardHat />} value={String(metrics.realPresence)} unit="agents" note="agents distincts sur la période" />
+                    <KpiCard
+                      layout="stack"
+                      label="Agents planifiés présents"
+                      icon={<Activity />}
+                      tone={(() => { const t = rateTone(metrics.planPresence > 0 ? (metrics.plannedPresent / metrics.planPresence) * 100 : null); return t === 'none' ? 'neutral' : t; })()}
+                      value={metrics.planPresence > 0 ? toFixedFr((metrics.plannedPresent / metrics.planPresence) * 100, 0) : '—'}
+                      unit={metrics.planPresence > 0 ? '%' : ''}
+                      note={metrics.planPresence > 0 ? `${metrics.plannedPresent} sur ${metrics.planPresence} agents planifiés` : 'aucun agent planifié'}
+                    />
+                    <KpiCard layout="stack" label="Volées tirées" icon={<Award />} value={String(metrics.totalRealRounds)} unit="volées" note="rendement moyen, barre par barre">
+                      <YieldByBar byBar={metrics.realByBar} meterage18={metrics.realMeterage18} rounds18={metrics.realRounds18} meterage24={metrics.realMeterage24} rounds24={metrics.realRounds24} size="sm" layout="row" />
+                    </KpiCard>
                   </div>
 
-                  {/* Miner Productivity Leaderboard */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="bg-white border border-[#d4af37]/35 p-6 rounded-2xl space-y-4 relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <h3 className="text-xs font-black uppercase text-slate-800 tracking-wide flex items-center gap-1.5 mt-1">
-                        <Award className="w-4 h-4 text-amber-500" /> Classement Mineurs (Forage)
-                      </h3>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-[10px]">
-                          <thead>
-                            <tr className="bg-slate-100 text-slate-700 font-black uppercase">
-                              <th className="p-2 text-center w-10">Rang</th>
-                              <th className="p-2">Mineur / Matricule</th>
-                              <th className="p-2 text-center">Volées</th>
-                              <th className="p-2 text-center">Trous</th>
-                              <th className="p-2 text-right">Métrage (m)</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-gray-100 font-bold">
-                            {leaderboards.rankedMiners.slice(0, 5).map((m, idx) => (
-                              <tr key={idx} className="hover:bg-slate-50">
-                                <td className="p-2 text-center">
-                                  <RankBadge rank={idx + 1} />
-                                </td>
-                                <td className="p-2">
-                                  <div className="uppercase font-black text-slate-800">{m.name || m.matricule}</div>
-                                  <div className="text-[8.5px] text-slate-400 font-bold">{m.matricule}</div>
-                                </td>
-                                <td className="p-2 text-center font-mono">{m.rounds}</td>
-                                <td className="p-2 text-center font-mono text-slate-500">{m.holes}</td>
-                                <td className="p-2 text-right font-mono font-black text-[#b8860b]">{toFixedFr(m.meters, 1)} m</td>
-                              </tr>
-                            ))}
-                            {leaderboards.rankedMiners.length === 0 && (
-                              <tr>
-                                <td colSpan={5} className="p-4 text-center text-slate-400 uppercase font-black">Aucune performance individuelle détectée</td>
-                              </tr>
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
-                    <div className="bg-white border border-[#d4af37]/35 p-6 rounded-2xl space-y-4 relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <h3 className="text-xs font-black uppercase text-slate-800 tracking-wide flex items-center gap-1.5 mt-1">
-                        <Truck className="w-4 h-4 text-sky-500" /> Classement Conducteurs LHD (Volumes Déblayés)
-                      </h3>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-[10px]">
-                          <thead>
-                            <tr className="bg-slate-100 text-slate-700 font-black uppercase">
-                              <th className="p-2 text-center w-10">Rang</th>
-                              <th className="p-2">Conducteur / Matricule</th>
-                              <th className="p-2 text-center">Postes</th>
-                              <th className="p-2 text-center">Godets</th>
-                              <th className="p-2 text-right">Volume (m³)</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-gray-100 font-bold">
-                            {leaderboards.rankedDrivers.slice(0, 5).map((d, idx) => (
-                              <tr key={idx} className="hover:bg-slate-50">
-                                <td className="p-2 text-center">
-                                  <RankBadge rank={idx + 1} />
-                                </td>
-                                <td className="p-2">
-                                  <div className="uppercase font-black text-slate-800">{d.name || d.matricule}</div>
-                                  <div className="text-[8.5px] text-slate-400 font-bold">{d.matricule}</div>
-                                </td>
-                                <td className="p-2 text-center font-mono">{d.count}</td>
-                                <td className="p-2 text-center font-mono text-slate-500">{d.godets}</td>
-                                <td className="p-2 text-right font-mono font-black text-sky-700">{toFixedFr(d.volume, 1)} m³</td>
-                              </tr>
-                            ))}
-                            {leaderboards.rankedDrivers.length === 0 && (
-                              <tr>
-                                <td colSpan={5} className="p-4 text-center text-slate-400 uppercase font-black">Aucune performance individuelle détectée</td>
-                              </tr>
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Rendement individuel d'un agent */}
-                  <div className="bg-slate-900 border border-[#d4af37]/45 text-white rounded-3xl p-6 space-y-4 relative overflow-hidden shadow-lg">
-                    <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                    <div className="border-b border-slate-800 pb-3 mt-1">
-                      <span className="text-[#ffd700] text-[8.5px] font-black uppercase tracking-widest block">Dossier individuel</span>
-                      <h3 className="text-xs font-black uppercase tracking-wide text-white mt-1">Rendement individuel d'un agent</h3>
-                      <p className="text-[9.5px] text-slate-400 font-medium leading-normal mt-1">
-                        Calcule le rendement individuel d'un agent sur la période choisie, à partir des registres scellés de Forage et de Déblayage.
-                      </p>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row gap-3 items-end">
-                      <div className="w-full sm:w-80">
-                        <label className="text-[8.5px] text-slate-400 uppercase font-black block mb-1.5">Sélectionner ou Saisir le Matricule de l'Agent</label>
-                        <select 
-                          value={hrSearchMatricule}
-                          onChange={(e) => setHrSearchMatricule(e.target.value)}
-                          className="w-full bg-slate-800 border border-slate-700 text-xs font-black uppercase text-white rounded-xl px-3 py-2.5 outline-none cursor-pointer"
-                        >
-                          <option value="">-- Choisir un agent --</option>
-                          {employees.map(emp => (
-                            <option key={emp.id} value={emp.matricule || emp.id}>
-                              {emp.nom && emp.prenom ? `${emp.nom} ${emp.prenom}` : emp.nom || emp.id} ({emp.matricule || 'Sans matricule'})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="w-full sm:w-auto">
-                        <input 
-                          type="text" 
-                          placeholder="Saisir matricule direct (ex: M001)"
-                          value={hrSearchMatricule}
-                          onChange={(e) => setHrSearchMatricule(e.target.value)}
-                          className="w-full bg-slate-800 border border-slate-700 text-xs font-black uppercase text-white rounded-xl px-3 py-2.5 outline-none placeholder:text-slate-500"
-                        />
-                      </div>
-                    </div>
-
-                    {hrSearchMatricule ? (() => {
-                      const mat = hrSearchMatricule.trim().toUpperCase();
-                      // Uniquement la période sélectionnée (registres scellés + planning de la veille)
-                      const periodProdDocs = metrics.alignedDays.map(d => d.prodDoc).filter(Boolean);
-                      const periodPlanDocs = metrics.alignedDays.map(d => d.planDoc).filter(Boolean);
-                      const miner = calculateMinerStats(mat, periodProdDocs);
-                      const driver = calculateDriverStats(mat, periodProdDocs);
-                      const chief = calculateChiefStats(mat, periodProdDocs, periodPlanDocs, advances);
-                      const assistant = calculateAssistantMinerStats(mat, periodProdDocs);
-
-                      const hasMinerData = miner.totalRounds > 0;
-                      const hasDriverData = driver.totalVolume > 0;
-                      const hasChiefData = chief.shiftsLed > 0;
-                      const hasAssistantData = assistant.roundsAssisted > 0;
-
-                      if (!hasMinerData && !hasDriverData && !hasChiefData && !hasAssistantData) {
-                        return (
-                          <div className="bg-slate-800/40 border border-slate-700 p-4 rounded-xl text-center text-slate-400 text-[10px] uppercase font-black">
-                            Aucune activité détectée pour le matricule {mat} sur la période sélectionnée.
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                          {/* Miner Card */}
-                          {hasMinerData && (
-                            <div className="bg-slate-800 border border-slate-700 rounded-xl p-4.5 space-y-3.5">
-                              <span className="text-[9px] font-black text-[#ffd700] uppercase tracking-wide block border-b border-slate-700 pb-1.5">Profil : Mineur de Tir</span>
-                              <div className="grid grid-cols-2 gap-3.5">
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Mètres Forés</span>
-                                  <div className="text-sm font-mono font-black text-white">{toFixedFr(miner.totalMeters, 1)} m</div>
-                                </div>
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Rendement de Tir</span>
-                                  <div className="text-sm font-mono font-black"><YieldByBar meterage18={miner.meters18} rounds18={miner.rounds18} meterage24={miner.meters24} rounds24={miner.rounds24} size="sm" /></div>
-                                </div>
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Explosifs Totaux</span>
-                                  <div className="text-sm font-mono font-black text-white">{fmtKg(miner.totalExplosives)} kg</div>
-                                </div>
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Consommation Spécifique</span>
-                                  <div className="text-sm font-mono font-black text-rose-400">{toFixedFr(miner.specificExplosiveConsumption, 2)} kg/m</div>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Driver Card */}
-                          {hasDriverData && (
-                            <div className="bg-slate-800 border border-slate-700 rounded-xl p-4.5 space-y-3.5">
-                              <span className="text-[9px] font-black text-sky-400 uppercase tracking-wide block border-b border-slate-700 pb-1.5">Profil : Conducteur LHD</span>
-                              <div className="grid grid-cols-2 gap-3.5">
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Volume Déblayé</span>
-                                  <div className="text-sm font-mono font-black text-white">{toFixedFr(driver.totalVolume, 1)} m³</div>
-                                </div>
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Godets chargés</span>
-                                  <div className="text-sm font-mono font-black text-sky-400">{driver.totalGodets}</div>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Chief Card */}
-                          {hasChiefData && (
-                            <div className="bg-slate-800 border border-slate-700 rounded-xl p-4.5 space-y-3.5">
-                              <span className="text-[9px] font-black text-purple-400 uppercase tracking-wide block border-b border-slate-700 pb-1.5">Profil : Chef de Poste</span>
-                              <div className="grid grid-cols-2 gap-3.5">
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Postes dirigés</span>
-                                  <div className="text-sm font-mono font-black text-white">{chief.shiftsLed} postes</div>
-                                </div>
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Réalisation du métrage prévu</span>
-                                  <div className="text-sm font-mono font-black text-purple-400">{chief.metersAchievementRate === null ? '—' : `${toFixedFr(chief.metersAchievementRate, 1)}%`}</div>
-                                </div>
-                                <div className="col-span-2">
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold block mb-1">Métrage sous sa direction</span>
-                                  <div className="text-xs font-mono font-black text-slate-200">{toFixedFr(chief.totalMetersUnderManagement, 1)} m forés{chief.totalPlannedMetersUnderManagement > 0 ? ` sur ${toFixedFr(chief.totalPlannedMetersUnderManagement, 1)} m prévus` : ''}</div>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Assistant Miner Card */}
-                          {hasAssistantData && (
-                            <div className="bg-slate-800 border border-slate-700 rounded-xl p-4.5 space-y-3.5">
-                              <span className="text-[9px] font-black text-teal-400 uppercase tracking-wide block border-b border-slate-700 pb-1.5">Profil : Aide-Mineur</span>
-                              <div className="grid grid-cols-2 gap-3.5">
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Volées assistées</span>
-                                  <div className="text-sm font-mono font-black text-white">{assistant.roundsAssisted} volées</div>
-                                </div>
-                                <div>
-                                  <span className="text-[8px] text-slate-400 uppercase font-bold">Métrage assisté</span>
-                                  <div className="text-sm font-mono font-black text-teal-400">{toFixedFr(assistant.totalMetersAssisted, 1)} m</div>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })() : (
-                      <div className="bg-slate-800/40 border border-slate-700 p-4 rounded-xl text-center text-slate-400 text-[10px] uppercase font-black">
-                        Veuillez sélectionner un collaborateur pour compiler son dossier d'activité consolidé.
-                      </div>
-                    )}
-                  </div>
+                  {/* Le podium de l'Espace DT : mineurs, aide-mineurs, conducteurs, chefs, équipes, chantiers (+ tableau complet) */}
+                  <RhPodium
+                    allProductionDocs={allProductionDocs}
+                    allPlanningSheets={allPlanningSheets}
+                    chantiers={chantiers}
+                    employees={employees}
+                    reportType={reportType}
+                    filterDate={filterDate}
+                    filterMonth={filterMonth}
+                    alignedDays={metrics.alignedDays}
+                    advances={advances}
+                    assistants={assistantsRank}
+                    previousAlignedDays={prevAlignedDays}
+                    previousAssistants={assistantsPrevRank}
+                    previousLabel={reportType === 'month' ? monthLabelFr(previousMonthKey(filterMonth)) : `la veille (${dateFr(prevDayOf(filterDate))})`}
+                    onOpenDossier={(mat) => {
+                      try { sessionStorage.setItem('goto-rh-matricule', mat); } catch { /* stockage indisponible */ }
+                      (window as any).__gotoRhMatricule = mat;
+                      setActiveTab('rh_premium');
+                    }}
+                  />
                 </div>
               )}
 
-              {/* TAB: DOSSIERS RH PREMIUM */}
               {activeTab === 'rh_premium' && (
-                <RHDossiersPremium 
+                <RHDossiersPremium
                   employees={employees}
                   allProductionDocs={allProductionDocs}
                   allPlanningSheets={allPlanningSheets}
+                  chantiers={chantiers}
+                  advances={advances}
+                  closures={closures}
+                  attachements={attachements}
+                  periodDocs={rhPeriodDocs}
+                  periodLabel={periodShortLabel}
                 />
               )}
 
-              {/* TAB 5: MATÉRIEL & MAINTENANCE */}
+              {/* Matériels & Maintenance : une carte par engin */}
               {activeTab === 'materiel' && (
-                <div className="space-y-8">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex items-center justify-between relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="mt-1">
-                        <span className="text-[10px] text-slate-400 font-black uppercase">Engins actifs (déblayage)</span>
-                        <h4 className="text-2xl font-black text-slate-800 my-1">{activeEngines.length} {activeEngines.length > 1 ? 'Scooptrams' : 'Scooptram'}</h4>
-                        <span className="text-[9px] text-slate-500 font-bold uppercase">Ayant déblayé sur la période</span>
-                      </div>
-                      <Cpu className="w-8 h-8 text-purple-600" />
-                    </div>
-
-                    <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex items-center justify-between relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="mt-1">
-                        <span className="text-[10px] text-slate-400 font-black uppercase">Volume Moyen par Engin</span>
-                        <h4 className="text-2xl font-black text-slate-800 my-1">
-                          {toFixedFr(avgVolumePerEngine, 1)} m³
-                        </h4>
-                        <span className="text-[9px] text-slate-500 font-bold uppercase">Déblayage, période consolidée</span>
-                      </div>
-                      <Layers className="w-8 h-8 text-emerald-600" />
-                    </div>
-
-                    <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex items-center justify-between relative overflow-hidden shadow-2xs">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                      <div className="mt-1">
-                        <span className="text-[10px] text-slate-400 font-black uppercase">Cumul Heures Maintenance</span>
-                        <h4 className="text-2xl font-black text-purple-700 my-1">{toFixedFr(metrics.totalRealMaintHours, 1)} Heures</h4>
-                        <span className="text-[9px] text-slate-500 font-bold uppercase">Heures réelles — brigade technique</span>
-                      </div>
-                      <Wrench className="w-8 h-8 text-purple-500" />
-                    </div>
-                  </div>
-
-                  {/* Loader Specific Fleet Performance */}
-                  <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-5 space-y-4 relative overflow-hidden shadow-2xs">
-                    <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                    <h3 className="text-xs font-black uppercase text-slate-800 mt-1">Déblayage & heures de la brigade technique par engin</h3>
-                    <div className="overflow-x-auto border border-gray-100 rounded-xl">
-                      <table className="w-full text-left border-collapse text-[10.5px]">
-                        <thead>
-                          <tr className="bg-slate-900 text-white uppercase text-[9px] font-bold">
-                            <th className="p-2.5">Engin</th>
-                            <th className="p-2.5 text-center">Lignes de déblayage</th>
-                            <th className="p-2.5 text-center">Volume Cumulé</th>
-                            <th className="p-2.5 text-center">Heures brigade technique</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {lhdStats.map((engine, idx) => {
-                            return (
-                              <tr key={idx} className="hover:bg-slate-50/50">
-                                <td className="p-2.5 font-mono font-extrabold text-slate-800 text-base">{engine.code === ENGIN_NON_PRECISE ? 'Engin non précisé' : engine.code}</td>
-                                <td className="p-2.5 text-center font-bold text-slate-600">{engine.countDeblayage}</td>
-                                <td className="p-2.5 text-center font-mono font-extrabold text-slate-900 bg-sky-50/15">{toFixedFr(engine.volume, 1)} m³</td>
-                                <td className="p-2.5 text-center font-mono text-purple-700 font-bold">{toFixedFr(engine.hoursMaint, 1)} h ({engine.countMaint} {engine.countMaint > 1 ? 'affectations' : 'affectation'})</td>
-                              </tr>
-                            );
-                          })}
-                          {lhdStats.length === 0 && (
-                            <tr>
-                              <td colSpan={4} className="p-4 text-center text-slate-400 uppercase font-black">Aucun engin n'a déblayé sur cette période</td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* Technical Maintenance Registry */}
-                  <div className="bg-white border border-gray-100 rounded-2xl p-5 space-y-4 shadow-2xs">
-                    <h3 className="text-xs font-black uppercase text-slate-800">Affectations de la brigade technique (heures réelles)</h3>
-                    <div className="overflow-x-auto border border-gray-100 rounded-xl">
-                      <table className="w-full text-left border-collapse text-[10.5px]">
-                        <thead>
-                          <tr className="bg-slate-900 text-white uppercase text-[9px] font-bold">
-                            <th className="p-2.5">Date</th>
-                            <th className="p-2.5">Poste</th>
-                            <th className="p-2.5">Technicien / Brigade</th>
-                            <th className="p-2.5">Machine / Code</th>
-                            <th className="p-2.5 text-center">Durée Intervention</th>
-                            <th className="p-2.5">Descriptif des Travaux Clés</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {metrics.consolidatedMaintenanceRows.map((row, idx) => {
-                            const r = maintenanceReelOf(row);
-                            const duration = maintenanceHoursOf(row);
-                            return (
-                              <tr key={idx} className="hover:bg-purple-50/5">
-                                <td className="p-2.5 text-slate-600 font-bold whitespace-nowrap">{row.date ? dateFr(String(row.date)) : '—'}</td>
-                                <td className="p-2.5 text-purple-700 font-black">{row.poste}</td>
-                                <td className="p-2.5 uppercase font-black text-slate-800">{getPersonnelName(r.agentMatricule || r.mechanicMatricule) || r.agentName || '—'}</td>
-                                <td className="p-2.5"><span className="font-mono bg-purple-50 text-purple-800 px-2 py-0.5 border border-purple-100 rounded text-[9.5px] font-bold">{r.engineCode || r.engineId || '-'}</span></td>
-                                <td className="p-2.5 text-center font-mono font-extrabold text-purple-900">{toFixedFr(duration, 1)} h</td>
-                                <td className="p-2.5 text-slate-600 font-medium leading-relaxed">{r.workDescription || '—'}</td>
-                              </tr>
-                            );
-                          })}
-                          {metrics.consolidatedMaintenanceRows.length === 0 && (
-                            <tr>
-                              <td colSpan={6} className="p-4 text-center text-slate-400 uppercase font-black">Aucune affectation de la brigade technique déclarée</td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                </div>
+                <MaterielPanel
+                  periodDocs={rhPeriodDocs}
+                  allProductionDocs={allProductionDocs}
+                  employees={employees}
+                  inSectors={inThreeSectors}
+                  closures={closures}
+                  periodLabel={periodShortLabel}
+                />
               )}
 
-              {/* TAB: CAUSES DE NON-RÉALISATION — Forage & Minage uniquement */}
+              {/* Causes de non-réalisation : écarts détectés, causes saisies, absences du réalisé */}
               {activeTab === 'causes' && (
-                <div className="space-y-6">
-                  {/* Filtres */}
-                  <div className="flex flex-wrap items-end gap-4 mb-6 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-                    <div className="flex flex-col gap-1 min-w-[200px]">
-                      <label className="text-xs font-semibold text-slate-500 uppercase">Mois</label>
-                      <select 
-                        value={selectedCauseMonth}
-                        onChange={(e) => setSelectedCauseMonth(e.target.value)}
-                        className="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-slate-800"
-                      >
-                        {last12Months.map(m => (
-                          <option key={m.value} value={m.value}>{m.label}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex flex-col gap-1 min-w-[200px]">
-                      <label className="text-xs font-semibold text-slate-500 uppercase">Type d'écart</label>
-                      <select
-                        value={selectedCauseKind}
-                        onChange={(e) => setSelectedCauseKind(e.target.value as 'all' | MinageGapKind)}
-                        className="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-slate-800"
-                      >
-                        <option value="all">Tous les écarts</option>
-                        <option value="volee_ratee">Volées ratées</option>
-                        <option value="rendement_faible">{GAP_KIND_LABELS.rendement_faible}</option>
-                      </select>
-                    </div>
-
-                    <div className="text-xs text-slate-500 pb-2">
-                      Non justifiées : <strong className="text-slate-800">{unjustifiedCount}</strong>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-slate-500">
-                    Forage & Minage — causes saisies pour les volées ratées et les volées à rendement faible, sur la période d'exploitation de {selectedCauseMonthLabel}.
-                  </p>
-
-                  {/* Camemberts */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {selectedCauseKind === 'all' && (
-                      <>
-                        <div className="lg:col-span-2">
-                          <CausesChart
-                            data={globalCausesData}
-                            title={`Toutes les causes — ${selectedCauseMonthLabel}`}
-                          />
-                        </div>
-                        <CausesChart
-                          data={voleeRateeCausesData}
-                          title="Causes — Volées ratées"
-                        />
-                        <CausesChart
-                          data={rendementFaibleCausesData}
-                          title="Causes — Rendement faible"
-                        />
-                      </>
-                    )}
-                    {selectedCauseKind === 'volee_ratee' && (
-                      <CausesChart
-                        data={voleeRateeCausesData}
-                        title={`Causes — Volées ratées — ${selectedCauseMonthLabel}`}
-                      />
-                    )}
-                    {selectedCauseKind === 'rendement_faible' && (
-                      <CausesChart
-                        data={rendementFaibleCausesData}
-                        title={`Causes — Rendement faible — ${selectedCauseMonthLabel}`}
-                      />
-                    )}
-                  </div>
-
-                  {/* Top 3 causes par type d'écart */}
-                  <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-                    <h3 className="text-lg font-bold text-slate-800 mb-6 font-['Space_Grotesk']">
-                      Top 3 des causes — {selectedCauseMonthLabel}
-                    </h3>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                      {(['volee_ratee', 'rendement_faible'] as MinageGapKind[]).map(kind => {
-                        const top3 = getTop3Causes(kind);
-                        return (
-                          <div key={kind} className="space-y-4">
-                            <h4 className="text-sm font-bold text-slate-600 uppercase tracking-wider border-b border-slate-100 pb-2">
-                              {GAP_KIND_LABELS[kind]}
-                            </h4>
-                            {top3.length === 0 ? (
-                              <p className="text-xs text-slate-400 italic">Aucune explication enregistrée sur cette période.</p>
-                            ) : (
-                              <div className="space-y-3">
-                                {top3.map((cause, idx) => (
-                                  <div key={cause.id} className="flex items-center gap-3">
-                                    <span className="text-xs font-bold text-slate-400 w-6 text-center">
-                                      #{idx + 1}
-                                    </span>
-                                    <div className="flex-1 h-3 bg-slate-100 rounded-full overflow-hidden">
-                                      <div 
-                                        className="h-full rounded-full transition-all duration-500"
-                                        style={{ 
-                                          width: `${cause.percentage}%`,
-                                          backgroundColor: CAUSE_COLORS[cause.id] || '#94A3B8'
-                                        }}
-                                      />
-                                    </div>
-                                    <span className="text-sm text-slate-700 min-w-[140px] truncate">
-                                      {cause.label}
-                                    </span>
-                                    <span className="text-sm font-bold text-slate-900 tabular-nums">
-                                      {cause.count} <span className="text-slate-400 font-normal">({cause.percentage}%)</span>
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
+                <CausesPanel
+                  allProductionDocs={allProductionDocs}
+                  chantiers={chantiers}
+                  closures={closures}
+                  todayStr={format(new Date(serverNow()), 'yyyy-MM-dd')}
+                  initialMonth={reportType === 'month' ? filterMonth : monthKeyForDate(filterDate, closures)}
+                />
               )}
             </Suspense>
           )}

@@ -31,6 +31,8 @@ export const TechniqueMiniere: React.FC = () => {
   const [viewMode, setViewMode] = useState<'home' | 'hub' | 'detail'>('home');
   const [activeTab, setActiveTab] = useState<TabType>('schema');
   const [gabarit, setGabarit] = useState<GabaritType>('12m2');
+  // Plan de tir : un seul onglet, deux vues (schéma 2D ou vue 3D) choisies par deux boutons.
+  const [schemaView, setSchemaView] = useState<'2d' | '3d'>('2d');
 
   // Quand on clique sur une grande carte de galerie -> ouverture directe du Hub de sélection de module
   const handleSelectGabarit = (selected: GabaritType) => {
@@ -40,7 +42,14 @@ export const TechniqueMiniere: React.FC = () => {
 
   // Quand on clique sur une sous-carte du Hub -> redirection immédiate vers l'onglet choisi
   const handleSelectTabFromHub = (tab: TabType) => {
-    setActiveTab(tab);
+    if (tab === 'vue3d') {
+      // La carte « VUE 3D Schéma » ouvre l'onglet Plan de tir directement en vue 3D.
+      setSchemaView('3d');
+      setActiveTab('schema');
+    } else {
+      if (tab === 'schema') setSchemaView('2d');
+      setActiveTab(tab);
+    }
     setViewMode('detail');
   };
 
@@ -151,19 +160,7 @@ export const TechniqueMiniere: React.FC = () => {
                     : 'border-transparent text-slate-400 hover:text-slate-900'
                 }`}
               >
-                🎯 Plan de tir interactif
-              </button>
-
-              {/* TAB 1.25 - VUE 3D SCHEMA */}
-              <button
-                onClick={() => setActiveTab('vue3d')}
-                className={`pb-4 border-b-2 transition-all ${
-                  activeTab === 'vue3d'
-                    ? 'border-amber-500 text-slate-950 font-black'
-                    : 'border-transparent text-slate-400 hover:text-slate-900'
-                }`}
-              >
-                🏔️ VUE 3D schéma
+                🎯 Plan de tir interactif (2D / 3D)
               </button>
 
               {/* TAB 1.5 - DRILLING GUIDE */}
@@ -239,19 +236,34 @@ export const TechniqueMiniere: React.FC = () => {
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.2 }}
                   >
-                    <SchemaTab gabarit={gabarit} />
-                  </motion.div>
-                )}
-
-                {activeTab === 'vue3d' && (
-                  <motion.div
-                    key="tab-vue3d"
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <Vue3DSchemaTab gabarit={gabarit} />
+                    <div className="flex flex-wrap items-center justify-center gap-3 mb-5" role="group" aria-label="Choix de la vue du plan de tir">
+                      <button
+                        type="button"
+                        onClick={() => setSchemaView('2d')}
+                        aria-pressed={schemaView === '2d'}
+                        className={`shine-btn px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest border-2 transition-all cursor-pointer ${
+                          schemaView === '2d'
+                            ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 border-[#b8860b] shadow-md'
+                            : 'bg-white text-slate-700 border-amber-300 hover:border-[#b8860b] hover:text-slate-950'
+                        }`}
+                      >
+                        🎯 Schéma 2D
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSchemaView('3d')}
+                        aria-pressed={schemaView === '3d'}
+                        style={{ ['--shine-delay' as any]: '1.6s' }}
+                        className={`shine-btn px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest border-2 transition-all cursor-pointer ${
+                          schemaView === '3d'
+                            ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 border-[#b8860b] shadow-md'
+                            : 'bg-white text-slate-700 border-amber-300 hover:border-[#b8860b] hover:text-slate-950'
+                        }`}
+                      >
+                        🏔️ Vue 3D
+                      </button>
+                    </div>
+                    {schemaView === '2d' ? <SchemaTab gabarit={gabarit} /> : <Vue3DSchemaTab gabarit={gabarit} />}
                   </motion.div>
                 )}
 

@@ -6,18 +6,20 @@ import {
   ChevronUp,
   Trash2,
   Filter,
-  CheckCircle,
   TrendingDown,
   MapPin,
   HelpCircle,
   TrendingUp,
   Info,
   ArrowRight,
+  Printer,
 } from 'lucide-react';
 import { collection, query, onSnapshot, doc, deleteDoc, where } from 'firebase/firestore';
 import { serverNow } from '../lib/serverClock';
 import { submitApprovalRequest } from '../lib/approvals';
-import { getFreeWindowMs } from '../lib/operationalDelays';
+import { getFreeWindowMs, getFreeWindowHours } from '../lib/operationalDelays';
+import { getReportSiteName } from '../lib/reportBranding';
+import { printElement } from '../lib/printElement';
 import { actorFromAuth, writeAudit } from '../lib/auditTrail';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -28,6 +30,10 @@ import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
 import {
   ResponsiveContainer,
   LineChart,
+  ComposedChart,
+  Bar,
+  Cell,
+  ReferenceLine,
   Line,
   XAxis,
   YAxis,
@@ -38,6 +44,7 @@ import {
 import { axisTickFr, chartTooltipFormatter, toFixedFr } from '../lib/formatNumber';
 import { subscribeShared } from '../lib/sharedData';
 import { getMonthPeriod, monthKeyForDate, type ClosuresMap } from '../lib/closurePeriods';
+import { isDateInClosedMonth } from '../lib/registerSeal';
 import {
   FAILED_BLAST_POSTS,
   FAILED_BLAST_SECTORS,
@@ -111,6 +118,8 @@ export const FailedBlasts: React.FC = () => {
   // --- Affichage ----------------------------------------------------------------------------
   const [activeSubTab, setActiveSubTab] = useState<'registre' | 'rapports'>('registre');
   const [reportKind, setReportKind] = useState<ReportKind>('mensuel');
+  // Bloc du rapport : imprimé seul (Imprimer / PDF), exactement comme à l'écran
+  const reportRef = useRef<HTMLDivElement>(null);
 
   // Filtres du registre (la période suit le mois de CLÔTURE, Règle B, comme le reste de la plateforme)
   const [filterMonth, setFilterMonth] = useState<string>('custom');
@@ -140,11 +149,13 @@ export const FailedBlasts: React.FC = () => {
 
   // --- Droits ---------------------------------------------------------------------------------
   // Consultation pour tous ; Superadmin : tout. Secrétaire / Responsable de chantier : peuvent supprimer une ancienne
-  // déclaration dans les 48 h qui suivent sa création, au-delà demande validée par la Direction. Direction : consultation.
+  // déclaration pendant le délai libre (Administration, getFreeWindowHours) ; au-delà, demande validée par la Direction.
+  // Direction : consultation.
   const role = profile?.role;
   const isAdmin = role === 'admin';
   const isField = role === 'secretary' || role === 'responsible';
   const canDeleteLegacy = isAdmin || isField;
+  const requestedIdsRef = useRef<Set<string>>(new Set()); // demandes déjà envoyées pendant cette session (évite les doublons)
   const canDeleteDirect = (e: FailedBlastEntry): boolean => {
     if (isAdmin) return true;
     if (!isField) return false;
@@ -372,14 +383,19 @@ export const FailedBlasts: React.FC = () => {
       const p = getMonthPeriod(scope.monthKey, closures);
       return { title: `Volées ratées — ${monthLabel(scope.monthKey)}`, sub: `Période du ${fmtDateFr(p.start)} au ${fmtDateFr(p.end)}`, code: `RPT-VR-${scope.monthKey}` };
     }
+    // Les mois suivent les clôtures (ex. « janvier » = du 26 déc. au 25 janv.) : on affiche aussi les dates réelles.
+    const span = (m1: number, m2: number) => {
+      const k = (m: number) => `${scope.year}-${String(m).padStart(2, '0')}`;
+      return `du ${fmtDateFr(getMonthPeriod(k(m1), closures).start)} au ${fmtDateFr(getMonthPeriod(k(m2), closures).end)}`;
+    };
     if (scope.kind === 'semester') {
       return {
         title: `Volées ratées — ${scope.semester === 1 ? '1er' : '2e'} semestre ${scope.year}`,
-        sub: scope.semester === 1 ? 'Mois de janvier à juin' : 'Mois de juillet à décembre',
+        sub: `${scope.semester === 1 ? 'Mois de janvier à juin' : 'Mois de juillet à décembre'} (${scope.semester === 1 ? span(1, 6) : span(7, 12)})`,
         code: `RPT-VR-${scope.year}-S${scope.semester}`,
       };
     }
-    return { title: `Volées ratées — année ${scope.year}`, sub: 'Mois de janvier à décembre', code: `RPT-VR-${scope.year}` };
+    return { title: `Volées ratées — année ${scope.year}`, sub: `Mois de janvier à décembre (${span(1, 12)})`, code: `RPT-VR-${scope.year}` };
   }, [scope, closures]);
 
   const curveData = useMemo(() => {
@@ -392,9 +408,73 @@ export const FailedBlasts: React.FC = () => {
     });
   }, [scope, reportEntries, closures]);
 
+  // Période exacte du rapport (mois de clôture) : sert aux liens « voir dans le registre »
+  const reportRange = useMemo(() => {
+    if (scope.kind === 'month') { const p = getMonthPeriod(scope.monthKey, closures); return { start: p.start, end: p.end }; }
+    const months = scope.kind === 'year' ? [1, 12] : scope.semester === 1 ? [1, 6] : [7, 12];
+    const k = (m: number) => `${scope.year}-${String(m).padStart(2, '0')}`;
+    return { start: getMonthPeriod(k(months[0]), closures).start, end: getMonthPeriod(k(months[1]), closures).end };
+  }, [scope, closures]);
+
+  // Ouvre le registre avec des filtres précis (clic sur le Pareto ou le calendrier)
+  const openRegistre = (f: { start: string; end: string; cause?: string; post?: string }) => {
+    setFilterMonth('custom');
+    setStartDate(f.start);
+    setEndDate(f.end);
+    setFilterCause(f.cause || 'all');
+    setFilterPost(f.post || 'all');
+    setFilterSector('all');
+    setFilterStatus('all');
+    setActiveSubTab('registre');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Pareto des causes : du plus fréquent au moins fréquent, avec le pourcentage cumulé
+  const paretoData = useMemo(() => {
+    const total = report.total || 1;
+    let cum = 0;
+    return report.byCause.map(r => {
+      cum += r.count;
+      return { label: r.label, count: r.count, lostMeters: Number(r.lostMeters.toFixed(1)), cumPct: Math.round((cum / total) * 100) };
+    });
+  }, [report]);
+
+  // Calendrier : jours × postes (rapport mensuel) ou mois × postes (semestre, année)
+  const heatmap = useMemo(() => {
+    const cols: Array<{ key: string; label: string; start: string; end: string }> = [];
+    if (scope.kind === 'month') {
+      const cur = new Date(reportRange.start + 'T12:00:00Z');
+      const end = new Date(reportRange.end + 'T12:00:00Z');
+      while (cur <= end && cols.length < 62) {
+        const d = cur.toISOString().substring(0, 10);
+        cols.push({ key: d, label: d.substring(8, 10), start: d, end: d });
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+    } else {
+      const months = scope.kind === 'year' ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : scope.semester === 1 ? [1, 2, 3, 4, 5, 6] : [7, 8, 9, 10, 11, 12];
+      months.forEach(m => {
+        const key = `${scope.year}-${String(m).padStart(2, '0')}`;
+        const p = getMonthPeriod(key, closures);
+        cols.push({ key, label: MONTH_SHORT[m - 1], start: p.start, end: p.end });
+      });
+    }
+    const count = (post: string, c: { start: string; end: string }) =>
+      reportEntries.filter(e => e.post === post && e.date >= c.start && e.date <= c.end).length;
+    const rows = FAILED_BLAST_POSTS.map(post => ({ post, cells: cols.map(c => ({ ...c, n: count(post, c) })) }));
+    const max = Math.max(1, ...rows.flatMap(r => r.cells.map(c => c.n)));
+    return { cols, rows, max };
+  }, [scope, reportRange, reportEntries, closures]);
+  const heatColor = (n: number, max: number) => {
+    if (n <= 0) return '#F7F3EA';
+    const t = n / max;
+    return t >= 0.75 ? '#C1633F' : t >= 0.5 ? '#DE8B6C' : t >= 0.25 ? '#EBB39E' : '#F4D5C8';
+  };
+
   // --- Actions ----------------------------------------------------------------------------------
-  const goToExplanations = (date: string) => {
+  // Ouvre Explications directement sur la ligne (id = identifiant de l'écart, quand on le connaît)
+  const goToExplanations = (date: string, gapId?: string) => {
     window.sessionStorage.setItem('goto-explications-date', date);
+    if (gapId) window.sessionStorage.setItem('goto-explications-id', gapId);
     window.dispatchEvent(new CustomEvent('navigate-to-tab', { detail: { tab: 'explications' } }));
   };
 
@@ -402,6 +482,10 @@ export const FailedBlasts: React.FC = () => {
 
   const handleDelete = (e: FailedBlastEntry) => {
     if (!canDeleteLegacy || e.source !== 'declaration') return;
+    if (isDateInClosedMonth(e.date, closures)) {
+      triggerToast('Ce mois est clôturé : cette déclaration ne peut plus être supprimée.', 'error');
+      return;
+    }
     if (canDeleteDirect(e)) {
       setDeleteTarget(e);
     } else {
@@ -412,6 +496,11 @@ export const FailedBlasts: React.FC = () => {
 
   const submitDeleteRequest = async () => {
     if (!requestTarget?.declarationId) return;
+    if (requestedIdsRef.current.has(requestTarget.declarationId)) {
+      triggerToast('Une demande de suppression a déjà été envoyée pour cette déclaration.', 'error');
+      setRequestTarget(null);
+      return;
+    }
     if (!requestReason.trim()) {
       triggerToast('Le motif de la demande est obligatoire.', 'error');
       return;
@@ -425,6 +514,7 @@ export const FailedBlasts: React.FC = () => {
         reason: requestReason,
         actor: actorFromAuth(user, profile),
       });
+      requestedIdsRef.current.add(requestTarget.declarationId);
       triggerToast('Demande envoyée à la Direction. Elle apparaît dans sa cloche de notifications.', 'success');
       setRequestTarget(null);
       setRequestReason('');
@@ -462,6 +552,7 @@ export const FailedBlasts: React.FC = () => {
 
   // PDF du registre (A4 paysage, textes complets, chiffres réels)
   const handleDownloadPDF = async () => {
+    if (sorted.length === 0) { triggerToast('Aucune volée ratée à exporter pour les filtres choisis.', 'error'); return; }
     const { jsPDF } = await import('jspdf');
     const pdf = new jsPDF('l', 'mm', 'a4');
     const W = 297;
@@ -486,11 +577,12 @@ export const FailedBlasts: React.FC = () => {
     cols.forEach(c => { xOf[c.key] = acc; acc += c.w; });
 
     const drawTableHeader = (y: number) => {
-      pdf.setFillColor(153, 27, 27);
+      // En-tête clair, comme à l'écran
+      pdf.setFillColor(255, 248, 225);
       pdf.rect(M, y, contentW, 8, 'F');
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(8);
-      pdf.setTextColor(255, 255, 255);
+      pdf.setTextColor(124, 106, 62);
       cols.forEach(c => {
         if (c.align === 'right') pdf.text(c.label, xOf[c.key] + c.w - 2, y + 5.4, { align: 'right' });
         else pdf.text(c.label, xOf[c.key] + 2, y + 5.4);
@@ -501,13 +593,13 @@ export const FailedBlasts: React.FC = () => {
     let y = 16;
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(20);
-    pdf.setTextColor(2, 132, 199);
-    pdf.text('HYDROMINES', M, y);
+    pdf.setTextColor(184, 134, 11);
+    pdf.text(getReportSiteName(), M, y);
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(9);
     pdf.setTextColor(100, 100, 100);
     pdf.text('Chantiers de la mine d\'argent d\'Imiter (SMI)', M, y + 5);
-    pdf.setDrawColor(153, 27, 27);
+    pdf.setDrawColor(201, 150, 46);
     pdf.setLineWidth(0.8);
     pdf.line(M, y + 8, W - M, y + 8);
 
@@ -616,7 +708,7 @@ export const FailedBlasts: React.FC = () => {
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(7.5);
       pdf.setTextColor(120, 120, 120);
-      pdf.text(`HYDROMINES — SMI Imiter  ·  Édité le ${stamp}${user?.email ? ` par ${user.email}` : ''}`, M, H - 8);
+      pdf.text(`${getReportSiteName()} — SMI Imiter  ·  Édité le ${stamp}${user?.email ? ` par ${user.email}` : ''}`, M, H - 8);
       pdf.text(`Page ${i} sur ${totalPages}`, W - M, H - 8, { align: 'right' });
     }
 
@@ -627,7 +719,7 @@ export const FailedBlasts: React.FC = () => {
   const SortHead: React.FC<{ field: SortField; right?: boolean; children: React.ReactNode }> = ({ field, right, children }) => (
     <th
       onClick={() => handleSort(field)}
-      className={`px-3 py-3.5 cursor-pointer hover:bg-slate-800 transition-colors whitespace-nowrap ${right ? 'text-right' : ''}`}
+      className={`px-3 py-3.5 cursor-pointer hover:bg-[#FCEFC7] transition-colors whitespace-nowrap ${right ? 'text-right' : ''}`}
     >
       <div className={`flex items-center gap-1 ${right ? 'justify-end' : ''}`}>
         {children}
@@ -696,7 +788,7 @@ export const FailedBlasts: React.FC = () => {
           <div className="shrink-0 flex flex-col sm:flex-row lg:flex-col items-center gap-2.5 w-full lg:w-auto">
             <button
               onClick={handleDownloadPDF}
-              className="w-full sm:w-auto px-4 py-2 bg-slate-900/90 hover:bg-slate-900 text-[#ffd700] font-black rounded-xl border border-amber-500/30 flex items-center justify-center gap-2 text-[10px] uppercase tracking-wider shadow-sm cursor-pointer transition-all"
+              className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white font-black rounded-xl border border-[#b8860b]/30 flex items-center justify-center gap-2 text-[10px] uppercase tracking-wider shadow-sm cursor-pointer transition-all"
             >
               <Download className="w-4 h-4" />
               Télécharger le registre PDF
@@ -715,7 +807,7 @@ export const FailedBlasts: React.FC = () => {
           </p>
           <button
             type="button"
-            onClick={() => goToExplanations(format(new Date(serverNow()), 'yyyy-MM-dd'))}
+            onClick={() => goToExplanations(sorted.find(x => x.status === 'pending' && x.source === 'production')?.date || format(new Date(serverNow()), 'yyyy-MM-dd'))}
             className="shrink-0 px-3 py-2 bg-white hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
           >
             Aller aux explications <ArrowRight className="w-3.5 h-3.5" />
@@ -860,7 +952,7 @@ export const FailedBlasts: React.FC = () => {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="bg-slate-900 text-white text-[9.5px] font-black uppercase tracking-wider border-b border-slate-800">
+                      <tr className="bg-[#FFF8E1] text-[#7C6A3E] text-[9.5px] font-black uppercase tracking-wider border-b border-[#E2C675]">
                         <SortHead field="date">Date</SortHead>
                         <SortHead field="sector">Secteur</SortHead>
                         <SortHead field="post">Poste</SortHead>
@@ -912,7 +1004,7 @@ export const FailedBlasts: React.FC = () => {
                               {e.source === 'production' ? (
                                 <button
                                   type="button"
-                                  onClick={() => goToExplanations(e.date)}
+                                  onClick={() => goToExplanations(e.date, e.id)}
                                   className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-sky-800 hover:bg-sky-100 rounded-lg cursor-pointer"
                                   title="Ouvrir la page Explications à cette date"
                                 >
@@ -923,7 +1015,7 @@ export const FailedBlasts: React.FC = () => {
                                   type="button"
                                   onClick={() => handleDelete(e)}
                                   className="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
-                                  title={canDeleteDirect(e) ? 'Supprimer cette ancienne déclaration' : 'Demander la suppression (plus de 48 h)'}
+                                  title={canDeleteDirect(e) ? 'Supprimer cette ancienne déclaration' : `Demander la suppression (plus de ${getFreeWindowHours()} h)`}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -957,7 +1049,7 @@ export const FailedBlasts: React.FC = () => {
                   key={k}
                   onClick={() => setReportKind(k)}
                   className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider rounded-xl transition-all border ${
-                    reportKind === k ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
+                    reportKind === k ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white border-[#b8860b]/30' : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
                   }`}
                 >
                   Rapport {k}
@@ -965,6 +1057,14 @@ export const FailedBlasts: React.FC = () => {
               ))}
 
               <div className="flex flex-wrap items-end gap-3 sm:ml-auto">
+                <button
+                  type="button"
+                  onClick={() => { if (!printElement(reportRef.current, `${reportTitle.title} — ${getReportSiteName()}`)) triggerToast("Impossible de lancer l'impression.", 'error'); }}
+                  className="px-4 py-2.5 text-xs font-black uppercase tracking-wider rounded-xl border border-[#E2C675] bg-white hover:bg-[#FCF3E3] text-[#5B4A2A] inline-flex items-center gap-1.5 cursor-pointer"
+                  title="Imprimer ce rapport ou l'enregistrer en PDF"
+                >
+                  <Printer className="w-4 h-4" /> Imprimer / PDF
+                </button>
                 {reportKind === 'mensuel' && (
                   <div className="space-y-1">
                     <label className="text-[9px] font-black uppercase text-slate-500 block">Mois (période de clôture)</label>
@@ -993,19 +1093,12 @@ export const FailedBlasts: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-3xl p-8 shadow-sm space-y-8 relative">
-              <div className="absolute top-0 right-10 w-24 h-1.5 bg-gradient-to-r from-sky-400 via-slate-400 to-red-800 rounded-b-full" />
+            <div ref={reportRef} className="bg-white border border-slate-200 rounded-3xl p-8 shadow-sm space-y-8 relative">
 
               <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-200 pb-6 gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-slate-950 flex items-center justify-center border border-[#ffd700]/30 shadow-md">
-                    <span className="text-sky-400 font-black text-xs">E</span>
-                    <span className="text-red-600 font-black text-xs">X</span>
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-black uppercase tracking-widest text-slate-950">SMI HYDROMINES</h2>
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Forage-minage — chantiers d'Imiter</p>
-                  </div>
+                <div>
+                  <h2 className="text-lg font-black uppercase tracking-widest text-[#B8860B]">{getReportSiteName()}</h2>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Forage et minage — travaux fond SMI Imiter</p>
                 </div>
                 <div className="text-right">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Rapport {reportKind}</span>
@@ -1053,6 +1146,84 @@ export const FailedBlasts: React.FC = () => {
                 </div>
               </div>
 
+              {/* Où agir : Pareto des causes */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase text-slate-950 tracking-wider">Où agir : les causes, de la plus fréquente à la moins fréquente</span>
+                  <span className="text-[10px] font-bold text-slate-400">Barres : volées ratées • ligne : pourcentage cumulé • cliquez une barre pour voir ces volées</span>
+                </div>
+                {paretoData.length === 0 ? (
+                  <p className="text-xs font-semibold text-slate-400">Aucune volée ratée sur cette période.</p>
+                ) : (
+                  <div className="h-64 bg-[#FDFBF6] rounded-2xl p-4 border border-[#ECE4D3]">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart data={paretoData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EFE8DC" />
+                        <XAxis dataKey="label" tick={{ fontSize: 9, fontWeight: 700, fill: '#5B4A2A' }} interval={0} />
+                        <YAxis yAxisId="left" tick={{ fontSize: 9, fill: '#9C8552' }} allowDecimals={false} width={34} />
+                        <YAxis yAxisId="right" orientation="right" domain={[0, 100]} tick={{ fontSize: 9, fill: '#B3A480' }} tickFormatter={(v) => `${v}%`} width={40} />
+                        <Tooltip
+                          contentStyle={{ fontSize: '11px', borderRadius: '10px', border: '1px solid #E2C675' }}
+                          formatter={(v: any, name: any, p: any) => name === 'cumPct' ? [`${v} %`, 'Cumul'] : [`${v} volée${Number(v) > 1 ? 's' : ''} • ${toFixedFr(p?.payload?.lostMeters || 0, 1)} m perdus`, 'Volées ratées']}
+                        />
+                        <ReferenceLine yAxisId="right" y={80} stroke="#B3A480" strokeDasharray="4 3" label={{ value: '80 %', position: 'insideTopRight', fontSize: 9, fill: '#9C8552' }} />
+                        <Bar yAxisId="left" dataKey="count" fill="#C9962E" radius={[6, 6, 0, 0]} maxBarSize={72} cursor="pointer"
+                          onClick={(d: any) => d?.label && openRegistre({ start: reportRange.start, end: reportRange.end, cause: d.label })}>
+                          {paretoData.map(d => (
+                            // Volées encore sans cause : en gris, pour les distinguer des vraies causes
+                            <Cell key={d.label} fill={d.label === NO_CAUSE_LABEL ? '#CFC6B4' : '#C9962E'} />
+                          ))}
+                        </Bar>
+                        <Line yAxisId="right" type="monotone" dataKey="cumPct" stroke="#C1633F" strokeWidth={2} dot={{ r: 3 }} />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+
+              {/* Calendrier des volées ratées */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase text-slate-950 tracking-wider">
+                    Calendrier : {scope.kind === 'month' ? 'jours × postes' : 'mois × postes'}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400">Plus la case est foncée, plus il y a de volées ratées • cliquez une case pour les voir</span>
+                </div>
+                <div className="overflow-x-auto rounded-2xl border border-[#ECE4D3] bg-white p-3">
+                  <table className="border-separate" style={{ borderSpacing: 3 }}>
+                    <thead>
+                      <tr>
+                        <th className="w-16" />
+                        {heatmap.cols.map(c => (
+                          <th key={c.key} className="text-[9px] font-black text-[#9C8552] text-center min-w-[22px]">{c.label}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {heatmap.rows.map(r => (
+                        <tr key={r.post}>
+                          <td className="text-[10px] font-black text-[#5B4A2A] pr-2 whitespace-nowrap">{r.post}</td>
+                          {r.cells.map(c => (
+                            <td key={c.key} className="p-0">
+                              <button
+                                type="button"
+                                disabled={c.n === 0}
+                                onClick={() => openRegistre({ start: c.start, end: c.end, post: r.post })}
+                                title={`${r.post} • ${scope.kind === 'month' ? fmtDateFr(c.start) : c.label} : ${c.n} volée${c.n > 1 ? 's' : ''} ratée${c.n > 1 ? 's' : ''}`}
+                                className={`${scope.kind === 'month' ? 'w-[22px] h-[22px] text-[9px]' : 'w-14 h-7 text-[11px]'} rounded-md font-black ${c.n > 0 ? 'cursor-pointer text-white' : 'cursor-default text-transparent'}`}
+                                style={{ background: heatColor(c.n, heatmap.max), color: c.n > 0 && c.n / heatmap.max < 0.5 ? '#7A3A22' : undefined }}
+                              >
+                                {c.n > 0 ? c.n : ''}
+                              </button>
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
               {scope.kind !== 'month' && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-2">
@@ -1093,17 +1264,17 @@ export const FailedBlasts: React.FC = () => {
         )}
       </div>
 
-      {/* Demande de suppression (passé 48 h) */}
+      {/* Demande de suppression (passé le délai libre réglé dans l'Administration) */}
       {requestTarget && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-fade-in">
-            <div className="bg-slate-900 text-white px-6 py-4 flex items-center gap-3">
-              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+            <div className="bg-[#FFF8E1] border-b border-[#E2C675] text-[#7C6A3E] px-6 py-4 flex items-center gap-3">
+              <AlertTriangle className="w-5 h-5 text-[#B7791F] shrink-0" />
               <h3 className="text-sm font-black uppercase tracking-wider">Demande de suppression</h3>
             </div>
             <div className="p-6 space-y-3">
               <p className="text-xs font-semibold text-slate-600 leading-relaxed">
-                Cette ancienne déclaration a plus de 48 heures : sa suppression doit être validée par la Direction. La demande et sa décision sont tracées dans le journal.
+                Cette ancienne déclaration a plus de {getFreeWindowHours()} heures (délai libre réglé dans l'Administration) : sa suppression doit être validée par la Direction. La demande et sa décision sont tracées dans le journal.
               </p>
               <p className="text-xs font-black text-slate-800">{entryLabel(requestTarget)}</p>
               <textarea
@@ -1137,10 +1308,10 @@ export const FailedBlasts: React.FC = () => {
 
       {/* Confirmation de suppression directe */}
       {deleteTarget && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-fade-in">
-            <div className="bg-red-800 text-white px-6 py-4 flex items-center gap-3">
-              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+            <div className="bg-[#FBF1EC] border-b border-[#F0D9CC] text-[#A0634A] px-6 py-4 flex items-center gap-3">
+              <AlertTriangle className="w-5 h-5 text-[#C1633F] shrink-0" />
               <h3 className="text-sm font-black uppercase tracking-wider">Supprimer cette déclaration ?</h3>
             </div>
             <div className="p-6 space-y-3">

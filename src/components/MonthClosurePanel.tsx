@@ -1,6 +1,6 @@
 import React from 'react';
 import { Lock, Unlock, Loader2 } from 'lucide-react';
-import { collection, doc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query, setDoc, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { actorFromAuth, writeAudit } from '../lib/auditTrail';
@@ -45,17 +45,19 @@ export const MonthClosurePanel: React.FC = () => {
 
   React.useEffect(() => {
     if (!user || !role || role === 'pending') return;
+    // Décideur : 100 demandes les plus récentes (même borne que la cloche) ; terrain : uniquement les siennes.
     const q = isDecider
-      ? query(collection(db, 'approval_requests'))
+      ? query(collection(db, 'approval_requests'), orderBy('requestedAt', 'desc'), limit(100))
       : query(collection(db, 'approval_requests'), where('requestedByUid', '==', user.uid));
     const unsub = onSnapshot(q, (snap) => setRequests(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as ApprovalRequest))), () => setRequests([]));
     return () => unsub();
   }, [user, role, isDecider]);
 
+  const [yearSel, setYearSel] = React.useState<string>(() => serverTodayStr().substring(0, 4));
   if (!canClose) return null;
 
   const today = serverTodayStr();
-  const year = Number(today.substring(0, 4));
+  const year = Number(yearSel);
   const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
   const pendingReopen = (m: string) => requests.find((r) => r.type === 'reopen_month' && r.targetId === m && r.status === 'pending');
 
@@ -115,6 +117,12 @@ export const MonthClosurePanel: React.FC = () => {
           {msg && (
             <div className={`text-[11px] font-semibold rounded-lg px-3 py-2 border ${msg.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'}`}>{msg.text}</div>
           )}
+<div className="flex items-center gap-2">
+              <label className="text-[10px] font-black uppercase tracking-wider text-slate-500">Année</label>
+              <select value={yearSel} onChange={(e) => setYearSel(e.target.value)} className="text-xs border border-slate-300 bg-white px-2 py-1 font-bold rounded cursor-pointer" aria-label="Année de clôture">
+                {[Number(serverTodayStr().substring(0, 4)) - 1, Number(serverTodayStr().substring(0, 4))].map(y => <option key={y} value={String(y)}>{y}</option>)}
+              </select>
+            </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             {months.map((m) => {
               const closure = closures[m];

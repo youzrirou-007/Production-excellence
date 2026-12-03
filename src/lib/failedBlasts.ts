@@ -106,8 +106,13 @@ const POSTE_BY_LABEL: Record<string, PosteKey> = {
 };
 
 /** « Poste 2 » / « poste2 » → 'poste2' ; autre valeur → null. */
-export const parsePoste = (raw: string | null | undefined): PosteKey | null =>
-  POSTE_BY_LABEL[String(raw || '').trim().toLowerCase()] || null;
+export const parsePoste = (raw: string | null | undefined): PosteKey | null => {
+  const t = String(raw || '').trim().toLowerCase();
+  if (POSTE_BY_LABEL[t]) return POSTE_BY_LABEL[t];
+  // variantes anciennes : « Poste-1 », « poste_2 », « P3 »…
+  const m = t.replace(/[\s_-]+/g, '').match(/^p(?:oste)?([123])$/);
+  return m ? (`poste${m[1]}` as PosteKey) : null;
+};
 
 export const posteDisplay = (poste: PosteKey | null): string =>
   poste === 'poste1' ? 'Poste 1' : poste === 'poste2' ? 'Poste 2' : poste === 'poste3' ? 'Poste 3' : '—';
@@ -155,7 +160,16 @@ export function buildFailedBlastRegistry(input: BuildRegistryInput): FailedBlast
         const resolvedChantierId = chantier?.id || rawChantierId;
         const exp = explanations[g.id];
         const status: FailedBlastStatus = exp && isResolvedStatus(exp.status) ? asStatus(exp.status) : 'pending';
-        const planned = plannedMeterageOf(plan, advances);
+        let planned = plannedMeterageOf(plan, advances);
+        if (!(planned > 0)) {
+          // Pas de planning la veille (saisie libre, chantier ajouté en Production) : on estime la perte avec
+          // l'avancée standard de la barre réellement utilisée, seulement si la barre est connue.
+          const knownBar = reel.barType || row.barType || plan.barType;
+          if (knownBar) {
+            const rounds = Number(reel.realRounds ?? row.realRounds ?? plan.plannedRounds) || 1;
+            planned = plannedMeterageOf({ barType: knownBar, plannedRounds: rounds }, advances);
+          }
+        }
 
         entries.push({
           id: g.id,

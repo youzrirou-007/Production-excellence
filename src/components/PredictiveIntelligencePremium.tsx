@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { chantierSection, sectionLabel, type SectionM2 } from '../lib/operationTypes';
 import { CalendarClock, Target } from 'lucide-react';
 import { format } from 'date-fns';
 import { toFixedFr } from '../lib/formatNumber';
@@ -12,6 +13,7 @@ interface Chantier {
   name: string;
   sector?: string;
   galleryType?: '9m2' | '12m2';
+  section?: SectionM2 | null;
   plannedTotalMeterage?: number;
   status?: 'ouvert' | 'fermé';
   createdAt?: string;
@@ -127,17 +129,12 @@ export const PredictiveIntelligencePremium: React.FC<PredictiveIntelligencePremi
   return (
     <div className="space-y-6">
       {/* En-tête */}
-      <div className="bg-slate-950 border border-slate-900 rounded-3xl p-6 text-white shadow-xl relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-tr from-slate-950 via-slate-900 to-[#b8860b]/5 opacity-90 z-0" />
-        <div className="relative z-10 flex items-center gap-3">
-          <span className="p-3 bg-[#b8860b]/20 text-[#ffd700] rounded-2xl border border-[#b8860b]/30 shadow-inner">
-            <CalendarClock className="w-6 h-6" />
-          </span>
-          <div>
-            <span className="text-[10px] text-[#ffd700] font-black tracking-widest uppercase block">Chantiers ouverts</span>
-            <h2 className="text-lg sm:text-xl font-black uppercase text-slate-100">Échéancier prévisionnel</h2>
-            <p className="text-[11px] text-slate-400 font-medium">Date de fin estimée de chaque chantier, d'après le forage réellement enregistré dans les registres scellés</p>
-          </div>
+      <div className="kpi-card !justify-start gap-4">
+        <span className="kpi-card__icon" aria-hidden="true"><CalendarClock /></span>
+        <div className="min-w-0">
+          <span className="kpi-card__label">Chantiers ouverts</span>
+          <h2 className="text-lg sm:text-xl font-black uppercase text-[#0E2A38] tracking-wide">Échéancier prévisionnel</h2>
+          <p className="text-[11.5px] text-slate-500 font-semibold">Date de fin estimée de chaque chantier, d'après le forage réellement enregistré dans les registres scellés</p>
         </div>
       </div>
 
@@ -163,8 +160,8 @@ export const PredictiveIntelligencePremium: React.FC<PredictiveIntelligencePremi
                     onClick={() => setSelectedChantierId(c.id)}
                     className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer relative ${
                       isSelected 
-                        ? 'bg-slate-900 border-slate-950 text-white shadow-md' 
-                        : 'bg-slate-50 hover:bg-slate-100/70 border-slate-200 text-slate-800'
+                        ? 'bg-[#FFF8E1] border-[#D9B45A] text-[#0E2A38] shadow-[0_0_0_2px_rgba(217,180,90,.35)]' 
+                        : 'bg-white hover:bg-[#FFFCF1] border-slate-200 text-slate-800'
                     }`}
                   >
                     <div className="flex justify-between items-start gap-2 mb-1.5">
@@ -174,8 +171,8 @@ export const PredictiveIntelligencePremium: React.FC<PredictiveIntelligencePremi
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[9px] text-slate-400 font-bold uppercase mt-2 gap-2">
-                      <span>Cadence : <span className={isSelected ? 'text-[#ffd700]' : 'text-slate-800'}>{c.pace > 0 ? `${toFixedFr(c.pace, 1)} m/jour` : '—'}</span></span>
-                      <span>Fin estimée : <span className={isSelected ? 'text-[#ffd700]' : 'text-slate-800'}>
+                      <span>Cadence : <span className={isSelected ? 'text-[#9C7A2B]' : 'text-slate-800'}>{c.pace > 0 ? `${toFixedFr(c.pace, 1)} m/jour` : '—'}</span></span>
+                      <span>Fin estimée : <span className={isSelected ? 'text-[#9C7A2B]' : 'text-slate-800'}>
                         {c.remaining === 0 ? 'Objectif atteint' : c.estFinish ? frDate(c.estFinish) : '—'}
                       </span></span>
                     </div>
@@ -196,9 +193,9 @@ export const PredictiveIntelligencePremium: React.FC<PredictiveIntelligencePremi
                       <Target className="w-4 h-4 text-[#b8860b]" /> <span className="text-[#b8860b]">{selected.name}</span>
                     </h4>
                   </div>
-                  {selected.galleryType && (
-                    <span className="text-[9px] font-bold uppercase bg-slate-900 text-white px-2.5 py-1 rounded">
-                      Gabarit {selected.galleryType === '12m2' ? '12 m²' : '9 m²'}
+                  {chantierSection(selected) !== null && (
+                    <span className="text-[9.5px] font-black uppercase bg-[#FFF8E1] border border-[#E2C675] text-[#7C6A3E] px-2.5 py-1 rounded-full">
+                      Section {sectionLabel(chantierSection(selected))}
                     </span>
                   )}
                 </div>
@@ -216,9 +213,9 @@ export const PredictiveIntelligencePremium: React.FC<PredictiveIntelligencePremi
                     <span className="text-[8.5px] text-slate-400 uppercase font-bold block mb-1">Reste à forer</span>
                     <span className="text-sm font-mono font-black text-slate-800">{selected.remaining !== null ? `${toFixedFr(selected.remaining, 1)} m` : '—'}</span>
                   </div>
-                  <div className="bg-slate-900 border border-slate-950 rounded-xl p-3.5 text-white">
-                    <span className="text-[8.5px] text-slate-400 uppercase font-bold block mb-1">Jours de forage restants</span>
-                    <span className="text-sm font-mono font-black text-[#ffd700]">
+                  <div className="bg-[#FFF8E1] border border-[#E2C675] rounded-xl p-3.5">
+                    <span className="text-[8.5px] text-[#7C6A3E] uppercase font-bold block mb-1">Jours de forage restants</span>
+                    <span className="text-sm font-mono font-black text-[#9C7A2B]">
                       {selected.remaining === 0 ? 'Objectif atteint' : selected.estDays !== null ? `${selected.estDays} jours` : '—'}
                     </span>
                   </div>
@@ -236,37 +233,37 @@ export const PredictiveIntelligencePremium: React.FC<PredictiveIntelligencePremi
                   </div>
                 )}
 
-                <div className="bg-slate-950 text-white rounded-2xl p-5 space-y-3 border border-slate-800">
-                  <h5 className="text-[10px] font-black text-[#ffd700] uppercase tracking-widest border-b border-slate-900 pb-2">Estimation</h5>
+                <div className="bg-[#FFFDF6] rounded-2xl p-5 space-y-3 border border-[#E8E4DA]">
+                  <h5 className="text-[10px] font-black text-[#9C7A2B] uppercase tracking-widest border-b border-[#EFE6CC] pb-2">Estimation</h5>
                   <div className="space-y-2 text-[10.5px] font-medium">
-                    <div className="flex justify-between border-b border-slate-900 pb-1 gap-3">
-                      <span className="text-slate-400">Date de fin estimée :</span>
-                      <span className="text-white font-mono font-bold">
+                    <div className="flex justify-between border-b border-[#EFE6CC] pb-1 gap-3">
+                      <span className="text-slate-500">Date de fin estimée :</span>
+                      <span className="text-[#0E2A38] font-mono font-bold">
                         {selected.remaining === 0 ? 'Objectif atteint — à clôturer' : selected.estFinish ? frDate(selected.estFinish) : 'Non calculable'}
                       </span>
                     </div>
-                    <div className="flex justify-between border-b border-slate-900 pb-1 gap-3">
-                      <span className="text-slate-400">Cadence retenue :</span>
-                      <span className="text-white font-mono font-bold">
+                    <div className="flex justify-between border-b border-[#EFE6CC] pb-1 gap-3">
+                      <span className="text-slate-500">Cadence retenue :</span>
+                      <span className="text-[#0E2A38] font-mono font-bold">
                         {selected.pace > 0 ? `${toFixedFr(selected.pace, 2)} m par jour de forage` : 'Aucun forage enregistré'}
                       </span>
                     </div>
-                    <div className="flex justify-between border-b border-slate-900 pb-1 gap-3">
-                      <span className="text-slate-400">Calculée sur :</span>
-                      <span className="text-white font-mono font-bold">
+                    <div className="flex justify-between border-b border-[#EFE6CC] pb-1 gap-3">
+                      <span className="text-slate-500">Calculée sur :</span>
+                      <span className="text-[#0E2A38] font-mono font-bold">
                         {selected.paceBasis === 'recent' ? `les ${RECENT_DAYS} derniers jours (${selected.recentDays} jour${selected.recentDays > 1 ? 's' : ''} de forage)`
                           : selected.paceBasis === 'lifetime' ? `tout le chantier (${selected.activeDays} jour${selected.activeDays > 1 ? 's' : ''} de forage)`
                           : '—'}
                       </span>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <span className="text-slate-400">Réalisation du prévu :</span>
-                      <span className="text-white font-mono font-bold">
+                      <span className="text-slate-500">Réalisation du prévu :</span>
+                      <span className="text-[#0E2A38] font-mono font-bold">
                         {selected.planRate === null ? 'Aucun prévu enregistré' : `${toFixedFr(selected.realOnPlannedDays, 1)} m sur ${toFixedFr(selected.planned, 1)} m prévus (${selected.planRate.toFixed(0)}%)`}
                       </span>
                     </div>
                   </div>
-                  <p className="text-[9.5px] text-slate-400 leading-relaxed pt-1">
+                  <p className="text-[10px] text-slate-500 leading-relaxed pt-1">
                     Méthode : mètres restants ÷ cadence. Estimation indicative qui suppose que le rythme actuel se maintient et que le chantier fore chaque jour ; elle ne tient pas compte des arrêts ni des changements de front. Seuls les registres scellés sont comptés.
                   </p>
                 </div>

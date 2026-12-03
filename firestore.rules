@@ -34,6 +34,11 @@ service cloud.firestore {
         (userDoc().get('bannedUntilTs', null) != null && userDoc().bannedUntilTs > request.time);
     }
 
+    // Clé d'accusé de lecture d'une directive (voir src/lib/messageTargeting.ts > emailKeyOf).
+    function directiveKey() {
+      return request.auth.token.email.lower().replace('[.]', '_');
+    }
+
     // Compte VALIDÉ : super-administrateur, ou compte dont un admin a attribué un vrai rôle (donc pas « pending »)
     // et qui n'est pas suspendu. Un compte « pending » (nouveau, pas encore validé) n'a accès à AUCUNE donnée.
     function isApproved() {
@@ -108,7 +113,8 @@ service cloud.firestore {
 
     match /chantiers/{chantierId} {
       allow read: if isApproved();
-      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      // Gestion des chantiers : secrétariat, responsables et super-admin. La direction consulte (lecture seule).
+      allow write: if hasRole(['admin', 'responsible', 'secretary']);
     }
 
     match /personnel/{personnelId} {
@@ -129,21 +135,51 @@ service cloud.firestore {
       allow write: if hasRole(['admin', 'direction']);
     }
 
+    // ── Verrous de la Planification, vérifiés par la base (plus seulement par l'écran) ──
+    // Mois clôturé : la fiche porte `monthKey` ; si ce mois figure dans settings/closures, le terrain ne peut plus l'écrire.
+    function planningMonthClosed(d) {
+      return d != null && d.get('monthKey', '') is string && d.get('monthKey', '') != '' &&
+        exists(/databases/$(database)/documents/settings/closures) &&
+        get(/databases/$(database)/documents/settings/closures).data.keys().hasAny([d.get('monthKey', '')]);
+    }
+    // Niveau 2 : validée depuis plus de 24 h (heure serveur), sauf fenêtre de réouverture approuvée par la Direction.
+    function planningNiveau2Locked(d) {
+      return d != null && d.get('status', '') == 'valide' && d.get('validatedAtTs', null) is timestamp &&
+        d.validatedAtTs + duration.value(24, 'h') < request.time &&
+        !(d.get('reopenUntilTs', null) is timestamp && d.reopenUntilTs > request.time);
+    }
+    function planningLocked(d) { return planningMonthClosed(d) || planningNiveau2Locked(d); }
+    // Fiche du jour d'une ligne de la collection « planning » (même site unique SMI)
+    function sheetOfDate(date) { return /databases/$(database)/documents/daily_planning_sheets/$(date); }   // site SMI : l'identifiant de la fiche est la date
+    function planningLockedForDate(date) {
+      return date is string && exists(sheetOfDate(date)) && planningLocked(get(sheetOfDate(date)).data);
+    }
+
     match /daily_planning_sheets/{sheetId} {
       allow read: if isApproved();
-      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      allow create: if hasRole(['admin', 'direction']) ||
+        (hasRole(['responsible', 'secretary']) && !planningMonthClosed(request.resource.data));
+      allow update: if hasRole(['admin', 'direction']) ||
+        (hasRole(['responsible', 'secretary']) && !planningLocked(resource.data) && !planningMonthClosed(request.resource.data));
+      allow delete: if hasRole(['admin', 'direction']) ||
+        (hasRole(['responsible', 'secretary']) && !planningLocked(resource.data));
 
       match /modification_requests/{requestId} {
         allow read: if isApproved();
         allow create: if isApproved();
         allow update: if canUpdateModRequest();
-        allow delete: if hasRole(['admin', 'direction']);
+        // le terrain peut effacer les demandes d'une fiche qu'il supprime (sinon elles réapparaissent si la fiche est recréée)
+        allow delete: if hasRole(['admin', 'direction']) ||
+          (hasRole(['responsible', 'secretary']) && !exists(/databases/$(database)/documents/daily_planning_sheets/$(sheetId)));
       }
     }
 
     match /planning/{planId} {
       allow read: if isApproved();
-      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      allow create: if hasRole(['admin', 'direction']) ||
+        (hasRole(['responsible', 'secretary']) && !planningLockedForDate(request.resource.data.get('date', null)));
+      allow update, delete: if hasRole(['admin', 'direction']) ||
+        (hasRole(['responsible', 'secretary']) && !planningLockedForDate(resource.data.get('date', null)));
     }
 
     match /deleted_plannings_log/{logId} {
@@ -199,8 +235,9 @@ service cloud.firestore {
 
     match /non_realisation_explanations/{expId} {
       allow read: if isApproved();
-      allow create, update: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
-      allow delete: if hasRole(['admin', 'direction']);
+      // Saisie des explications : secrétariat, responsables et super-admin. La direction consulte (lecture seule).
+      allow create, update: if hasRole(['admin', 'responsible', 'secretary']);
+      allow delete: if hasRole(['admin']);
     }
 
     // Security incidents (intrusion attempts). Any signed-in user can CREATE an incident — even a
@@ -213,7 +250,8 @@ service cloud.firestore {
     }
 
     match /audit_logs/{logId} {
-      allow read: if hasRole(['admin', 'direction']);
+      // le Secrétaire et le Responsable consultent aussi les traces d'audit (bouton « Traces d'audit » de la Planification)
+      allow read: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
       allow create: if isApproved();
       allow update, delete: if false;
     }
@@ -236,30 +274,87 @@ service cloud.firestore {
       // the interaction fields (read receipts, comments, archive flag, lifecycle status) — never the
       // title/body/targeting of someone else's directive — and, within `reads`, ONLY their OWN receipt
       // (key = lower-cased e-mail with « . » replaced by « _ »), so nobody can write a reply in a colleague's name.
+      // Clé d'accusé = e-mail en minuscules, points remplacés par « _ ». replace() prend une expression
+      // régulière : « [.] » vise le point lui-même (un « . » seul remplacerait TOUS les caractères).
       allow update: if hasRole(['admin', 'direction']) ||
         (isApproved() && resource.data.senderEmail == request.auth.token.email) ||
         (isApproved() &&
           request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['reads', 'comments', 'archivedBy', 'status']) &&
+            .hasOnly(['reads', 'comments', 'archivedBy', 'status', 'threadMeta']) &&
           request.resource.data.get('reads', {}).diff(resource.data.get('reads', {})).affectedKeys()
-            .hasOnly([request.auth.token.email.lower().replace('.', '_')]));
+            .hasOnly([directiveKey()]) &&
+          request.resource.data.get('threadMeta', {}).diff(resource.data.get('threadMeta', {})).affectedKeys()
+            .hasOnly([directiveKey()]));
       allow delete: if hasRole(['admin', 'direction']);
+
+      // Pièces jointes : un document par fichier, lu seulement à l'ouverture de la directive.
+      match /attachments/{attachmentId} {
+        allow read: if isApproved();
+        allow create: if isApproved() && (hasRole(['admin', 'direction']) ||
+          get(/databases/$(database)/documents/system_messages/$(messageId)).data.senderEmail == request.auth.token.email);
+        allow update: if false;
+        allow delete: if hasRole(['admin', 'direction']);
+      }
+
+      // Échanges : un fil par destinataire (withKey) avec l'expéditeur de la directive.
+      // Lecture : le destinataire de ce fil, l'expéditeur de la directive, la Direction et le Superadmin.
+      match /thread/{postId} {
+        allow read: if isApproved() && (hasRole(['admin', 'direction']) ||
+          resource.data.withKey == directiveKey() ||
+          resource.data.parentSender == request.auth.token.email.lower());
+        allow create: if isApproved() &&
+          request.resource.data.authorEmail == request.auth.token.email.lower() &&
+          (request.resource.data.withKey == directiveKey() ||
+           get(/databases/$(database)/documents/system_messages/$(messageId)).data.senderEmail == request.auth.token.email ||
+           hasRole(['admin', 'direction']));
+        allow update, delete: if false;
+      }
+    }
+
+    // Compteur des références de directives (DIR-AAAA-NNNN) : +1 à chaque nouvelle directive.
+    match /counters/{counterId} {
+      allow read: if isApproved();
+      allow create: if isApproved() && counterId.matches('directives_[0-9]{4}') && request.resource.data.value == 1;
+      allow update: if isApproved() && counterId.matches('directives_[0-9]{4}') && request.resource.data.value == resource.data.value + 1;
+      allow delete: if false;
     }
 
     match /attachements/{attachementId} {
       allow read: if hasRole(['admin', 'direction']);
-      allow create, update: if hasRole(['admin', 'direction']);
-      allow delete: if hasRole(['admin']);
+      allow create: if hasRole(['admin', 'direction']);
+      // Mois SIGNÉ = VERROUILLÉ (métrages du géomètre et consommation réelle). La clôture du mois ne bloque rien.
+      // Sur un mois signé, seule l'annulation de la signature est permise, avec un motif d'au moins 5 caractères,
+      // et sans toucher à aucune autre donnée.
+      allow update: if hasRole(['admin', 'direction']) && (
+        resource.data.get('valide', false) != true
+        || (
+          request.resource.data.get('valide', false) == false
+          && request.resource.data.get('motifAnnulation', '') is string
+          && request.resource.data.get('motifAnnulation', '').size() >= 5
+          && request.resource.data.get('motifAnnulation', '').matches('.*\\S.*')
+          && request.resource.data.get('historiqueSignatures', []) is list
+          && request.resource.data.get('historiqueSignatures', []).size() >= resource.data.get('historiqueSignatures', []).size()
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['valide', 'validePar', 'dateValidation', 'motifAnnulation', 'annulePar', 'dateAnnulation', 'historiqueSignatures'])
+        )
+      );
+      // Un mois SIGNÉ (prime payée) ne peut pas être supprimé : il faut d'abord annuler la signature.
+      allow delete: if hasRole(['admin']) && resource.data.get('valide', false) != true;
     }
 
     match /rotations_drafts/{draftId} {
       allow read: if isApproved();
-      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      // Rotation : préparée et validée par le secrétariat, les responsables et le super-admin ; la direction consulte.
+      allow write: if hasRole(['admin', 'responsible', 'secretary']);
     }
 
     match /rotations_history/{historyId} {
       allow read: if isApproved();
-      allow write: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
+      allow write: if hasRole(['admin', 'responsible', 'secretary']);
+      // Application automatique du lundi (Layout → applyDueRotation) : la direction peut seulement marquer la semaine
+      // « appliquée », sans toucher aux postes.
+      allow update: if hasRole(['direction'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['applied', 'appliedAt', 'appliedBy']);
     }
 
     match /maintenance/{maintenanceId} {
@@ -330,6 +425,12 @@ service cloud.firestore {
         && request.resource.data.type in ['delete_failed_blast', 'reopen_month', 'unseal_register'];
       allow update: if hasRole(['admin', 'direction']);
       allow delete: if false;
+    }
+
+    // Arriéré des explications ({ 'AAAA-MM': nombre d'écarts encore à justifier }) : écrit par l'import SMI et par la
+    // page Explications après chaque explication d'un écart de l'arriéré (mêmes rôles que la saisie des explications).
+    match /settings/explanation_backlog {
+      allow write: if hasRole(['admin', 'responsible', 'secretary']);
     }
 
     // Clôtures mensuelles : le terrain peut CLÔTURER un mois (ajout d'une clé) mais jamais en modifier

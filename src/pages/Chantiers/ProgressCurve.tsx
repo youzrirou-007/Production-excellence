@@ -5,7 +5,8 @@ import { Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Line, 
 export interface MeterageSeriesPoint {
   key: string;
   label: string;
-  meterage: number;
+  /** null = point à venir (pas encore de registre) : la courbe s'arrête au lieu de tomber à 0. */
+  meterage: number | null;
   rounds: number;
   planned: number;
   meterage18: number;
@@ -24,7 +25,8 @@ interface ProgressCurveProps {
 
 const CustomTooltip: React.FC<any> = ({ active, payload, label, targetLabel, granularity, avgDaily }) => {
   if (!active || !payload || !payload.length) return null;
-  const p = payload[0].payload as MeterageSeriesPoint & { cumPct?: number };
+  const p = payload[0].payload as MeterageSeriesPoint & { cumPct?: number | null };
+  if (p.meterage === null) return null;
   return (
     <div className="bg-[#fdfcfa] border border-[#ECE4D3] rounded-xl shadow-lg px-3.5 py-2.5 text-xs">
       <p className="font-black uppercase text-[#9C8552] text-[10px] tracking-wider mb-1">
@@ -33,7 +35,7 @@ const CustomTooltip: React.FC<any> = ({ active, payload, label, targetLabel, gra
           : label}
       </p>
       <p className="text-[#1B2A44]">
-        <span className="font-bold">Métrage réalisé :</span> <span className="font-mono font-black text-[#C9962E]">{p.meterage} m</span>
+        <span className="font-bold">Métrage réalisé :</span> <span className="font-mono font-black text-[#C9962E]">{toFixedFr(p.meterage, 1)} m</span>
       </p>
       {p.rounds18 > 0 && (
         <p className="text-[#1B2A44]">
@@ -60,12 +62,12 @@ const CustomTooltip: React.FC<any> = ({ active, payload, label, targetLabel, gra
       )}
       {p.planned > 0 && (
         <p className="text-[#9C8552] text-[11px] mt-1 pt-1 border-t border-[#ECE4D3]">
-          Planifié : <span className="font-mono">{toFixedFr(p.planned, 1)} m</span>
+          Prévu (planning) : <span className="font-mono">{toFixedFr(p.planned, 1)} m</span>
         </p>
       )}
       {typeof p.cumPct === 'number' && (
         <p className="text-[#9C8552] text-[11px] mt-1 pt-1 border-t border-[#ECE4D3]">
-          {targetLabel || "Cumul vers l'objectif"} : <span className="font-mono font-bold text-[#B3A480]">{fmtNum(p.cumPct)}%</span>
+          {targetLabel || "Cumul vers l'objectif"} : <span className="font-mono font-bold text-[#B3A480]">{fmtNum(p.cumPct)} %</span>
         </p>
       )}
     </div>
@@ -88,32 +90,37 @@ export const ProgressCurve: React.FC<ProgressCurveProps> = ({ series, granularit
   const peakIndex = useMemo(() => {
     if (series.length === 0) return -1;
     let idx = 0;
-    let max = series[0].meterage;
-    series.forEach((p, i) => { if (p.meterage > max) { max = p.meterage; idx = i; } });
+    let max = series[0].meterage ?? 0;
+    series.forEach((p, i) => { if ((p.meterage ?? 0) > max) { max = p.meterage ?? 0; idx = i; } });
     return max > 0 ? idx : -1;
   }, [series]);
 
   // Statistiques du mois (mode jour) : total, jours actifs, moyenne par jour actif, meilleur jour
   const dayStats = useMemo(() => {
     if (granularity !== 'day') return null;
-    const total = series.reduce((a, p) => a + p.meterage, 0);
-    const activeDays = series.filter(p => p.meterage > 0).length;
+    const total = series.reduce((a, p) => a + (p.meterage ?? 0), 0);
+    const activeDays = series.filter(p => (p.meterage ?? 0) > 0).length;
     const avgDaily = activeDays > 0 ? total / activeDays : 0;
-    const best = series.reduce((b, p) => (p.meterage > (b?.meterage ?? 0) ? p : b), null as MeterageSeriesPoint | null);
-    return { total, activeDays, avgDaily, best, daysCount: series.length };
+    const best = series.reduce((b, p) => ((p.meterage ?? 0) > (b?.meterage ?? 0) ? p : b), null as MeterageSeriesPoint | null);
+    // Jours écoulés seulement (les jours à venir ne sont pas des jours « sans activité »)
+    const daysCount = series.filter(p => p.meterage !== null).length;
+    return { total, activeDays, avgDaily, best, daysCount };
   }, [series, granularity]);
 
   const data = useMemo(() => {
     if (!target || target <= 0) return series;
     let cum = 0;
     return series.map(p => {
+      if (p.meterage === null) return { ...p, cumPct: null };
       cum += p.meterage;
-      return { ...p, cumPct: Math.min(100, +(cum / target * 100).toFixed(1)) };
+      // Pourcentage réel, jamais plafonné : un dépassement du prévu doit se voir
+      return { ...p, cumPct: +(cum / target * 100).toFixed(1) };
     });
   }, [series, target]);
 
   const renderPeakDot = (props: any) => {
-    const { cx, cy, index } = props;
+    const { cx, cy, index, payload } = props;
+    if (payload?.meterage === null || cx == null || cy == null) return <g key={`dot-${index}`} />;
     if (index === peakIndex) {
       return <path key={`dot-${index}`} d={starPath(cx, cy, 7, 3)} fill="#C9962E" stroke="#fdfcfa" strokeWidth={1} />;
     }
@@ -125,7 +132,7 @@ export const ProgressCurve: React.FC<ProgressCurveProps> = ({ series, granularit
     <ResponsiveContainer width="100%" height={260}>
       <ComposedChart
         data={data}
-        margin={{ top: 10, right: target ? 34 : 10, left: -20, bottom: 0 }}
+        margin={{ top: 10, right: target ? 8 : 10, left: 4, bottom: 0 }}
         onClick={(state: any) => {
           if (onPointClick && state && state.activePayload && state.activePayload[0]) {
             onPointClick(state.activePayload[0].payload);
@@ -140,9 +147,9 @@ export const ProgressCurve: React.FC<ProgressCurveProps> = ({ series, granularit
         </defs>
         <CartesianGrid strokeDasharray="3 3" stroke="#F1EAD6" vertical={false} />
         <XAxis dataKey="label" interval={0} tick={{ fontSize: granularity === 'day' ? 9 : 10, fill: '#B3A480', fontWeight: 700 }} axisLine={{ stroke: '#ECE4D3' }} tickLine={false} />
-        <YAxis yAxisId="left" tick={{ fontSize: 10, fill: '#B3A480', fontWeight: 700 }} axisLine={false} tickLine={false} width={40} tickFormatter={axisTickFr} />
+        <YAxis yAxisId="left" tick={{ fontSize: 10, fill: '#B3A480', fontWeight: 700 }} axisLine={false} tickLine={false} width={52} tickFormatter={axisTickFr} />
         {target ? (
-          <YAxis yAxisId="pct" orientation="right" domain={[0, 100]} tick={{ fontSize: 9, fill: '#B3A480' }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} width={30} />
+          <YAxis yAxisId="pct" orientation="right" domain={[0, (dataMax: number) => Math.max(100, Math.ceil((dataMax || 0) / 10) * 10)]} tick={{ fontSize: 9, fill: '#B3A480' }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} width={44} />
         ) : null}
         <Tooltip content={<CustomTooltip targetLabel={targetLabel} granularity={granularity} avgDaily={dayStats?.avgDaily ?? 0} />} cursor={{ stroke: '#E4D5A8', strokeDasharray: '4 4' }} />
 

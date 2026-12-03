@@ -1,3 +1,4 @@
+import { getFreeWindowHours } from '../lib/operationalDelays';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -39,7 +40,8 @@ export interface UserAccount {
   banReason?: string | null;
 }
 
-export const Configuration: React.FC = () => {
+// `embedded` : affichée comme onglet « Comptes & accès » de la page Administration (sans en-tête ni pleine hauteur propres).
+export const Configuration: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { profile, user: currentUser } = useAuth();
 
   // Rôles : Superadmin = tout ; Direction = comptes, rôles, suspensions (jamais sur un Superadmin).
@@ -127,6 +129,9 @@ export const Configuration: React.FC = () => {
       setLastBlockedIncident(incident);
       audit('INTRUSION_BLOQUEE', `${profile?.name || currentUser?.email || 'Utilisateur'} a tenté une injection (${Array.from(new Set(threats.map(t => t.type))).join(', ')}) dans le champ « ${field} » de la page Configuration.`, { incidentId: incident.id || null });
       triggerToast("Contenu dangereux détecté et bloqué. L'incident a été enregistré et transmis au super-administrateur.", "error");
+    } else {
+      // Alerte identique déjà enregistrée à l'instant : la saisie reste bloquée, on le dit.
+      triggerToast("Contenu dangereux détecté et bloqué. Modifiez le texte avant de réessayer.", "error");
     }
     return true; // bloque toujours la soumission dès qu'une menace est détectée
   };
@@ -179,7 +184,7 @@ export const Configuration: React.FC = () => {
       technique: 'Technique Minière',
       formations: 'Formations',
       espace_dt: 'Espace Directeur Technique',
-      boulonnage: 'Suivi du Boulonnage',
+      boulonnage: 'Travaux annexes',
       mineur_parfait: 'Le Mineur Parfait',
       failed_blasts: 'Volées Ratées',
       '/volées-ratées': 'Volées Ratées',
@@ -479,7 +484,7 @@ export const Configuration: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-white text-slate-800 py-10 px-4 sm:px-6 lg:px-8">
+    <div className={embedded ? 'bg-white text-slate-800 py-2' : 'min-h-screen bg-white text-slate-800 py-10 px-4 sm:px-6 lg:px-8'}>
       {/* Security incident alert — appears when an injection attempt was just blocked */}
       <AnimatePresence>
         {lastBlockedIncident && (
@@ -526,7 +531,8 @@ export const Configuration: React.FC = () => {
       </AnimatePresence>
 
 
-      {/* Main Header */}
+      {/* Main Header (masqué quand la page est un onglet d'Administration) */}
+      {!embedded && (
       <div className="max-w-7xl mx-auto mb-8 text-center">
         <span className="text-[10px] font-black uppercase tracking-widest text-[#b8860b]">
           Administration & Sécurité
@@ -539,6 +545,7 @@ export const Configuration: React.FC = () => {
           Validez les nouveaux comptes, attribuez les rôles et gérez les suspensions d'accès.
         </p>
       </div>
+      )}
 
       <div className="max-w-7xl mx-auto">
             <motion.div
@@ -629,17 +636,17 @@ export const Configuration: React.FC = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-100 font-semibold text-[11px] text-slate-700">
                           {([
-                            ["Saisie terrain (planning, production, rotations, chantiers)", true, true, true, true],
+                            ["Saisie terrain : planning et production (rotations et chantiers : la Direction consulte seulement)", true, true, true, true],
                             ["Tirs ratés : consulter le registre et les rapports (alimentés par la Production)", true, true, true, true],
-                            ["Tirs ratés : supprimer une ancienne déclaration (terrain : libre sous 48 h, ensuite sur demande à la Direction)", '≤ 48 h', '≤ 48 h', 'Valide', true],
-                            ["Registre de production : désceller un registre scellé (terrain : libre sous 48 h après le premier scellement, ensuite sur demande à la Direction)", '≤ 48 h', '≤ 48 h', 'Valide', true],
+                            [`Tirs ratés : supprimer une ancienne déclaration (terrain : libre sous ${getFreeWindowHours()} h, ensuite sur demande à la Direction)`, `≤ ${getFreeWindowHours()} h`, `≤ ${getFreeWindowHours()} h`, 'Valide', true],
+                            [`Registre de production : désceller un registre scellé (terrain : libre sous ${getFreeWindowHours()} h après le premier scellement, ensuite sur demande à la Direction)`, `≤ ${getFreeWindowHours()} h`, `≤ ${getFreeWindowHours()} h`, 'Valide', true],
                             ["Messages : envoyer à un rôle précis", true, true, true, true],
                             ["Messages : diffuser à tous", false, false, true, true],
                             ["Clôturer un mois", true, true, true, true],
-                            ["Approuver : déverrouillage du planning, suppression d'un tir raté > 48 h, descellement d'un registre > 48 h, réouverture d'un mois", false, false, true, true],
+                            [`Approuver : déverrouillage du planning, suppression d'un tir raté > ${getFreeWindowHours()} h, descellement d'un registre > ${getFreeWindowHours()} h, réouverture d'un mois`, false, false, true, true],
                             ["Gérer les comptes, les rôles et les suspensions (la Direction ne touche pas aux comptes Superadmin)", false, false, true, true],
                             ["Espace Directeur Technique et journal d'audit", false, false, true, true],
-                            ["Page Administration", false, false, false, true],
+                            ["Page Administration (la Direction : onglets Comptes & accès et Demandes seulement)", false, false, 'Partiel', true],
                           ] as [string, boolean | string, boolean | string, boolean | string, boolean | string][]).map(([label, ...cells]) => (
                             <tr key={label} className="hover:bg-white/50">
                               <td className="py-2.5 font-bold">{label}</td>
@@ -803,9 +810,9 @@ export const Configuration: React.FC = () => {
                                       setBanningUser(u);
                                       setBanDuration(banState.status !== 'active' ? 'unban' : '24h');
                                     }}
-                                    disabled={isSelf || !hasManagementAccess}
+                                    disabled={isSelf || !hasManagementAccess || (!isSuperAdmin && u.role === 'admin')}
                                     className={`p-2 rounded-xl border transition-all ${
-                                      isSelf || !hasManagementAccess
+                                      isSelf || !hasManagementAccess || (!isSuperAdmin && u.role === 'admin')
                                         ? 'bg-slate-50 border-slate-100 text-slate-300 cursor-not-allowed'
                                         : banState.status !== 'active'
                                           ? 'bg-emerald-50 border-emerald-200 text-emerald-600 hover:bg-emerald-100'
@@ -824,9 +831,9 @@ export const Configuration: React.FC = () => {
                                   {(isSuperAdmin || isDirection) && (
                                     <button
                                       onClick={() => handleDeleteUser(u.id, u.name)}
-                                      disabled={isSelf}
+                                      disabled={isSelf || (!isSuperAdmin && u.role === 'admin')}
                                       className={`p-2 rounded-xl border transition-all ${
-                                        isSelf 
+                                        isSelf || (!isSuperAdmin && u.role === 'admin') 
                                           ? 'bg-slate-50 border-slate-100 text-slate-300 cursor-not-allowed'
                                           : 'bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100'
                                       }`}

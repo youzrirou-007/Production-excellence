@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { Check, BarChart3, Settings, Users, HardHat, AlertTriangle, LogOut, Menu, ChevronsLeft, ChevronsRight, Database, Plus, MapPin, Calendar, RefreshCw, Activity, Wrench, Mail, AlertCircle, CheckCircle2, Crown, Hammer, GraduationCap, FileText, TrendingUp, Mountain } from 'lucide-react';
+import { Check, BarChart3, Users, HardHat, AlertTriangle, LogOut, Menu, ChevronsLeft, ChevronsRight, Database, Plus, MapPin, Calendar, RefreshCw, Activity, Wrench, Mail, AlertCircle, CheckCircle2, Crown, Hammer, GraduationCap, FileText, TrendingUp, Mountain } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSite } from '../contexts/SiteContext';
 import { clsx, type ClassValue } from 'clsx';
@@ -10,10 +10,14 @@ import { doc, collection, collectionGroup, query, where, onSnapshot, updateDoc, 
 import { format } from 'date-fns';
 import { rotationDueMonday } from '../lib/rotation';
 import { applyDueRotation } from '../lib/applyDueRotation';
-import { isAddressee } from '../lib/messageTargeting';
+import { isAddressee, hasRead, emailKeyOf } from '../lib/messageTargeting';
+import { postThreadReply, REPLY_ACTS, replyActOf, type ReplyAct } from '../lib/directives';
 import { startServerClockSync, serverNow, serverIso } from '../lib/serverClock';
 import { getMonthPeriod, monthKeyForDate, type ClosuresMap } from '../lib/closurePeriods';
-import { countPendingMinageGaps, isResolvedStatus } from '../lib/nonRealisation';
+import { countPendingAnnexGaps, countPendingMinageGaps, isResolvedStatus } from '../lib/nonRealisation';
+import { annexTypesOf } from '../lib/operationTypes';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { countPendingPresenceGaps } from '../lib/planPresence';
 import { HeaderNotifications } from './HeaderNotifications';
 import logoImg from '../assets/images/excellence_logo.png';
 import logoTransparent from '../assets/images/hydromines-logo-transparent.webp';
@@ -49,7 +53,7 @@ const NAV_ITEMS: NavItem[] = [
   // DIRECTION
   {
     id: 'espace_dt',
-    label: 'Espace Directeur Technique',
+    label: 'Espace Direction Technique',
     icon: <Crown className="w-5 h-5" />,
     roles: ['admin', 'direction'],
     category: 'direction'
@@ -61,7 +65,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'chantiers', label: 'Chantiers', icon: <MapPin className="w-5 h-5" />, category: 'production' },
   { id: '/volées-ratées', label: 'Volées Ratées', icon: <AlertTriangle className="w-5 h-5" />, category: 'production' },
   { id: 'explications', label: 'Explications', icon: <AlertTriangle className="w-5 h-5" />, category: 'production' },
-  { id: 'boulonnage', label: 'Suivi du Boulonnage', icon: <Hammer className="w-5 h-5" />, category: 'production' },
+  { id: 'boulonnage', label: 'Travaux annexes', icon: <Hammer className="w-5 h-5" />, category: 'production' },
   { id: 'rotation', label: 'Rotation des Postes', icon: <RefreshCw className="w-5 h-5" />, category: 'production' },
   
   // INGÉNIERIE & RÈGLEMENTS
@@ -85,8 +89,8 @@ const NAV_ITEMS: NavItem[] = [
 
   // ADMIN
   { id: 'messages', label: 'Directives & Messages', icon: <Mail className="w-5 h-5" />, category: 'admin' },
-  { id: 'admin', label: 'Administration', icon: <Users className="w-5 h-5" />, roles: ['admin', 'direction', 'responsible', 'secretary'], category: 'admin' },
-  { id: 'configuration', label: 'Configuration', icon: <Settings className="w-5 h-5" />, roles: ['admin', 'direction'], category: 'admin' },
+  { id: 'admin', label: 'Administration', icon: <Users className="w-5 h-5" />, roles: ['admin', 'direction'], category: 'admin' },
+  { id: 'import_smi', label: 'Import SMI', icon: <Database className="w-5 h-5" />, roles: ['admin'], category: 'admin' },
 ];
 
 const prefetchPage = (id: string) => {
@@ -328,7 +332,6 @@ export const Layout: React.FC<{
     // Les 200 plus récentes suffisent pour les alertes non lues (évite de relire des années de directives à chaque connexion).
     const q = query(collection(db, 'system_messages'), orderBy('createdAt', 'desc'), limit(200));
     const unsub = onSnapshot(q, (snapshot) => {
-      const emailKey = user.email?.toLowerCase().trim().replace(/\./g, '_') || '';
       const unreadList: any[] = [];
       
       snapshot.forEach((doc) => {
@@ -336,23 +339,23 @@ export const Layout: React.FC<{
         
         // Même règle de ciblage que la page Messages (src/lib/messageTargeting.ts) : l'expéditeur n'est jamais destinataire.
         const isSenderById = !!(msg.senderId && user.uid && msg.senderId === user.uid);
-        const isNotRead = !msg.reads || (!msg.reads[emailKey] && !msg.reads[user.email?.replace(/\./g, '_') || '']);
 
-        if (!isSenderById && isAddressee(msg, user.email, profile.role) && isNotRead) {
+        if (!isSenderById && isAddressee(msg, user.email, profile.role) && !hasRead(msg, user.email)) {
           unreadList.push(msg);
         }
       });
       
       setUnreadAlerts(unreadList);
       
-      // Auto-open alert if none is active
-      if (unreadList.length > 0) {
-        // Prioritize critical urgency alerts
-        const critical = unreadList.find(m => m.urgency === 'critical');
-        setActiveAlert(critical || unreadList[0]);
-      } else {
-        setActiveAlert(null);
-      }
+      // La directive affichée RESTE affichée tant qu'elle n'est pas lue (sinon une réponse en cours de saisie
+      // pourrait partir sur une autre directive) ; sinon : d'abord les critiques.
+      setActiveAlert((prev: any) => {
+        if (prev) {
+          const fresh = unreadList.find(m => m.id === prev.id);
+          if (fresh) return fresh;
+        }
+        return unreadList.find(m => m.urgency === 'critical') || unreadList[0] || null;
+      });
     }, (err) => {
       console.warn("Unread system messages listener warning:", err);
     });
@@ -360,52 +363,67 @@ export const Layout: React.FC<{
     return () => unsub();
   }, [user, profile]);
 
-  // Handle acknowledging the popup alert
+  // La réponse saisie appartient à UNE directive : elle est vidée quand la directive affichée change.
+  const [alertAct, setAlertAct] = React.useState<ReplyAct | ''>('');
+  const [alertError, setAlertError] = React.useState('');
+  const activeAlertId = activeAlert?.id || '';
+  React.useEffect(() => { setAlertReply(''); setAlertAct(''); setAlertError(''); }, [activeAlertId]);
+
+  // Accusé de lecture depuis la fenêtre d'alerte (même écriture que la page Messages)
   const handleAcknowledgeAlert = async () => {
-    if (!activeAlert) return;
+    if (!activeAlert || !user?.email) return;
     setSubmittingAlertReply(true);
-    
+    setAlertError('');
+    const text = (alertReply.trim() || (alertAct ? replyActOf(alertAct)!.text : '')).trim();
     try {
-      const emailKey = user?.email?.toLowerCase().trim().replace(/\./g, '_') || '';
-      const msgRef = doc(db, 'system_messages', activeAlert.id);
-      const nowMs = serverNow();
-      const nowIso = serverIso();
-      
-      let delaySecs = 0;
-      if (activeAlert.createdAt) {
-        const createdTime = activeAlert.createdAt.seconds 
-          ? new Date(activeAlert.createdAt.seconds * 1000) 
-          : new Date(activeAlert.createdAt);
-        delaySecs = Math.max(0, Math.floor((nowMs - createdTime.getTime()) / 1000));
+      if (text) {
+        await postThreadReply({
+          message: activeAlert,
+          withEmail: user.email,
+          author: { email: user.email, name: profile?.name || user?.displayName || 'Utilisateur', role: profile?.role || 'operator' },
+          text,
+          act: alertAct || undefined,
+          isRecipient: true,
+        });
+        // Une réponse du destinataire fait passer la directive « en cours » (même règle que la page Messages)
+        if ((activeAlert.status || 'active') === 'active') {
+          await updateDoc(doc(db, 'system_messages', activeAlert.id), { status: 'in_progress' }).catch(() => undefined);
+        }
+      } else {
+        const emailKey = emailKeyOf(user.email);
+        const created = activeAlert.createdAt?.seconds ? activeAlert.createdAt.seconds * 1000 : new Date(activeAlert.createdAt || 0).getTime();
+        await updateDoc(doc(db, 'system_messages', activeAlert.id), {
+          [`reads.${emailKey}.userEmail`]: user.email,
+          [`reads.${emailKey}.userName`]: profile?.name || user?.displayName || 'Utilisateur',
+          [`reads.${emailKey}.userRole`]: profile?.role || 'operator',
+          [`reads.${emailKey}.readAt`]: serverIso(),
+          [`reads.${emailKey}.delaySeconds`]: created ? Math.max(0, Math.floor((serverNow() - created) / 1000)) : 0,
+        });
       }
-      
-      const updateData: any = {
-        [`reads.${emailKey}.userEmail`]: user?.email || '',
-        [`reads.${emailKey}.userName`]: profile?.name || user?.displayName || 'Utilisateur',
-        [`reads.${emailKey}.userRole`]: profile?.role || 'operator',
-        [`reads.${emailKey}.readAt`]: nowIso,
-        [`reads.${emailKey}.delaySeconds`]: delaySecs,
-        [`reads.${emailKey}.finalizedAt`]: nowIso
-      };
-      
-      if (alertReply.trim()) {
-        updateData[`reads.${emailKey}.response`] = alertReply.trim();
-      }
-      
-      await updateDoc(msgRef, updateData);
-      
-      // Clear alert states
-      setAlertReply('');
       setActiveAlert(null);
-      setSubmittingAlertReply(false);
     } catch (err) {
+      console.error('Accusé de lecture impossible :', err);
+      setAlertError("L'accusé n'a pas pu être enregistré. Vérifiez la connexion puis réessayez.");
+    } finally {
       setSubmittingAlertReply(false);
-      console.error("Error acknowledging critical alert:", err);
     }
   };
 
   // Dates de clôture (Règle B) : le badge « Explications » compte sur la même période que la page.
   const [closuresForBadge, setClosuresForBadge] = React.useState<ClosuresMap | null>(null);
+  // Types de travaux annexes (Administration) : mêmes identifiants d'écarts que la page Explications
+  const { settings: platformForBadge } = usePlatformSettings();
+  const annexTypesKey = JSON.stringify(annexTypesOf(platformForBadge));
+  // Arriéré : écarts encore à justifier des mois plus anciens (settings/explanation_backlog, par mois calendaire)
+  const [backlogForBadge, setBacklogForBadge] = React.useState<Record<string, number>>({});
+  React.useEffect(() => {
+    if (!user) { setBacklogForBadge({}); return; }
+    const unsub = onSnapshot(doc(db, 'settings', 'explanation_backlog'), (snap) => {
+      const d = snap.exists() ? snap.data() : {};
+      setBacklogForBadge(Object.fromEntries(Object.entries(d).filter(([k, v]) => /^\d{4}-\d{2}$/.test(k) && Number(v) > 0).map(([k, v]) => [k, Number(v)])));
+    }, () => setBacklogForBadge({}));
+    return () => unsub();
+  }, [user]);
   React.useEffect(() => {
     if (!user) {
       setClosuresForBadge(null);
@@ -424,15 +442,29 @@ export const Layout: React.FC<{
     }
     if (!closuresForBadge) return; // clôtures pas encore lues
 
-    // Mois en cours selon la période de CLÔTURE (ex. clôture de septembre = 26/09 → le 28/09 est dans octobre).
+    // Mois en cours ET mois précédent selon la période de CLÔTURE (ex. clôture de septembre = 26/09 → le 28/09 est
+    // dans octobre) ; les mois plus anciens comptent par l'arriéré (settings/explanation_backlog).
     const todayStr = format(new Date(serverNow()), 'yyyy-MM-dd');
-    const { start: startStr, end: endStr } = getMonthPeriod(monthKeyForDate(todayStr, closuresForBadge), closuresForBadge);
+    const curKey = monthKeyForDate(todayStr, closuresForBadge);
+    const [cy, cm] = curKey.split('-').map(Number);
+    const prevKey = `${cm === 1 ? cy - 1 : cy}-${String(cm === 1 ? 12 : cm - 1).padStart(2, '0')}`;
+    const startStr = getMonthPeriod(prevKey, closuresForBadge).start;
+    const endStr = getMonthPeriod(curKey, closuresForBadge).end;
+    const annexTypes: string[] = JSON.parse(annexTypesKey);
+    // Arriéré des mois calendaires entièrement AVANT la fenêtre lue (jamais compté deux fois)
+    const backlogOlder = Object.entries(backlogForBadge).filter(([m]) => `${m}-31` < startStr).reduce((t, [, n]) => t + Number(n), 0);
     
     // Écarts à justifier de la période = volées ratées (V.R) ou à rendement faible des registres scellés,
     // dont l'explication n'est pas encore enregistrée (règle : lib/nonRealisation.ts).
     let monthProductionDocs: any[] = [];
     let resolvedIds: ReadonlySet<string> = new Set<string>();
-    const recompute = () => setUnexplainedCount(countPendingMinageGaps(monthProductionDocs, resolvedIds));
+    // + personnel planifié absent du réalisé sans cause (lib/planPresence.ts)
+    const recompute = () => setUnexplainedCount(
+      countPendingMinageGaps(monthProductionDocs, resolvedIds)
+      + countPendingAnnexGaps(monthProductionDocs, resolvedIds, annexTypes)
+      + countPendingPresenceGaps(monthProductionDocs, resolvedIds)
+      + backlogOlder
+    );
 
     const unsubProduction = onSnapshot(
       query(
@@ -472,20 +504,32 @@ export const Layout: React.FC<{
       unsubProduction();
       unsubExplanations();
     };
-  }, [user, closuresForBadge]);
+  }, [user, closuresForBadge, annexTypesKey, backlogForBadge]);
 
   React.useEffect(() => {
-    if (!user || !profile || profile.role !== 'admin') {
+    if (!user || !profile || (profile.role !== 'admin' && profile.role !== 'direction')) {
       setHasPendingRequests(false);
       return;
     }
+    // Point rouge du menu Administration : demandes du Planning + autres demandes à décider (approval_requests).
+    let planningPending = false;
+    let approvalPending = false;
+    const refresh = () => setHasPendingRequests(planningPending || approvalPending);
     const qReqs = query(collectionGroup(db, 'modification_requests'), where('status', '==', 'pending'));
     const unsub = onSnapshot(qReqs, (snap) => {
-      setHasPendingRequests(!snap.empty);
+      planningPending = !snap.empty;
+      refresh();
     }, (err) => {
       console.warn("Permission logs on collectionGroup modification_requests:", err);
     });
-    return () => unsub();
+    const qApprovals = query(collection(db, 'approval_requests'), where('status', '==', 'pending'));
+    const unsubApprovals = onSnapshot(qApprovals, (snap) => {
+      approvalPending = !snap.empty;
+      refresh();
+    }, (err) => {
+      console.warn('Permission logs on approval_requests:', err);
+    });
+    return () => { unsub(); unsubApprovals(); };
   }, [user, profile]);
   React.useEffect(() => {
     if (!user || !profile || (profile.role !== 'admin' && profile.role !== 'direction')) {
@@ -1309,7 +1353,7 @@ export const Layout: React.FC<{
                   </div>
                 )}
                 {items.map((item) => {
-                  const isActive = activeTab === item.id;
+                  const isActive = activeTab === item.id || (item.id === 'admin' && activeTab === 'configuration');
                   const isEspaceDT = item.id === 'espace_dt';
 
                   return (
@@ -1404,7 +1448,7 @@ export const Layout: React.FC<{
                           <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse absolute right-1.5 top-1.5" />
                         )
                       )}
-                      {item.id === 'configuration' && pendingAccountsCount > 0 && (
+                      {item.id === 'admin' && pendingAccountsCount > 0 && (
                         isOpen ? (
                           <span
                             className="ml-auto bg-red-500 text-white text-[9px] font-extrabold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center animate-pulse"
@@ -1475,11 +1519,11 @@ export const Layout: React.FC<{
               <Menu className="w-5 h-5 text-[#00BFFF]" />
             </button>
             <h2 className="text-xs sm:text-sm font-bold uppercase tracking-[0.1em] sm:tracking-[0.2em] text-[#141414]/60 truncate max-w-[120px] sm:max-w-xs lg:max-w-none">
-              {NAV_ITEMS.find(n => n.id === activeTab)?.label}
+              {NAV_ITEMS.find(n => n.id === (activeTab === 'configuration' ? 'admin' : activeTab))?.label}
             </h2>
           </div>
           <div className="relative z-10 flex items-center gap-2 sm:gap-4 shrink-0">
-            <div className="bg-slate-800 border border-slate-700 text-[#00A0E3] text-[9px] sm:text-[11px] font-black uppercase tracking-wider rounded-lg px-2 py-1 sm:px-3 sm:py-1.5 truncate max-w-[120px] sm:max-w-none">
+            <div className="bg-[#FFFDF6] border border-[#E2C675] text-[#9C7A2B] text-[9px] sm:text-[11px] font-black uppercase tracking-wider rounded-lg px-2 py-1 sm:px-3 sm:py-1.5 truncate max-w-[120px] sm:max-w-none shadow-[0_4px_10px_-8px_rgba(124,90,0,0.6)]">
               <Mountain className="w-3 h-3 inline-block align-[-2px] mr-1" />{siteConfig?.name || 'HYDROMINES - SMI'}
             </div>
 
@@ -1547,70 +1591,61 @@ export const Layout: React.FC<{
       {/* Real-time In-App Notification Modal Overlay (God Level) */}
       <AnimatePresence>
         {activeAlert && (
-          <div className="fixed inset-0 bg-[#141414]/75 backdrop-blur-md flex items-center justify-center z-[9999] p-6">
+          <div className="fixed inset-0 bg-white/70 backdrop-blur-md flex items-center justify-center z-[9999] p-6">
             <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              initial={{ opacity: 0, scale: 0.96, y: 16 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="bg-white max-w-xl w-full rounded-[32px] overflow-hidden border border-[#141414]/10 shadow-2xl flex flex-col relative"
+              exit={{ opacity: 0, scale: 0.96, y: 16 }}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="directive-alert-title"
+              className={`bg-white max-w-xl w-full rounded-[28px] overflow-hidden border shadow-2xl flex flex-col relative ${activeAlert.urgency === 'critical' ? 'border-rose-300' : 'border-[#E2C675]'}`}
             >
-              {/* Alert Header bar */}
-              <div className={`p-6 text-white flex items-center justify-between ${activeAlert.urgency === 'critical' ? 'bg-gradient-to-r from-red-600 to-red-800 animate-pulse' : 'bg-[#141414]'}`}>
+              <div className={`px-6 py-5 flex items-center justify-between border-b ${activeAlert.urgency === 'critical' ? 'bg-rose-50 border-rose-200' : 'bg-gradient-to-r from-[#FFF8E1] to-[#FFFDF6] border-[#E2C675]'}`}>
                 <div className="flex items-center gap-3">
-                  <AlertCircle className="w-6 h-6" />
+                  <span className={`w-10 h-10 rounded-2xl flex items-center justify-center border ${activeAlert.urgency === 'critical' ? 'bg-white border-rose-200 text-rose-600' : 'bg-white border-[#E2C675] text-[#9C7A2B]'}`}><AlertCircle className="w-5 h-5" /></span>
                   <div>
-                    <h3 className="text-xs font-black uppercase tracking-widest text-white/70">Alerte de Direction SMI</h3>
-                    <h4 className="text-sm font-black uppercase tracking-tight">Consigne Technique Obligatoire</h4>
+                    <p className={`text-[10px] font-black uppercase tracking-widest ${activeAlert.urgency === 'critical' ? 'text-rose-700' : 'text-[#9C7A2B]'}`}>Directive à lire{activeAlert.ref ? ` · ${activeAlert.ref}` : ''}</p>
+                    <p className="text-[11px] font-bold text-slate-600">De {activeAlert.senderName}</p>
                   </div>
                 </div>
-                <span className="text-[10px] font-black uppercase tracking-wider bg-white/20 px-2.5 py-1 rounded-md">
-                  {activeAlert.urgency === 'critical' ? 'CRITIQUE' : 'IMPORTANT'}
+                <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full border ${activeAlert.urgency === 'critical' ? 'bg-rose-600 text-white border-rose-600' : activeAlert.urgency === 'medium' ? 'bg-amber-100 text-amber-800 border-amber-200' : 'bg-sky-100 text-sky-800 border-sky-200'}`}>
+                  {activeAlert.urgency === 'critical' ? 'Critique' : activeAlert.urgency === 'medium' ? 'Importante' : activeAlert.urgency === 'low' ? 'Information' : 'Directive'}
                 </span>
               </div>
 
-              {/* Body */}
-              <div className="p-8 flex flex-col gap-6">
-                <div>
-                  <h4 className="text-xs font-bold text-[#141414]/40 uppercase tracking-widest">
-                    Diffusé par {activeAlert.senderName} ({activeAlert.senderEmail})
-                  </h4>
-                  <h3 className="text-xl font-black uppercase tracking-tight text-[#141414] mt-1">
-                    {activeAlert.title}
-                  </h3>
-                </div>
-
-                <div className="bg-[#F5F5F0] p-6 rounded-2xl border border-[#141414]/5 text-sm font-semibold text-[#141414]/80 whitespace-pre-wrap leading-relaxed max-h-[180px] overflow-y-auto">
+              <div className="p-6 flex flex-col gap-4">
+                <h3 id="directive-alert-title" className="text-lg font-black text-slate-900 leading-snug">{activeAlert.title}</h3>
+                <div className="bg-[#FFFDF6] p-4 rounded-2xl border border-[#EBDDB2] text-sm text-slate-700 whitespace-pre-wrap leading-relaxed max-h-[200px] overflow-y-auto">
                   {activeAlert.body}
                 </div>
-
-                {/* Reply section in alert */}
-                <div className="flex flex-col gap-2 relative">
-                  <label className="text-[9px] font-black uppercase tracking-wider text-[#141414]/50">
-                    Saisir une réponse / Accusé de réception technique (Optionnel)
-                  </label>
-                  <input
-                    type="text"
-                    value={alertReply}
-                    onChange={(e) => setAlertReply(e.target.value)}
-                    placeholder="Saisir votre retour d'information pour la Direction..."
-                    className="w-full px-4 py-3 bg-[#F5F5F0] border border-[#141414]/10 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[#00BFFF]"
-                  />
+                <div className="flex flex-wrap gap-2">
+                  {REPLY_ACTS.map(a => (
+                    <button key={a.key} type="button" onClick={() => setAlertAct(alertAct === a.key ? '' : a.key)} aria-pressed={alertAct === a.key}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11px] font-bold cursor-pointer ${alertAct === a.key ? a.cls + ' ring-2 ring-offset-1 ring-[#E2C675]' : 'bg-white border-[#E8DDBE] text-slate-700 hover:bg-[#FFF8E1]'}`}>
+                      <span className={`w-2 h-2 rounded-full ${a.dot}`} /> {a.label}
+                    </button>
+                  ))}
                 </div>
+                <input
+                  type="text"
+                  value={alertReply}
+                  onChange={(e) => setAlertReply(e.target.value)}
+                  placeholder="Votre réponse (facultative)…"
+                  className="w-full px-4 py-3 bg-white border border-[#E8DDBE] rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#b8860b]/30 focus:border-[#b8860b]"
+                />
+                {alertError && <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{alertError}</p>}
               </div>
 
-              {/* Actions Footer */}
-              <div className="p-6 bg-[#F5F5F0]/50 border-t border-[#141414]/5 flex justify-end">
+              <div className="px-6 py-4 bg-[#FFFDF6] border-t border-[#F1E6C6] flex items-center justify-between gap-3">
+                <span className="text-[11px] font-semibold text-slate-500">{unreadAlerts.length > 1 ? `${unreadAlerts.length - 1} autre${unreadAlerts.length > 2 ? 's' : ''} directive${unreadAlerts.length > 2 ? 's' : ''} ensuite` : ''}</span>
                 <button
                   onClick={handleAcknowledgeAlert}
                   disabled={submittingAlertReply}
-                  className="px-8 py-4 bg-[#141414] hover:bg-[#252525] text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 shadow-lg disabled:opacity-40"
+                  className="px-6 py-3 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
                 >
-                  {submittingAlertReply ? (
-                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  )}
-                  Confirmer la bonne lecture
+                  {submittingAlertReply ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  {alertReply.trim() || alertAct ? 'Envoyer et confirmer la lecture' : 'Confirmer la lecture'}
                 </button>
               </div>
             </motion.div>

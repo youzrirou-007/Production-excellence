@@ -1,11 +1,12 @@
 import React, { useState, useMemo, useCallback } from 'react';
+import { chantierSection, sectionLabel, type SectionM2 } from '../lib/operationTypes';
+import { addToBarTotals, type BarTotalsMap } from '../lib/operationTypes';
 import {
   TrendingUp,
   Target,
   PlayCircle,
   AlertTriangle,
-  Compass,
-  Sparkles
+  Compass
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -21,7 +22,7 @@ import {
 import { format, parseISO } from 'date-fns';
 import { countsInYieldAverage } from '../lib/yieldClassification';
 import { YieldByBar } from './YieldByBar';
-import { chartTooltipFormatter, toFixedFr, axisTickFr } from '../lib/formatNumber';
+import { chartTooltipFormatter, toFixedFr, axisTickFr, fmtNum } from '../lib/formatNumber';
 import { findChantierForRow, chantierStartDate, chantierEndDate, rowReal, computeChantierPlanVsReal } from '../lib/chantierProgress';
 import type { AdvanceSettings } from '../lib/plannedMeterage';
 import { docDateOf } from '../lib/wagonsTarget';
@@ -31,7 +32,8 @@ interface Chantier {
   id: string;
   name: string;
   sector: string;
-  galleryType: '9m2' | '12m2';
+  galleryType?: '9m2' | '12m2';
+  section?: SectionM2 | null;
   plannedTotalMeterage: number;
   status: 'ouvert' | 'fermé';
   createdAt?: string;
@@ -77,13 +79,14 @@ interface ChantierAgg {
   r18: number;
   m24: number;
   r24: number;
+  byBar: BarTotalsMap;
   lastActiveDate: string;
   activityHistory: { date: string; meters: number; volume: number }[];
 }
 
 const emptyAgg = (): ChantierAgg => ({
   meters: 0, rounds: 0, anfo: 0, tovex: 0, volume: 0, godets: 0,
-  m18: 0, r18: 0, m24: 0, r24: 0, lastActiveDate: '', activityHistory: []
+  m18: 0, r18: 0, m24: 0, r24: 0, byBar: {}, lastActiveDate: '', activityHistory: []
 });
 
 export const ChantierAnalysisPremium: React.FC<ChantierAnalysisPremiumProps> = ({
@@ -133,10 +136,11 @@ export const ChantierAnalysisPremium: React.FC<ChantierAnalysisPremiumProps> = (
             if (r.bar === '2.4m') {
               s.m24 += r.meters;
               s.r24 += r.rounds;
-            } else {
+            } else if (r.bar === '1.8m') {
               s.m18 += r.meters;
               s.r18 += r.rounds;
             }
+            addToBarTotals(s.byBar, r.bar, r.meters, r.rounds);
           }
           s.anfo += r.anfo;
           s.tovex += r.tovex;
@@ -196,7 +200,8 @@ export const ChantierAnalysisPremium: React.FC<ChantierAnalysisPremiumProps> = (
       const planned = Number(c.plannedTotalMeterage || 0);
       const realized = Number(s.meters || 0);
       const pctRealized = planned > 0 ? (realized / planned) * 100 : 0;
-      const totalExplosives = s.anfo + s.tovex;
+      const totalExplosives = s.anfo; // ANFO seul
+      const totalTovex = s.tovex;
 
       // Retard : prévu vs réalisé sur LES MÊMES jours planifiés (pas de comparaison avec des jours sans planning)
       const plan = planningByChantier[c.id];
@@ -217,7 +222,9 @@ export const ChantierAnalysisPremium: React.FC<ChantierAnalysisPremiumProps> = (
         r18: s.r18,
         m24: s.m24,
         r24: s.r24,
+        byBar: s.byBar,
         totalExplosives,
+        totalTovex,
         deblayageVolume: s.volume,
         lastActiveDate: s.lastActiveDate,
         daysSinceLast,
@@ -297,274 +304,220 @@ export const ChantierAnalysisPremium: React.FC<ChantierAnalysisPremiumProps> = (
     activeSubView === 'cloture' ? chantiersProchesCloture :
     chantiersInactifs;
 
+  const openCount = compiledChantiers.filter(c => c.status === 'ouvert').length;
+  const closedCount = compiledChantiers.filter(c => c.status === 'fermé').length;
+  const VIEWS: { id: 'top' | 'retard' | 'cloture' | 'inactifs'; label: string; count: number; note: string; tone: 'neutral' | 'ok' | 'warn' | 'bad'; icon: React.ReactNode }[] = [
+    { id: 'top', label: 'Chantiers ouverts', count: openCount, note: closedCount > 0 ? `${closedCount} fermé${closedCount > 1 ? 's' : ''}` : 'classés par avancement', tone: 'neutral', icon: <Compass /> },
+    { id: 'retard', label: 'En retard sur le planifié', count: chantiersEnRetard.length, note: 'prévu − réalisé, jours planifiés', tone: chantiersEnRetard.length > 0 ? 'bad' : 'ok', icon: <AlertTriangle /> },
+    { id: 'cloture', label: 'Proches de la clôture', count: chantiersProchesCloture.length, note: '≥ 80 % de l\'objectif total', tone: chantiersProchesCloture.length > 0 ? 'warn' : 'neutral', icon: <Target /> },
+    { id: 'inactifs', label: 'Inactifs', count: chantiersInactifs.length, note: `sans forage depuis ${INACTIVITY_DAYS} jours ou plus`, tone: chantiersInactifs.length > 0 ? 'warn' : 'ok', icon: <PlayCircle /> },
+  ];
+
+  /** Cadran d'avancement vers l'objectif total (anneau d'or ; vert une fois l'objectif atteint). */
+  const ring = (pct: number) => {
+    const r = 30, c = 2 * Math.PI * r;
+    const shown = Math.max(0, Math.min(100, pct));
+    const color = pct >= 100 ? '#1E8E5A' : '#B8860B';
+    return (
+      <svg viewBox="0 0 80 80" className="w-[84px] h-[84px] shrink-0" aria-hidden="true">
+        <circle cx="40" cy="40" r="36" fill="#FFFDF6" stroke="#E9D49A" strokeWidth="1.5" />
+        <circle cx="40" cy="40" r={r} fill="none" stroke="#F1E9D2" strokeWidth="7" />
+        <circle cx="40" cy="40" r={r} fill="none" stroke={color} strokeWidth="7" strokeLinecap="round"
+          strokeDasharray={`${(shown / 100) * c} ${c}`} transform="rotate(-90 40 40)" />
+        <text x="40" y="44" textAnchor="middle" fontSize="15" fontWeight="900" fill="#0E2A38" fontFamily="ui-monospace, Menlo, monospace">{Math.round(pct)}<tspan fontSize="9" fill="#7C6A3E"> %</tspan></text>
+      </svg>
+    );
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Header section with summary */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-50 border border-[#d4af37]/35 p-4.5 rounded-2xl relative overflow-hidden shadow-2xs">
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-        <div className="flex items-center gap-2 mt-1">
-          <Compass className="w-5 h-5 text-[#b8860b]" />
-          <div>
-            <h2 className="text-xs font-black uppercase text-slate-800">Avancement des chantiers</h2>
-            <p className="text-[9px] text-slate-400 font-extrabold uppercase">Métrage, rendement, explosifs et déblayage cumulés depuis l'ouverture • registres scellés</p>
-          </div>
-        </div>
-
-        {/* Mini stats count pill */}
-        <div className="flex gap-2">
-          <span className="text-[9px] font-black uppercase bg-slate-200 text-slate-700 px-2.5 py-1 rounded-lg">
-            Ouverts : {compiledChantiers.filter(c => c.status === 'ouvert').length}
-          </span>
-          <span className="text-[9px] font-black uppercase bg-slate-900 text-slate-200 px-2.5 py-1 rounded-lg">
-            Fermés : {compiledChantiers.filter(c => c.status === 'fermé').length}
-          </span>
-        </div>
-      </div>
-
-      {/* Sub tabs selectors */}
-      <div className="flex flex-wrap gap-1.5 border-b border-gray-100 pb-px">
-        {[
-          { id: 'top', label: 'Classement', icon: <Sparkles className="w-4 h-4" /> },
-          { id: 'retard', label: 'En retard', icon: <AlertTriangle className="w-4 h-4" /> },
-          { id: 'cloture', label: 'Proches clôture', icon: <Target className="w-4 h-4" /> },
-          { id: 'inactifs', label: 'Inactifs', icon: <PlayCircle className="w-4 h-4" /> },
-          { id: 'evolution', label: 'Évolution', icon: <TrendingUp className="w-4 h-4" /> }
-        ].map(tb => (
+      {/* Quatre cartes = quatre vues : un clic filtre la liste */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {VIEWS.map(v => (
           <button
-            key={tb.id}
-            onClick={() => setActiveSubView(tb.id as any)}
-            className={`flex items-center gap-1.5 px-3.5 py-2.5 border-b-2 font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer ${
-              activeSubView === tb.id
-                ? 'border-[#b8860b] text-[#b8860b] bg-amber-50/10'
-                : 'border-transparent text-slate-400 hover:text-slate-600'
-            }`}
+            key={v.id}
+            type="button"
+            onClick={() => setActiveSubView(v.id)}
+            aria-pressed={activeSubView === v.id}
+            className={`kpi-card ${v.tone !== 'neutral' ? `kpi-card--${v.tone}` : ''}`}
           >
-            {tb.icon}
-            {tb.label}
+            <div className="min-w-0">
+              <span className="kpi-card__label">{v.label}</span>
+              <span className="kpi-card__value">{v.count}</span>
+              <span className="kpi-card__note">{v.note}</span>
+            </div>
+            <div className="kpi-card__icon" aria-hidden="true">{v.icon}</div>
           </button>
         ))}
       </div>
 
-      {/* Content pane */}
-      <div className="bg-white border border-[#d4af37]/35 rounded-2xl p-5 relative overflow-hidden shadow-2xs">
-        <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[12px] font-bold text-slate-600">
+          {activeSubView === 'top' && 'Chantiers ouverts, du plus avancé au moins avancé (objectif total du chantier).'}
+          {activeSubView === 'retard' && 'Chantiers en retard sur le planifié : prévu − réalisé sur les mêmes jours planifiés, classés par retard.'}
+          {activeSubView === 'cloture' && 'Chantiers à 80 % ou plus de leur objectif total : à préparer pour la clôture.'}
+          {activeSubView === 'inactifs' && `Chantiers sans production depuis ${INACTIVITY_DAYS} jours ou plus (référence : dernier registre scellé).`}
+          {activeSubView === 'evolution' && 'Évolution jour par jour d\'un chantier : avancement cumulé et déblayage.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => setActiveSubView(activeSubView === 'evolution' ? 'top' : 'evolution')}
+          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-[10px] font-black uppercase tracking-wider cursor-pointer ${
+            activeSubView === 'evolution' ? 'dt-tab--on border-[#D9B45A] text-[#6B4E00]' : 'bg-white border-[#E8E4DA] text-slate-600 hover:border-[#D9B45A]'
+          }`}
+        >
+          <TrendingUp className="w-3.5 h-3.5" /> {activeSubView === 'evolution' ? 'Retour aux chantiers' : 'Évolution d\'un chantier'}
+        </button>
+      </div>
 
-        {/* VUES LISTE : classement, retard, proches clôture, inactifs */}
-        {activeSubView !== 'evolution' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <h3 className="text-xs font-black uppercase text-slate-800">
-                {activeSubView === 'top' && 'Chantiers ouverts classés par taux d\'avancement'}
-                {activeSubView === 'retard' && 'Chantiers en retard sur le planning'}
-                {activeSubView === 'cloture' && 'Chantiers à 80 % ou plus de leur objectif total (vigilance clôture)'}
-                {activeSubView === 'inactifs' && `Chantiers sans production depuis ${INACTIVITY_DAYS} jours ou plus`}
-              </h3>
-              <span className="text-[8.5px] font-black uppercase bg-slate-100 px-2 py-0.5 rounded text-slate-500">
-                {activeSubView === 'top' && 'Ordre décroissant d\'avancement'}
-                {activeSubView === 'retard' && 'Prévu − réalisé, sur les jours planifiés • classés par déficit'}
-                {activeSubView === 'cloture' && 'Seuil : ≥ 80 % du métrage total prévu'}
-                {activeSubView === 'inactifs' && 'Référence : dernier registre scellé'}
-              </span>
-            </div>
-
-            <div className="overflow-x-auto border border-slate-100 rounded-xl">
-              <table className="w-full text-left border-collapse text-[10.5px]">
-                <thead>
-                  <tr className="bg-slate-900 text-white uppercase text-[8.5px] font-bold">
-                    <th className="p-3">Chantier</th>
-                    <th className="p-3">Secteur</th>
-                    <th className="p-3 text-center">Gabarit</th>
-                    <th className="p-3 text-center">Objectif total</th>
-                    <th className="p-3 text-center">Avancement cumulé</th>
-                    <th className="p-3 text-center">Progression</th>
-                    <th className="p-3 text-center">Rendement moyen</th>
-                    <th className="p-3 text-center">Explosifs consommés</th>
-                    <th className="p-3 text-center">Volume déblayé</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {activeList.map(c => {
-                    // Progression vers l'objectif TOTAL (pas un écart au plan) : pas de jugement rouge/orange, vert une fois l'objectif atteint
-                    const progressColor = c.percentageCompleted >= 100 ? 'bg-emerald-500' : 'bg-sky-500';
-                    const period = periodText(c);
-                    return (
-                      <tr key={c.id} className="hover:bg-slate-50/50">
-                        <td className="p-3">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-black text-slate-800 uppercase block">{c.name}</span>
-                            {c.isLagging && (
-                              <span className="text-[7.5px] font-black bg-rose-50 text-rose-700 px-1 py-0.2 rounded border border-rose-100 uppercase">En retard (-{toFixedFr(c.periodDeficit, 1)} m)</span>
-                            )}
-                            {c.status === 'ouvert' && c.plannedTotalMeterage > 0 && c.percentageCompleted >= 100 && (
-                              <span className="text-[7.5px] font-black bg-emerald-50 text-emerald-700 px-1 py-0.2 rounded border border-emerald-100 uppercase">Objectif atteint — à clôturer</span>
-                            )}
-                          </div>
-                          {period && (
-                            <span className="text-[8.5px] font-bold text-slate-400 block">{period}</span>
-                          )}
-                          {activeSubView === 'retard' && (
-                            <span className="text-[8.5px] font-bold text-slate-500 block">
-                              Prévu {toFixedFr(c.plannedPeriodMeters, 1)} m • réalisé {toFixedFr(c.realizedOnPlannedDays, 1)} m (jours planifiés)
-                            </span>
-                          )}
-                          {activeSubView === 'inactifs' && (
-                            <span className="text-[8.5px] font-bold text-slate-500 block">
-                              {c.lastActiveDate
-                                ? `Dernière production le ${dateFr(c.lastActiveDate)} (${c.daysSinceLast} j avant le dernier registre)`
-                                : 'Aucune production enregistrée'}
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3 uppercase font-bold text-slate-500 text-[9px]">
-                          {c.sector}
-                        </td>
-                        <td className="p-3 text-center font-mono font-bold text-slate-600">
-                          {GALLERY_LABELS[c.galleryType] || '—'}
-                        </td>
-                        <td className="p-3 text-center font-mono font-bold text-slate-700">
-                          {toFixedFr(c.plannedTotalMeterage, 1)} m
-                        </td>
-                        <td className="p-3 text-center font-mono font-black text-slate-900">
-                          {toFixedFr(c.realizedMeterage, 1)} m
-                        </td>
-                        <td className="p-3">
-                          <div className="flex items-center gap-2 justify-center">
-                            <div className="w-14 bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                              <div className={`h-full ${progressColor}`} style={{ width: `${Math.min(100, c.percentageCompleted)}%` }} />
-                            </div>
-                            <span className="font-mono font-bold text-slate-700 w-9 text-right text-[10px]">
-                              {c.percentageCompleted.toFixed(0)}%
-                            </span>
-                          </div>
-                        </td>
-                        <td className="p-3 text-center">
-                          <YieldByBar meterage18={c.m18} rounds18={c.r18} meterage24={c.m24} rounds24={c.r24} size="sm" showCount={false} />
-                        </td>
-                        <td className="p-3 text-center font-mono text-slate-500">
-                          {c.totalExplosives > 0 ? `${c.totalExplosives.toFixed(0)} kg` : '-'}
-                        </td>
-                        <td className="p-3 text-center font-mono font-bold text-sky-600">
-                          {c.deblayageVolume > 0 ? `${toFixedFr(c.deblayageVolume, 1)} m³` : '-'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {activeList.length === 0 && (
-                    <tr>
-                      <td colSpan={9} className="p-8 text-center text-slate-400 uppercase font-black text-[9.5px]">
-                        Aucun chantier ne correspond aux critères de cette vue.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+      {/* VUES LISTE : une carte par chantier */}
+      {activeSubView !== 'evolution' && (
+        activeList.length === 0 ? (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-6 text-center text-[12px] font-bold text-emerald-800">
+            Aucun chantier dans cette vue.
           </div>
-        )}
-
-        {/* VUE ÉVOLUTION CHRONOLOGIQUE D'UN CHANTIER */}
-        {activeSubView === 'evolution' && (
-          <div className="space-y-6">
-            {/* Top selector row */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100">
-              <div className="flex flex-col gap-1">
-                <span className="text-[8px] font-black text-slate-400 uppercase">Chantier à analyser :</span>
-                <select
-                  value={activeEvoChantier?.id || ''}
-                  onChange={e => setSelectedChantierId(e.target.value)}
-                  className="bg-white border border-slate-200 text-xs font-black uppercase px-3 py-1.5 rounded-lg focus:border-[#b8860b] focus:outline-none"
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {activeList.map(c => {
+              const period = periodText(c);
+              const reached = c.status === 'ouvert' && c.plannedTotalMeterage > 0 && c.percentageCompleted >= 100;
+              const idle = c.status === 'ouvert' && (!c.lastActiveDate || (c.daysSinceLast !== null && c.daysSinceLast >= INACTIVITY_DAYS));
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => { setSelectedChantierId(c.id); setActiveSubView('evolution'); }}
+                  title="Voir l'évolution de ce chantier"
+                  className="text-left rounded-2xl border border-[#E8E4DA] bg-[#FFFEFA] p-4 shadow-[-9px_11px_22px_-14px_rgba(74,58,22,.30)] hover:border-[#D9B45A] transition-colors cursor-pointer flex flex-col gap-3"
                 >
-                  {compiledChantiers.map(c => {
-                    const st = chantierStartDate(c);
-                    return (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.sector}{st ? ` • depuis le ${dateFr(st)}` : ''}{c.status === 'fermé' ? ' • fermé' : ''})
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-black uppercase text-[#0E2A38] truncate">{c.name}</p>
+                      <p className="text-[10.5px] font-bold text-slate-500">
+                        {c.sector} · {sectionLabel(chantierSection(c))}{period ? ` · ${period.toLowerCase()}` : ''}
+                      </p>
+                    </div>
+                    {ring(c.percentageCompleted)}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 min-h-[22px]">
+                    {c.isLagging && (
+                      <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[10px] font-black text-rose-700">Retard sur le planifié : −{fmtNum(c.periodDeficit, 1)} m</span>
+                    )}
+                    {reached && (
+                      <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-black text-emerald-700">Objectif total dépassé — à clôturer</span>
+                    )}
+                    {idle && (
+                      <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-black text-amber-700">
+                        {c.lastActiveDate ? `Sans forage depuis ${c.daysSinceLast} j` : 'Aucune production'}
+                      </span>
+                    )}
+                    {!c.isLagging && !reached && !idle && (
+                      <span className="inline-flex rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[10px] font-black text-slate-500">
+                        {c.plannedPeriodMeters > 0 ? 'Dans le rythme du planifié' : 'Aucun forage planifié'}
+                      </span>
+                    )}
+                  </div>
+                  <dl className="divide-y divide-[#EFE6CC] text-[11.5px]">
+                    <div className="flex justify-between py-1.5"><dt className="font-bold text-slate-500">Foré</dt><dd className="font-mono font-black text-[#0E2A38]">{fmtNum(c.realizedMeterage, 1)} m <span className="text-slate-400 font-bold">/ {fmtNum(c.plannedTotalMeterage, 1)}</span></dd></div>
+                    {activeSubView === 'retard' && (
+                      <div className="flex justify-between py-1.5"><dt className="font-bold text-slate-500">Jours planifiés</dt><dd className="font-mono font-bold text-slate-700">{toFixedFr(c.realizedOnPlannedDays, 1)} m sur {toFixedFr(c.plannedPeriodMeters, 1)} m</dd></div>
+                    )}
+                    <div className="flex justify-between items-center py-1.5"><dt className="font-bold text-slate-500">Rendement</dt><dd><YieldByBar byBar={c.byBar} meterage18={c.m18} rounds18={c.r18} meterage24={c.m24} rounds24={c.r24} size="sm" showCount={false} layout="row" /></dd></div>
+                    <div className="flex justify-between py-1.5"><dt className="font-bold text-slate-500">ANFO</dt><dd className="font-mono font-bold text-slate-700">{c.totalExplosives > 0 ? `${fmtNum(c.totalExplosives, 0)} kg` : '—'}</dd></div>
+                    <div className="flex justify-between py-1.5"><dt className="font-bold text-slate-500">Tovex</dt><dd className="font-mono font-bold text-slate-700">{c.totalTovex > 0 ? `${fmtNum(c.totalTovex, 1)} kg` : '—'}</dd></div>
+                    <div className="flex justify-between py-1.5"><dt className="font-bold text-slate-500">Déblayé</dt><dd className="font-mono font-bold text-slate-700">{c.deblayageVolume > 0 ? `${fmtNum(c.deblayageVolume, 1)} m³` : '—'}</dd></div>
+                  </dl>
+                </button>
+              );
+            })}
+          </div>
+        )
+      )}
 
-              {/* Status info block */}
-              {activeEvoChantier && (
-                <div className="flex gap-4 text-xs font-mono">
-                  <div className="text-left">
-                    <span className="text-[8px] text-slate-400 uppercase font-bold block">Statut</span>
-                    <span className={`text-[10px] uppercase font-black px-2 py-0.5 rounded border ${
-                      activeEvoChantier.status === 'ouvert' ? 'bg-emerald-50 text-emerald-800 border-emerald-100' : 'bg-red-50 text-red-800 border-red-100'
-                    }`}>
-                      {activeEvoChantier.status}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[8px] text-slate-400 uppercase font-bold block">Réalisé</span>
-                    <span className="text-[10px] font-black text-slate-800">{toFixedFr(activeEvoChantier.realizedMeterage, 1)} m / {toFixedFr(activeEvoChantier.plannedTotalMeterage, 1)} m</span>
-                  </div>
+      {/* VUE ÉVOLUTION D'UN CHANTIER */}
+      {activeSubView === 'evolution' && (
+        <div className="space-y-4">
+          <div className="kpi-card flex-col sm:flex-row !items-start sm:!items-center gap-4">
+            <label className="flex flex-col gap-1 min-w-0">
+              <span className="kpi-card__label">Chantier à analyser</span>
+              <select
+                value={activeEvoChantier?.id || ''}
+                onChange={e => setSelectedChantierId(e.target.value)}
+                className="bg-white border border-[#E2C675] text-[12px] font-black uppercase text-[#0E2A38] px-3 py-1.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D9B45A]/40 cursor-pointer"
+              >
+                {compiledChantiers.map(c => {
+                  const st = chantierStartDate(c);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.sector}{st ? ` • depuis le ${dateFr(st)}` : ''}{c.status === 'fermé' ? ' • fermé' : ''})
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+            {activeEvoChantier && (
+              <div className="flex items-center gap-4">
+                <div>
+                  <span className="kpi-card__label">Statut</span>
+                  <span className={`inline-flex mt-1 rounded-full border px-2.5 py-0.5 text-[10px] font-black ${activeEvoChantier.status === 'ouvert' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+                    {activeEvoChantier.status === 'ouvert' ? 'Ouvert' : 'Fermé'}
+                  </span>
                 </div>
-              )}
-            </div>
-
-            {/* Active details graphs */}
-            {activeEvoChantier && activeEvoChantier.chartData.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-
-                {/* Avancement cumulé */}
-                <div className="border border-[#d4af37]/35 rounded-xl p-4.5 bg-white space-y-3 relative overflow-hidden">
-                  <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                  <div className="flex justify-between items-center mt-1">
-                    <h4 className="text-[11px] font-black uppercase text-slate-800">Avancement cumulé (m)</h4>
-                    <span className="text-[9px] font-black text-[#b8860b]">{toFixedFr(activeEvoChantier.percentageCompleted, 1)}% de l'objectif</span>
-                  </div>
-                  <div className="h-64 font-mono text-[9px]">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={activeEvoChantier.chartData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                        <defs>
-                          <linearGradient id="colorEvoMet" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#b8860b" stopOpacity={0.2}/>
-                            <stop offset="95%" stopColor="#b8860b" stopOpacity={0}/>
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                        <XAxis dataKey="date" stroke="#94a3b8" />
-                        <YAxis tickFormatter={axisTickFr} stroke="#94a3b8" unit="m" />
-                        <Tooltip formatter={chartTooltipFormatter} />
-                        <Area name="Avancement cumulé" type="monotone" dataKey="cumulativeMeters" stroke="#b8860b" strokeWidth={2.5} fill="url(#colorEvoMet)" />
-                        <Area name="Avancement du jour" type="monotone" dataKey="meters" stroke="#cbd5e1" strokeWidth={1} fill="none" />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
+                <div>
+                  <span className="kpi-card__label">Foré</span>
+                  <span className="block mt-1 font-mono text-[12px] font-black text-[#0E2A38]">{toFixedFr(activeEvoChantier.realizedMeterage, 1)} m / {toFixedFr(activeEvoChantier.plannedTotalMeterage, 1)} m</span>
                 </div>
-
-                {/* Volumes déblayés par jour */}
-                <div className="border border-[#d4af37]/35 rounded-xl p-4.5 bg-white space-y-3 relative overflow-hidden">
-                  <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-                  <div className="flex justify-between items-center mt-1">
-                    <h4 className="text-[11px] font-black uppercase text-slate-800">Déblayage LHD par jour (m³)</h4>
-                    <span className="text-[9px] font-black text-sky-600">{toFixedFr(activeEvoChantier.deblayageVolume, 1)} m³ cumulés</span>
-                  </div>
-                  <div className="h-64 font-mono text-[9px]">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={activeEvoChantier.chartData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                        <XAxis dataKey="date" stroke="#94a3b8" />
-                        <YAxis tickFormatter={axisTickFr} stroke="#94a3b8" unit="m³" />
-                        <Tooltip formatter={chartTooltipFormatter} />
-                        <Bar name="Volume déblayé" dataKey="volume" fill="#0ea5e9" radius={[2, 2, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-              </div>
-            ) : (
-              <div className="text-center py-12 text-slate-400 bg-slate-50 border border-slate-100 rounded-xl uppercase font-black text-[9.5px]">
-                Aucune production enregistrée pour ce chantier dans les registres scellés.
               </div>
             )}
           </div>
-        )}
 
-      </div>
+          {activeEvoChantier && activeEvoChantier.chartData.length > 0 ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-2xl border border-[#E8E4DA] bg-white p-4">
+                <h4 className="text-center text-[12px] font-black uppercase tracking-wider text-[#0E2A38]">Avancement cumulé</h4>
+                <p className="text-center text-[10.5px] font-semibold text-slate-500 mb-2">{toFixedFr(activeEvoChantier.percentageCompleted, 1)} % de l'objectif total</p>
+                <div className="h-60 font-mono text-[9px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={activeEvoChantier.chartData} margin={{ top: 10, right: 10, left: -22, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="colorEvoMet" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#B8860B" stopOpacity={0.28} />
+                          <stop offset="95%" stopColor="#B8860B" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1E9D2" />
+                      <XAxis dataKey="date" stroke="#94a3b8" />
+                      <YAxis tickFormatter={axisTickFr} stroke="#94a3b8" unit=" m" />
+                      <Tooltip formatter={chartTooltipFormatter} contentStyle={{ background: '#FFFDF6', border: '1px solid #E2C675', borderRadius: '10px', color: '#0E2A38', fontSize: '11px' }} />
+                      <Area name="Avancement cumulé" type="monotone" dataKey="cumulativeMeters" stroke="#B8860B" strokeWidth={2.5} fill="url(#colorEvoMet)" />
+                      <Area name="Avancement du jour" type="monotone" dataKey="meters" stroke="#94a3b8" strokeWidth={1} fill="none" />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+              <div className="rounded-2xl border border-[#E8E4DA] bg-white p-4">
+                <h4 className="text-center text-[12px] font-black uppercase tracking-wider text-[#0E2A38]">Déblayage par jour</h4>
+                <p className="text-center text-[10.5px] font-semibold text-slate-500 mb-2">{fmtNum(activeEvoChantier.deblayageVolume, 1)} m³ cumulés</p>
+                <div className="h-60 font-mono text-[9px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={activeEvoChantier.chartData} margin={{ top: 10, right: 10, left: -22, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1E9D2" />
+                      <XAxis dataKey="date" stroke="#94a3b8" />
+                      <YAxis tickFormatter={axisTickFr} stroke="#94a3b8" unit=" m³" />
+                      <Tooltip formatter={chartTooltipFormatter} contentStyle={{ background: '#FFFDF6', border: '1px solid #E2C675', borderRadius: '10px', color: '#0E2A38', fontSize: '11px' }} />
+                      <Bar name="Volume déblayé" dataKey="volume" fill="#0E2A38" radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[#E8E4DA] bg-[#FFFEFA] py-10 text-center text-[12px] font-bold text-slate-500">
+              Aucune production enregistrée pour ce chantier dans les registres scellés.
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

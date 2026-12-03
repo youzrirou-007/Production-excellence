@@ -65,14 +65,13 @@ export const SmartAlertsCenter: React.FC<SmartAlertsCenterProps> = ({
   return (
     <div className="space-y-6 animate-fade-in text-slate-800">
       {/* Filters bar */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-900 text-white p-5 rounded-2xl border border-[#d4af37]/35 relative overflow-hidden">
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-        <div className="flex items-center gap-3 mt-1">
-          <ShieldAlert className="w-8 h-8 text-rose-500 animate-pulse shrink-0" />
+      <div className="kpi-card flex-col sm:flex-row !items-start sm:!items-center gap-4">
+        <div className="flex items-center gap-3">
+          <span className="kpi-card__icon kpi-card--bad" aria-hidden="true"><ShieldAlert className="text-rose-600" /></span>
           <div>
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-300">Centre d'Alertes</h3>
-            <span className="text-sm font-black text-white block mt-0.5">{statsCount.total} alerte{statsCount.total > 1 ? 's' : ''} détectée{statsCount.total > 1 ? 's' : ''}</span>
-            {scopeLabel && <span className="text-[9px] font-bold uppercase text-slate-400 block mt-0.5">{scopeLabel}</span>}
+            <span className="kpi-card__label">Centre d'alertes</span>
+            <span className="text-[15px] font-black text-[#0E2A38] block mt-0.5">{statsCount.total} alerte{statsCount.total > 1 ? 's' : ''} détectée{statsCount.total > 1 ? 's' : ''}</span>
+            {scopeLabel && <span className="text-[10px] font-bold text-slate-500 block mt-0.5">{scopeLabel}</span>}
           </div>
         </div>
 
@@ -83,7 +82,7 @@ export const SmartAlertsCenter: React.FC<SmartAlertsCenterProps> = ({
           <button
             onClick={() => setSeverityFilter('all')}
             className={`px-3 py-1.5 rounded-lg text-[9.5px] font-black uppercase transition-all cursor-pointer ${
-              severityFilter === 'all' ? 'bg-white text-slate-900 font-extrabold' : 'bg-slate-800 text-slate-400 hover:text-white'
+              severityFilter === 'all' ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white font-extrabold' : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
             }`}
           >
             Tous ({statsCount.total})
@@ -91,16 +90,16 @@ export const SmartAlertsCenter: React.FC<SmartAlertsCenterProps> = ({
           <button
             onClick={() => setSeverityFilter('red')}
             className={`px-3 py-1.5 rounded-lg text-[9.5px] font-black uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
-              severityFilter === 'red' ? 'bg-rose-600 text-white' : 'bg-slate-800 text-rose-400 hover:bg-slate-700/60'
+              severityFilter === 'red' ? 'bg-rose-600 text-white' : 'bg-white border border-rose-200 text-rose-700 hover:bg-rose-50'
             }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping" />
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
             Critique ({statsCount.red})
           </button>
           <button
             onClick={() => setSeverityFilter('amber')}
             className={`px-3 py-1.5 rounded-lg text-[9.5px] font-black uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
-              severityFilter === 'amber' ? 'bg-amber-500 text-slate-900' : 'bg-slate-800 text-amber-400 hover:bg-slate-700/60'
+              severityFilter === 'amber' ? 'bg-amber-500 text-slate-900' : 'bg-white border border-amber-200 text-amber-700 hover:bg-amber-50'
             }`}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
@@ -109,7 +108,7 @@ export const SmartAlertsCenter: React.FC<SmartAlertsCenterProps> = ({
           <button
             onClick={() => setSeverityFilter('blue')}
             className={`px-3 py-1.5 rounded-lg text-[9.5px] font-black uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
-              severityFilter === 'blue' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-sky-400 hover:bg-slate-700/60'
+              severityFilter === 'blue' ? 'bg-sky-600 text-white' : 'bg-white border border-sky-200 text-sky-700 hover:bg-sky-50'
             }`}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
@@ -122,16 +121,15 @@ export const SmartAlertsCenter: React.FC<SmartAlertsCenterProps> = ({
       <div className="grid grid-cols-1 gap-4">
         {filteredAlerts.map(alert => {
           const typeStyle = 
-            alert.type === 'red' ? { bg: 'bg-rose-50/50 border-rose-200/60', text: 'text-rose-900', icon: <AlertOctagon className="w-5 h-5 text-rose-600" /> } :
-            alert.type === 'amber' ? { bg: 'bg-amber-50/50 border-amber-200/60', text: 'text-amber-950', icon: <AlertTriangle className="w-5 h-5 text-amber-600" /> } :
-            { bg: 'bg-sky-50/50 border-sky-200/60', text: 'text-sky-950', icon: <Info className="w-5 h-5 text-sky-600" /> };
+            alert.type === 'red' ? { bg: 'border-rose-200', text: 'text-rose-900', icon: <AlertOctagon className="w-5 h-5 text-rose-600" /> } :
+            alert.type === 'amber' ? { bg: 'border-amber-200', text: 'text-amber-950', icon: <AlertTriangle className="w-5 h-5 text-amber-600" /> } :
+            { bg: 'border-sky-200', text: 'text-sky-950', icon: <Info className="w-5 h-5 text-sky-600" /> };
 
           return (
             <div 
               key={alert.id} 
-              className={`flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border border-[#d4af37]/35 p-4.5 rounded-xl transition-all hover:translate-x-1 relative overflow-hidden ${typeStyle.bg} ${typeStyle.text}`}
+              className={`flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border p-4 rounded-2xl bg-white relative overflow-hidden ${typeStyle.bg} ${typeStyle.text}`}
             >
-              <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
               <div className="flex items-start gap-3 mt-1">
                 <div className="mt-0.5 shrink-0">{typeStyle.icon}</div>
                 <div>
@@ -151,7 +149,7 @@ export const SmartAlertsCenter: React.FC<SmartAlertsCenterProps> = ({
                 </div>
                 {alert.deviation && (
                   <div>
-                    <span className="text-[8.5px] font-black bg-slate-900 text-white px-2 py-0.5 rounded-md">
+                    <span className="text-[9px] font-black bg-white border border-current/30 px-2 py-0.5 rounded-md">
                       {alert.deviation}
                     </span>
                   </div>

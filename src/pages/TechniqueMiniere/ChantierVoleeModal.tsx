@@ -1,30 +1,29 @@
-import React from 'react';
-import { 
-  X, 
-  Calendar, 
-  Clock, 
-  Target, 
-  Flame, 
-  TrendingUp, 
-  CheckCircle, 
-  AlertTriangle,
-  Layers, 
-  User, 
-  ShieldCheck,
-  Zap
-} from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { chantierSection, sectionLabel, type SectionM2 } from '../../lib/operationTypes';
+import { X, Calendar, Clock, Target, Flame, TrendingUp, CheckCircle, AlertTriangle, ShieldCheck, Zap, MapPin } from 'lucide-react';
 import { YieldByBar } from '../../components/YieldByBar';
+import { fmtNum, fmtKg, fmtTovexKg, toFixedFr } from '../../lib/formatNumber';
+import { barLabelOf } from '../../lib/yieldClassification';
+import type { AdvanceType, BarTotalsMap, BarType, TypeTotals } from '../../lib/operationTypes';
+import { barsIn, typesIn } from '../../lib/operationTypes';
 
 export interface VoleeRecord {
   id: string;
   date: string;
   shift: string;
-  barType: '1.8m' | '2.4m';
+  /** Barre de la volée (`null` si non saisie : jamais devinée). */
+  barType: BarType | null;
+  /** Type d'avancement de la ligne. */
+  advanceType?: AdvanceType;
   realMeterage: number;
   realRounds: number;
+  /** Noms tels que saisis dans le registre (vides si non renseignés — jamais de nom inventé). */
   minerName: string;
+  minerMatricule?: string;
+  assistantName?: string;
   chiefName: string;
   anfo: number;
+  /** TOVEX en kg (cartouche = 0,1 kg), comme dans le registre. */
   tovex: number;
   amorces: number;
   remarks?: string;
@@ -40,11 +39,16 @@ interface ChantierVoleeStats {
   rounds24m: number;
   meterage18m: number;
   meterage24m: number;
+  /** Volées réalisées avec des mètres, par barre (toutes barres) et par type d'avancement. */
+  byBar?: BarTotalsMap;
+  byType?: TypeTotals;
   totalMeterage: number;
   totalAnfo: number;
   totalTovex: number;
   totalAmorces: number;
-  estimatedRoundsLeft: number;
+  /** null : aucune volée réalisée, donc pas d'estimation possible. */
+  estimatedRoundsLeft: number | null;
+  failedRounds?: number;
 }
 
 interface ChantierVoleeModalProps {
@@ -54,255 +58,252 @@ interface ChantierVoleeModalProps {
     id: string;
     name: string;
     sector: string;
-    galleryType: '9m2' | '12m2';
+    galleryType?: '9m2' | '12m2';
+    section?: SectionM2 | null;
     plannedTotalMeterage: number;
     status: string;
   };
   stats: ChantierVoleeStats;
   records: VoleeRecord[];
+  /** Libellé affiché (ex. « 1143 (cycle 2) »). */
+  label?: string;
+  /** Jour à mettre en évidence (clic sur le ruban de galerie) : le journal s'ouvre dessus. */
+  focusDate?: string | null;
 }
 
-export const ChantierVoleeModal: React.FC<ChantierVoleeModalProps> = ({
-  isOpen,
-  onClose,
-  chantier,
-  stats,
-  records
-}) => {
+const fmtDate = (d: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || '');
+  if (!m) return d;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12)).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+};
+
+export const ChantierVoleeModal: React.FC<ChantierVoleeModalProps> = ({ isOpen, onClose, chantier, stats, records, label, focusDate }) => {
+  const tableRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isOpen || !focusDate || !tableRef.current) return;
+    const row = tableRef.current.querySelector(`[data-date="${focusDate}"]`) as HTMLElement | null;
+    if (row) tableRef.current.scrollTop = Math.max(0, row.offsetTop - 48);
+  }, [isOpen, focusDate]);
   if (!isOpen) return null;
 
-  const progressPercent = Math.min((stats.totalMeterage / chantier.plannedTotalMeterage) * 100, 100) || 0;
+  const planned = Number(chantier.plannedTotalMeterage) || 0;
+  // Pourcentage réel (jamais plafonné : un dépassement d'objectif doit se voir)
+  const progressPercent = planned > 0 ? (stats.totalMeterage / planned) * 100 : null;
+  const remaining = Math.max(0, planned - stats.totalMeterage);
+  const sector = chantier.sector === 'Bure Imiter Est' ? 'Imiter Est' : chantier.sector;
+  const shotLines = records.filter(r => r.realRounds > 0 || r.isRatee).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-md overflow-y-auto">
-      <div 
-        className="bg-white border border-slate-200 rounded-3xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+    // z-[330] : au-dessus de la fiche du chantier (z-[320]) et du mode présentation (z-[300])
+    <div className="fixed inset-0 z-[330] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm overflow-y-auto" onClick={onClose}>
+      <div
+        className="bg-white border border-[#ECE4D3] rounded-3xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
+        onClick={e => e.stopPropagation()}
       >
-        {/* Modal Header */}
-        <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-950 p-6 text-white flex items-start justify-between relative border-b border-amber-500/30">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span className="bg-amber-500 text-slate-950 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wider">
-                Registre Fond SMI
+        {/* En-tête clair */}
+        <div className="bg-[#FFF8E1] border-b border-[#E2C675] p-6 flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wider">
+                Journal des tirs
               </span>
-              <span className="text-slate-300 text-xs font-semibold uppercase">
-                {chantier.sector} • Section {chantier.galleryType === '9m2' ? '9 m²' : '12 m²'}
+              <span className="text-[#7C6A3E] text-xs font-bold">
+                {sector} • Section {sectionLabel(chantierSection(chantier))}
               </span>
             </div>
-            <h3 className="text-2xl font-black uppercase tracking-tight text-white flex items-center gap-3">
-              📍 {chantier.name}
+            <h3 className="text-2xl font-black uppercase tracking-tight text-[#1B2A44] flex items-center gap-2">
+              <MapPin className="w-6 h-6 text-[#C9962E]" /> {label || chantier.name}
             </h3>
-            <p className="text-xs text-slate-300">
-              Historique complet des volées de tir issues directement du registre journalier.
+            <p className="text-xs text-[#7C6A3E] font-medium">
+              Toutes les lignes de minage des registres scellés pour ce chantier, de la plus récente à la plus ancienne.
             </p>
           </div>
-
           <button
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white transition-all cursor-pointer"
-            title="Fermer"
+            className="p-2 rounded-xl bg-white hover:bg-[#FCF3E3] text-[#7C6A3E] border border-[#E2C675] transition-colors cursor-pointer"
+            title="Fermer (Échap)"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-slate-50/50">
-          
-          {/* Top Progress & Metrics Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
-            
-            {/* Total Volées Card */}
-            <div className="bg-white p-4 rounded-2xl border-2 border-amber-500/30 shadow-sm space-y-1 relative overflow-hidden">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Volées</span>
-                <Flame className="w-4 h-4 text-amber-500" />
+        <div className="p-6 overflow-y-auto space-y-5 flex-1 bg-[#FDFBF6]">
+          {/* Indicateurs */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white p-4 rounded-2xl border border-[#ECE4D3] space-y-1 min-w-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#9C8552]">Volées réalisées</span>
+                <Flame className="w-4 h-4 text-[#C9962E]" />
               </div>
-              <div className="text-2xl font-black text-slate-900 font-mono">
-                {stats.totalRounds} <span className="text-xs font-bold text-slate-400">tirs</span>
-              </div>
-              <div className="flex gap-2 text-[10px] font-bold text-slate-500 pt-1 border-t border-slate-100">
-                <span className="text-blue-600 font-black">{stats.rounds18m} × 1,8m</span>
-                <span>•</span>
-                <span className="text-emerald-600 font-black">{stats.rounds24m} × 2,4m</span>
+              <div className="text-2xl font-black text-[#1B2A44] font-mono">{fmtNum(stats.totalRounds)}</div>
+              <div className="flex flex-wrap gap-2 text-[10px] font-bold pt-1 border-t border-[#F1EAD6]">
+                {stats.byBar
+                  ? barsIn(stats.byBar).map(b => <span key={b} className={b === '2.4m' ? 'text-[#3B8F5C]' : b === '1.8m' ? 'text-[#2E6FA8]' : 'text-[#7C6A3E]'}>{stats.byBar![b]!.rounds} × {barLabelOf(b)}</span>)
+                  : (<><span className="text-[#2E6FA8]">{stats.rounds18m} × 1,8 m</span><span className="text-[#3B8F5C]">{stats.rounds24m} × 2,4 m</span></>)}
+                {(stats.failedRounds || 0) > 0 && <span className="text-[#C1633F]">{stats.failedRounds} ratée{(stats.failedRounds || 0) > 1 ? 's' : ''}</span>}
               </div>
             </div>
 
-            {/* Rendement Moyen Card */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Rendement Moyen</span>
-                <TrendingUp className="w-4 h-4 text-emerald-500" />
+            <div className="bg-white p-4 rounded-2xl border border-[#ECE4D3] space-y-1 min-w-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#9C8552]">Rendement moyen</span>
+                <TrendingUp className="w-4 h-4 text-[#C9962E]" />
               </div>
-              <div className="text-2xl font-black text-emerald-600 font-mono">
-                <YieldByBar meterage18={stats.meterage18m} rounds18={stats.rounds18m} meterage24={stats.meterage24m} rounds24={stats.rounds24m} size="lg" layout="row" />
+              <div className="font-mono overflow-hidden">
+                <YieldByBar byBar={stats.byBar} meterage18={stats.meterage18m} rounds18={stats.rounds18m} meterage24={stats.meterage24m} rounds24={stats.rounds24m} size="sm" layout="col" className="!items-start" />
               </div>
-              <p className="text-[10px] text-slate-400 font-semibold pt-1 border-t border-slate-100">
-                Moyenne réelle constatée
+              <p className="text-[10px] text-[#9C8552] font-semibold pt-1 border-t border-[#F1EAD6]">Par barre, jamais mélangées</p>
+              {stats.byType && typesIn(stats.byType).length > 1 && (
+                <div className="text-[10px] text-[#5B4A2A] font-semibold space-y-0.5">
+                  {typesIn(stats.byType).map(t => <div key={t}>{t} : {stats.byType![t]!.rounds} v. · {toFixedFr(stats.byType![t]!.meters, 1)} m</div>)}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-[#ECE4D3] space-y-1 min-w-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#9C8552]">Métrage avancé</span>
+                <Target className="w-4 h-4 text-[#C9962E]" />
+              </div>
+              <div className="text-2xl font-black text-[#1B2A44] font-mono">
+                {fmtNum(stats.totalMeterage, 1)} <span className="text-xs font-bold text-[#B3A480]">/ {fmtNum(planned)} m</span>
+              </div>
+              <p className="text-[10px] text-[#7C6A3E] font-bold pt-1 border-t border-[#F1EAD6]">
+                {progressPercent === null ? 'Objectif non renseigné' : `${toFixedFr(progressPercent, 1)} % de l'objectif`}
               </p>
             </div>
 
-            {/* Métrage Réalisé vs Prévu */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Métrage Avancé</span>
-                <Target className="w-4 h-4 text-sky-500" />
+            <div className="bg-white p-4 rounded-2xl border border-[#ECE4D3] space-y-1 min-w-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#9C8552]">Volées restantes</span>
+                <Clock className="w-4 h-4 text-[#C9962E]" />
               </div>
-              <div className="text-2xl font-black text-slate-900 font-mono">
-                {Number(stats.totalMeterage.toFixed(1))} <span className="text-xs font-bold text-slate-400">/ {chantier.plannedTotalMeterage}m</span>
+              <div className="text-2xl font-black text-[#B7791F] font-mono">
+                {remaining <= 0 ? '0' : stats.estimatedRoundsLeft === null ? '—' : `≈ ${fmtNum(stats.estimatedRoundsLeft)}`}
               </div>
-              <p className="text-[10px] text-sky-600 font-bold pt-1 border-t border-slate-100">
-                {progressPercent.toFixed(1)}% Réalisé
+              <p className="text-[10px] text-[#9C8552] font-semibold pt-1 border-t border-[#F1EAD6]">
+                {remaining <= 0 ? 'Objectif atteint' : stats.estimatedRoundsLeft === null ? 'Pas encore de volée pour estimer' : `Reste ${toFixedFr(remaining, 1)} m, au rendement constaté`}
               </p>
             </div>
-
-            {/* Volées Restantes Intelligentes */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-1">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Volées Restantes</span>
-                <Clock className="w-4 h-4 text-amber-500" />
-              </div>
-              <div className="text-2xl font-black text-amber-600 font-mono">
-                ~{stats.estimatedRoundsLeft} <span className="text-xs font-bold text-slate-400">volées</span>
-              </div>
-              <p className="text-[10px] text-slate-400 font-semibold pt-1 border-t border-slate-100">
-                Reste {Math.max(0, chantier.plannedTotalMeterage - stats.totalMeterage).toFixed(1)}m
-              </p>
-            </div>
-
           </div>
 
-          {/* Explosives Consumption Summary */}
-          <div className="bg-gradient-to-r from-amber-500/10 via-yellow-500/10 to-amber-600/10 p-4 rounded-2xl border border-amber-200 flex flex-wrap items-center justify-between gap-4">
+          {/* Explosifs */}
+          <div className="bg-white p-4 rounded-2xl border border-[#ECE4D3] flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold shadow-sm">
+              <div className="w-10 h-10 rounded-xl bg-[#FFF8E1] border border-[#E2C675] text-[#B8860B] flex items-center justify-center">
                 <Zap className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="text-xs font-black uppercase text-slate-900 tracking-wider">Consommation Totale Explosifs</h4>
-                <p className="text-[11px] text-slate-600">Cumul des explosifs tirés sur ce chantier d'après le registre journalier</p>
+                <h4 className="text-xs font-black uppercase text-[#1B2A44] tracking-wider">Explosifs consommés</h4>
+                <p className="text-[11px] text-[#7C6A3E]">Cumul des registres scellés de ce chantier</p>
               </div>
             </div>
-            <div className="flex items-center gap-4">
-              <div className="bg-white px-3 py-1.5 rounded-xl border border-amber-200 text-center">
-                <span className="text-[9px] font-bold text-slate-400 uppercase block">ANFO (Nylate)</span>
-                <span className="text-sm font-black text-amber-700 font-mono">{stats.totalAnfo.toFixed(1)} kg</span>
-              </div>
-              <div className="bg-white px-3 py-1.5 rounded-xl border border-amber-200 text-center">
-                <span className="text-[9px] font-bold text-slate-400 uppercase block">TOVEX</span>
-                <span className="text-sm font-black text-rose-600 font-mono">{stats.totalTovex} cart.</span>
-              </div>
-              <div className="bg-white px-3 py-1.5 rounded-xl border border-amber-200 text-center">
-                <span className="text-[9px] font-bold text-slate-400 uppercase block">Détonateurs</span>
-                <span className="text-sm font-black text-slate-800 font-mono">{stats.totalAmorces} u</span>
-              </div>
+            <div className="flex items-center gap-3">
+              {[
+                { l: 'ANFO', v: `${fmtKg(stats.totalAnfo)} kg` },
+                { l: 'TOVEX', v: `${fmtTovexKg(stats.totalTovex)} kg` },
+                { l: 'Détonateurs', v: `${fmtNum(stats.totalAmorces)}` }
+              ].map(x => (
+                <div key={x.l} className="bg-[#FDFBF6] px-3 py-1.5 rounded-xl border border-[#ECE4D3] text-center">
+                  <span className="text-[9px] font-bold text-[#9C8552] uppercase block">{x.l}</span>
+                  <span className="text-sm font-black text-[#1B2A44] font-mono">{x.v}</span>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* Table of Records */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm space-y-3">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h4 className="text-sm font-black uppercase text-slate-900 flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-slate-500" />
-                Journal Chronologique des Tirs ({records.length})
+          {/* Journal */}
+          <div className="bg-white rounded-2xl border border-[#ECE4D3] overflow-hidden">
+            <div className="p-4 border-b border-[#F1EAD6] flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-black uppercase text-[#1B2A44] flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#C9962E]" />
+                Lignes du registre ({records.length})
               </h4>
-              <span className="text-[10px] text-slate-400 font-bold uppercase">
-                Trié du plus récent au plus ancien
+              <span className="text-[10px] text-[#9C8552] font-bold">
+                {shotLines} ligne{shotLines > 1 ? 's' : ''} avec tir • une ligne peut compter plusieurs volées
               </span>
             </div>
 
             {records.length === 0 ? (
               <div className="p-8 text-center space-y-2">
-                <ShieldCheck className="w-10 h-10 text-slate-300 mx-auto" />
-                <p className="text-xs font-bold text-slate-600 uppercase">Aucun tir enregistré pour ce chantier</p>
-                <p className="text-[11px] text-slate-400 max-w-sm mx-auto">
-                  Les tirs apparaîtront automatiquement dès qu'ils seront validés dans le registre journalier / production.
-                </p>
+                <ShieldCheck className="w-10 h-10 text-[#E4D5A8] mx-auto" />
+                <p className="text-xs font-bold text-[#5B4A2A] uppercase">Aucun tir enregistré pour ce chantier</p>
+                <p className="text-[11px] text-[#9C8552] max-w-sm mx-auto">Les tirs apparaissent dès que le registre journalier est scellé.</p>
               </div>
             ) : (
-              <div className="overflow-x-auto max-h-[360px]">
+              <div ref={tableRef} className="overflow-auto max-h-[380px] relative">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead className="bg-slate-100/80 text-[10px] font-black uppercase text-slate-600 tracking-wider sticky top-0 border-b border-slate-200">
+                  <thead className="bg-[#FCF9F1] text-[10px] font-black uppercase text-[#9C8552] tracking-wider sticky top-0 border-b border-[#ECE4D3]">
                     <tr>
-                      <th className="py-2.5 px-3">Date & Poste</th>
-                      <th className="py-2.5 px-3">Équipe / Boutefeu</th>
-                      <th className="py-2.5 px-3 text-center">Type Barre</th>
+                      <th className="py-2.5 px-3">Date & poste</th>
+                      <th className="py-2.5 px-3">Mineur • aide-mineur</th>
+                      <th className="py-2.5 px-3 text-center">Barre</th>
                       <th className="py-2.5 px-3 text-center">Volées</th>
                       <th className="py-2.5 px-3 text-right">Avancement</th>
-                      <th className="py-2.5 px-3 text-center">Explosifs (ANFO / TOVEX)</th>
-                      <th className="py-2.5 px-3 text-center">Statut</th>
+                      <th className="py-2.5 px-3 text-right">ANFO</th>
+                      <th className="py-2.5 px-3 text-right">TOVEX</th>
+                      <th className="py-2.5 px-3 text-center">Résultat</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {records.map((r, i) => (
-                      <tr key={r.id || i} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">
-                          <div>{r.date}</div>
-                          <span className="text-[10px] text-slate-500 font-bold uppercase">{r.shift}</span>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <div className="font-bold text-slate-800">{r.minerName || 'Non assigné'}</div>
-                          {r.chiefName && (
-                            <span className="text-[10px] text-slate-400">Chef : {r.chiefName}</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-center">
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${
-                            r.barType === '2.4m' 
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                              : 'bg-blue-50 text-blue-700 border-blue-200'
-                          }`}>
-                            Barre {r.barType}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-bold font-mono">
-                          {r.realRounds}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-black font-mono text-emerald-700">
-                          +{r.realMeterage.toFixed(2)} m
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono text-slate-600">
-                          <span className="font-bold text-amber-700">{r.anfo || 0} kg</span>
-                          <span className="text-slate-300 mx-1.5">/</span>
-                          <span className="font-bold text-rose-600">{r.tovex || 0} cart.</span>
-                        </td>
-                        <td className="py-2.5 px-3 text-center">
-                          {r.isRatee ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md">
-                              Volée ratée
+                  <tbody className="divide-y divide-[#F1EAD6]">
+                    {records.map((r, i) => {
+                      const team = [r.minerName, r.assistantName].filter(Boolean).join(' • ');
+                      return (
+                        <tr key={r.id || i} data-date={r.date.substring(0, 10)} className={`transition-colors ${focusDate && r.date.startsWith(focusDate) ? 'bg-[#FFF3C4]' : 'hover:bg-[#FCF3E3]'}`}>
+                          <td className="py-2.5 px-3 font-semibold text-[#1B2A44] whitespace-nowrap">
+                            <div>{fmtDate(r.date)}</div>
+                            <span className="text-[10px] text-[#9C8552] font-bold uppercase">{r.shift}</span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {team ? <div className="font-bold text-[#3A3226]">{team}</div> : <div className="text-[#B3A480] italic">Non renseigné</div>}
+                            {r.chiefName && <span className="text-[10px] text-[#9C8552]">Chef : {r.chiefName}</span>}
+                          </td>
+                          <td className="py-2.5 px-3 text-center">
+                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-black border whitespace-nowrap ${r.barType === '2.4m' ? 'bg-[#F1F7F1] text-[#3B8F5C] border-[#DCEBDD]' : r.barType === '1.8m' ? 'bg-[#EAF2FA] text-[#2E6FA8] border-[#C7DCF0]' : 'bg-[#FCF3E3] text-[#7C6A3E] border-[#E2C675]'}`}>
+                              {r.barType ? barLabelOf(r.barType) : '—'}
                             </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
-                              <CheckCircle className="w-3 h-3 text-emerald-600" />
-                              {r.status || 'Conforme'}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                            {r.advanceType && r.advanceType !== 'Avancement' && <div className="text-[9px] font-bold text-[#9C8552] mt-0.5">{r.advanceType}</div>}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold font-mono">{r.realRounds}</td>
+                          <td className="py-2.5 px-3 text-right font-black font-mono text-[#1B2A44] whitespace-nowrap">
+                            {r.realMeterage > 0 ? `+${toFixedFr(r.realMeterage, 2)} m` : '0 m'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono text-[#5B4A2A] whitespace-nowrap">{fmtKg(r.anfo || 0)} kg</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-[#5B4A2A] whitespace-nowrap">{fmtTovexKg(r.tovex || 0)} kg</td>
+                          <td className="py-2.5 px-3 text-center">
+                            {r.isRatee ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#C1633F] bg-[#FBF1EC] border border-[#F0D9CC] px-2 py-0.5 rounded-md whitespace-nowrap">
+                                <AlertTriangle className="w-3 h-3" /> Volée ratée
+                              </span>
+                            ) : r.realRounds > 0 ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#3B8F5C] bg-[#F1F7F1] border border-[#DCEBDD] px-2 py-0.5 rounded-md whitespace-nowrap">
+                                <CheckCircle className="w-3 h-3" /> Tirée
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold text-[#9C8552] bg-[#F4EFE6] px-2 py-0.5 rounded-md whitespace-nowrap">Sans avancement</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
           </div>
-
         </div>
 
-        {/* Modal Footer */}
-        <div className="p-4 bg-white border-t border-slate-200 flex items-center justify-between">
-          <div className="text-xs text-slate-500 font-medium">
-            Données synchronisées en temps réel avec le Registre Journalier SMI.
-          </div>
+        <div className="p-4 bg-white border-t border-[#ECE4D3] flex items-center justify-between gap-3">
+          <div className="text-[11px] text-[#9C8552] font-medium">Source : registres journaliers scellés. TOVEX en kg (cartouche = 0,1 kg).</div>
           <button
             onClick={onClose}
-            className="px-5 py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs uppercase hover:bg-slate-800 transition-all cursor-pointer shadow-md"
+            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white font-black text-xs uppercase cursor-pointer shadow-sm"
           >
             Fermer
           </button>
         </div>
-
       </div>
     </div>
   );

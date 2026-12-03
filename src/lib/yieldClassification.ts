@@ -12,6 +12,12 @@
  */
 
 import { toFixedFr } from './formatNumber';
+import type { BarTotalsMap } from './operationTypes';
+
+/** Ordre d'affichage des barres (copie locale pour éviter une dépendance circulaire à l'exécution). */
+const ALL_BARS_ORDER = ['0.8m', '1.2m', '1.6m', '1.8m', '2.4m'] as const;
+/** Libellé d'une barre quelconque : '1.2m' → « 1,2 m ». */
+export const barLabelOf = (bar: string): string => `${String(bar).replace(/m$/, '').replace('.', ',')} m`;
 
 export type YieldBarType = '1.8m' | '2.4m';
 export type YieldLevel = 'performant' | 'acceptable' | 'faible';
@@ -104,15 +110,18 @@ export const dominantBar = (rounds18: number, rounds24: number): YieldBarType =>
  * Exemple : « 1,8 m : 1,64 m/v (9 v.) · 2,4 m : 2,10 m/v (3 v.) ». Renvoie « — » si aucune barre n'a de volée.
  */
 export const formatYieldByBarText = (
-  t: BarTotals,
+  t: BarTotals & { byBar?: BarTotalsMap | null },
   opts: { withCount?: boolean; sep?: string } = {}
 ): string => {
   const { withCount = true, sep = ' · ' } = opts;
   const parts: string[] = [];
-  const a18 = avgPerRound(t.meterage18, t.rounds18);
-  const a24 = avgPerRound(t.meterage24, t.rounds24);
-  if (a18 !== null) parts.push(`${barLabel('1.8m')} : ${toFixedFr(a18, 2)} m/v${withCount ? ` (${t.rounds18} v.)` : ''}`);
-  if (a24 !== null) parts.push(`${barLabel('2.4m')} : ${toFixedFr(a24, 2)} m/v${withCount ? ` (${t.rounds24} v.)` : ''}`);
+  const entries: Array<[string, number, number]> = t.byBar
+    ? ALL_BARS_ORDER.filter(b => t.byBar![b]).map(b => [b, t.byBar![b]!.meters, t.byBar![b]!.rounds])
+    : [['1.8m', t.meterage18, t.rounds18], ['2.4m', t.meterage24, t.rounds24]];
+  entries.forEach(([bar, m, r]) => {
+    const a = avgPerRound(m, r);
+    if (a !== null) parts.push(`${barLabelOf(bar)} : ${toFixedFr(a, 2)} m/v${withCount ? ` (${r} v.)` : ''}`);
+  });
   return parts.length > 0 ? parts.join(sep) : '—';
 };
 
@@ -125,3 +134,51 @@ export const formatYieldByBarText = (
  */
 export const countsInYieldAverage = (meters: number, rounds: number, voleeRatee?: boolean): boolean =>
   !voleeRatee && rounds > 0 && meters > 0;
+
+import type { BarType } from './operationTypes';
+
+const CHIMNEY_BARS: readonly BarType[] = ['0.8m', '1.2m', '1.6m'];
+let liveThresholdsByBar: Partial<Record<BarType, { performant: number; faible: number }>> = {};
+
+/** Remplace le réglage vivant des seuils pour les barres 0,8 m, 1,2 m et 1,6 m uniquement (null le vide). */
+export function setYieldThresholdsByBar(
+  next?: Partial<Record<BarType, { performant?: number; faible?: number }>> | null
+): void {
+  const fresh: Partial<Record<BarType, { performant: number; faible: number }>> = {};
+  if (next && typeof next === 'object') {
+    for (const bar of CHIMNEY_BARS) {
+      const incoming = next[bar];
+      if (!incoming || typeof incoming !== 'object') continue;
+      if (
+        typeof incoming.performant === 'number' &&
+        Number.isFinite(incoming.performant) &&
+        incoming.performant > 0 &&
+        typeof incoming.faible === 'number' &&
+        Number.isFinite(incoming.faible) &&
+        incoming.faible > 0
+      ) {
+        fresh[bar] = { performant: incoming.performant, faible: incoming.faible };
+      }
+    }
+  }
+  liveThresholdsByBar = fresh;
+}
+
+/** Renvoie une copie des seuils actifs de la barre (YIELD_THRESHOLDS pour 1,8/2,4 m, réglage vivant sinon, ou null). */
+export function yieldThresholdOf(bar: BarType): { performant: number; faible: number } | null {
+  if (bar === '1.8m' || bar === '2.4m') {
+    return { ...YIELD_THRESHOLDS[bar] };
+  }
+  const configured = liveThresholdsByBar[bar];
+  return configured ? { ...configured } : null;
+}
+
+/** Classe un rendement selon la barre, ou renvoie null si aucun seuil n'est défini pour cette barre. */
+export function classifyYieldOrNull(meterage: number, bar: BarType): YieldLevel | null {
+  const t = yieldThresholdOf(bar);
+  if (!t) return null;
+  const v = Math.round((Number(meterage) || 0) * 1000) / 1000;
+  if (v >= t.performant) return 'performant';
+  if (v <= t.faible) return 'faible';
+  return 'acceptable';
+}

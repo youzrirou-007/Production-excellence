@@ -1,11 +1,10 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import {
   collection, query, onSnapshot, getDoc, doc, setDoc, updateDoc,
 } from 'firebase/firestore';
-import { motion, AnimatePresence } from 'motion/react';
 import {
   Check, CheckCircle2, AlertTriangle, ArrowLeftRight, ArrowRight, CalendarDays, Download, Eye, Printer,
   RefreshCw, Save, Search, ShieldAlert, Sliders, Users, X,
@@ -17,7 +16,7 @@ import { RotationPrintPages, PAGE_W, PAGE_H, type PrintScope } from '../componen
 import {
   POSTES, plural, ROTATION_FUNCTIONS, PARC_FUNCTIONS, applyPostChange, buildBoard, cleanStringMap, dateFr, dateLongFr, dateTimeFr,
   defaultNextPost, emptyPlan, getRoleLabel, isBureMember, isContrePuitsMember, isPoste, localDateStr, mondayAfter, mondayOnOrBefore,
-  normalizeSector, personName, postOf, rotationConfigFromSettings, rotationDueMonday, rotationWarnings, tallyByPost, toPersonLite,
+  normalizeSector, personName, postOf, resolveContrePuitsSite, rotationConfigFromSettings, rotationDueMonday, rotationWarnings, tallyByPost, toPersonLite,
   type Board, type PersonLite, type Poste, type WeekPlan,
 } from '../lib/rotation';
 import { serverNow, serverIso, isServerClockSynced, syncServerClock } from '../lib/serverClock';
@@ -38,10 +37,16 @@ interface Employee {
   currentPost?: string;
 }
 
-type Tab = 'prep' | 'board';
+type Tab = 'prep' | 'board' | 'history';
+
+// Historique 8 semaines : chargé seulement à l'ouverture de l'onglet
+const RotationHistoryMatrix = lazy(() => import('../components/RotationHistoryMatrix'));
 type ExportJob = { mode: 'download' | 'print'; scope: PrintScope; popup: Window | null; generatedAt: string; board: Board; monday: string; validatedAt?: string };
 
 /* ───────── lecture des documents Firestore ───────── */
+
+// Copie locale des modifications non enregistrées d'une semaine (restaurée au retour sur la page)
+const UNSAVED_KEY = (monday: string) => `rotation_unsaved_${monday}`;
 
 const sanitizePosts = (raw: any): Record<string, Poste | ''> => {
   const out: Record<string, Poste | ''> = {};
@@ -120,7 +125,9 @@ const PreviewPages: React.FC<{ board: Board; monday: string; validatedAt?: strin
 };
 
 export const RotationPoste: React.FC = () => {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  // Préparation et validation : secrétaire, responsable, super-admin. La Direction consulte (lecture seule).
+  const canWrite = ['admin', 'responsible', 'secretary'].includes(profile?.role || '');
   const { settings, loaded: settingsLoaded } = usePlatformSettings();
   const config = useMemo(() => rotationConfigFromSettings(settings), [settings]);
 
@@ -216,9 +223,22 @@ export const RotationPoste: React.FC = () => {
         const dSnap = await getDoc(doc(db, 'rotations_drafts', target));
         if (cancelled) return;
         const draft: any = dSnap.exists() ? dSnap.data() : null;
-        setRawPlan(draft ? planFromDoc(draft, 'draft') : emptyPlan());
+        // Modifications non enregistrées laissées en quittant la page : elles sont restaurées, jamais perdues.
+        let local: WeekPlan | null = null;
+        try {
+          const raw = window.localStorage.getItem(UNSAVED_KEY(target));
+          if (raw) local = JSON.parse(raw) as WeekPlan;
+        } catch { local = null; }
+        if (local && local.posts && typeof local.posts === 'object') {
+          setRawPlan({ ...emptyPlan(), ...local });
+          setDirty(true);
+          teamInitFor.current = target; // brouillon local restauré : les postes des équipes spéciales ne doivent pas être réécrasés
+          notify({ type: 'info', message: 'Modifications non enregistrées restaurées : pensez à enregistrer le brouillon.' });
+        } else {
+          setRawPlan(draft ? planFromDoc(draft, 'draft') : emptyPlan());
+          setDirty(false);
+        }
         setHasDraft(!!draft);
-        setDirty(false);
         setActiveTab('prep');
       } catch (err) {
         console.error('Erreur de lecture de la rotation :', err);
@@ -274,14 +294,16 @@ export const RotationPoste: React.FC = () => {
   }, [planReady, loading, target, validatedDoc, hasDraft, people]);
 
   const isValidated = !!validatedDoc;
-  const postsLocked = isValidated;
+  const isValidatedRef = useRef(false);
+  isValidatedRef.current = isValidated;
+  const postsLocked = isValidated || !canWrite;
 
   /* ───── Vue : semaine visée (modifiable) ou semaine en cours (lecture seule) ───── */
   const canViewCurrent = !!currentHist?.assignments && !!target && currentMonday !== target;
   const [viewMode, setViewMode] = useState<'next' | 'current'>('next');
   const mode: 'next' | 'current' = canViewCurrent ? viewMode : 'next';
   const readOnly = mode === 'current';
-  const tab: Tab = readOnly ? 'board' : activeTab;
+  const tab: Tab = readOnly ? (activeTab === 'history' ? 'history' : 'board') : activeTab;
 
   const board = useMemo(() => buildBoard(people, plan, config), [people, plan, config]);
   const snapshotPeople = useMemo(() => {
@@ -306,7 +328,23 @@ export const RotationPoste: React.FC = () => {
   );
 
   /* ───── Modifications ───── */
-  const mutate = (fn: (p: WeekPlan) => WeekPlan) => { setRawPlan(fn); setDirty(true); };
+  const mutate = (fn: (p: WeekPlan) => WeekPlan) => { if (!canWrite) return; setRawPlan(fn); setDirty(true); };
+
+  // Tant que des modifications ne sont pas enregistrées : copie locale (restaurée au retour) + alerte à la fermeture
+  useEffect(() => {
+    if (!target) return;
+    try {
+      // Écrite seulement quand il y a des modifications ; effacée par « Enregistrer » et « Valider »
+      // (jamais au chargement, sinon la copie serait supprimée avant d'être restaurée).
+      if (dirty && !isValidatedRef.current) window.localStorage.setItem(UNSAVED_KEY(target), JSON.stringify(rawPlan));
+    } catch { /* stockage local indisponible */ }
+  }, [dirty, rawPlan, target]);
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = 'Modifications de la rotation non enregistrées.'; return e.returnValue; };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [sectorFilter, setSectorFilter] = useState('ALL');
@@ -370,13 +408,18 @@ export const RotationPoste: React.FC = () => {
   };
 
   const save = async () => {
-    if (!target || saving) return;
+    if (!target || saving || !canWrite) return;
+    if (!user?.email) { showToast('Session sans e-mail : reconnectez-vous avant d\'enregistrer.', 'error'); return; }
     setSaving(true);
     try {
-      const who = user?.email || 'Secrétariat de planification site SMI';
+      const who = user.email;
       if (isValidated) {
         if (legacyValidated) { showToast("Cette rotation a été validée avec l'ancienne version : elle n'est plus modifiable.", 'error'); return; }
-        await updateDoc(doc(db, 'rotations_history', target), { ...cleanedMaps(), contrePuitsSiteAssigned: plan.contrePuitsSite, updatedAt: serverIso(), updatedBy: who });
+        await updateDoc(doc(db, 'rotations_history', target), { ...cleanedMaps(), contrePuitsSiteAssigned: resolveContrePuitsSite(plan, config).id, updatedAt: serverIso(), updatedBy: who });
+        setValidatedDoc((prev: any) => prev ? { ...prev, ...cleanedMaps(), contrePuitsSiteAssigned: resolveContrePuitsSite(plan, config).id } : prev);
+        try {
+          await logPlanningAction(who, 'MODIFICATION ROTATION VALIDÉE', 'TOUS LES SECTEURS', target, 'Modification des engins, pompes ou du lieu du Contre-puits après validation de la rotation.');
+        } catch (logErr) { console.warn('Journal d’audit indisponible :', logErr); }
         showToast('Modifications enregistrées dans la rotation validée.');
       } else {
         await setDoc(doc(db, 'rotations_drafts', target), {
@@ -387,11 +430,12 @@ export const RotationPoste: React.FC = () => {
           ...cleanedMaps(),
           extractionPostAssigned: plan.extractionPost,
           contrePuitsPostAssigned: plan.contrePuitsPost,
-          contrePuitsSiteAssigned: plan.contrePuitsSite,
+          contrePuitsSiteAssigned: resolveContrePuitsSite(plan, config).id,
         });
         setHasDraft(true);
         showToast('Brouillon enregistré.');
       }
+      try { window.localStorage.removeItem(UNSAVED_KEY(target)); } catch { /* ignore */ }
       setDirty(false);
     } catch (err) {
       console.error('Erreur enregistrement :', err);
@@ -402,7 +446,8 @@ export const RotationPoste: React.FC = () => {
   };
 
   const validate = async () => {
-    if (!target || isValidated || validating) return;
+    if (!target || isValidated || validating || !canWrite) return;
+    if (!user?.email) { showToast('Session sans e-mail : reconnectez-vous avant de valider.', 'error'); return; }
     const changes = people
       .map(p => ({ p, from: p.currentPost || '', to: postOf(p, plan) }))
       .filter(c => c.from !== c.to)
@@ -424,7 +469,7 @@ export const RotationPoste: React.FC = () => {
 
     setValidating(true);
     try {
-      const who = user?.email || 'Secrétaire de Planification';
+      const who = user.email;
       const snapshot: Record<string, { matricule: string; nom: string; prenom: string; fonction: string; sector: string }> = {};
       people.forEach(p => { snapshot[p.id] = { matricule: p.matricule, nom: p.nom, prenom: p.prenom, fonction: p.fonction, sector: p.sector }; });
       const data = {
@@ -438,7 +483,7 @@ export const RotationPoste: React.FC = () => {
         ...cleanedMaps(),
         extractionPostAssigned: plan.extractionPost,
         contrePuitsPostAssigned: plan.contrePuitsPost,
-        contrePuitsSiteAssigned: plan.contrePuitsSite,
+        contrePuitsSiteAssigned: resolveContrePuitsSite(plan, config).id,
         people: snapshot,
         applied: false,
       };
@@ -456,6 +501,7 @@ export const RotationPoste: React.FC = () => {
 
       const fresh = await getDoc(doc(db, 'rotations_history', target));
       setValidatedDoc(fresh.exists() ? fresh.data() : { ...data });
+      try { window.localStorage.removeItem(UNSAVED_KEY(target)); } catch { /* ignore */ }
       setDirty(false);
       setActiveTab('board');
       if (applyError) showToast("Rotation validée, mais les fiches n'ont pas pu être mises à jour : elles le seront à la prochaine ouverture de l'application.", 'error');
@@ -471,6 +517,12 @@ export const RotationPoste: React.FC = () => {
   /* ───── PDF : aperçu, téléchargement, impression ───── */
   const [scope, setScope] = useState<PrintScope>('overview');
   const [previewAt, setPreviewAt] = useState<string | null>(null);
+  useEffect(() => {
+    if (!previewAt) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPreviewAt(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewAt]);
   const [job, setJob] = useState<ExportJob | null>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const jobRunning = useRef<ExportJob | null>(null);
@@ -535,8 +587,8 @@ export const RotationPoste: React.FC = () => {
 
       {/* Bandeau rouge : rotation due et non validée */}
       {ready && !isValidated && isCatchUp && (
-        <div id="monday-alert-banner" className="bg-[#8B0000] text-white p-4 border-2 border-gray-950 shadow-[4px_4px_0px_0px_#141414] font-black uppercase tracking-wider text-xs flex items-center gap-3 rounded-2xl">
-          <ShieldAlert className="w-6 h-6 flex-shrink-0" />
+        <div id="monday-alert-banner" className="bg-[#FBF1EC] text-[#8A3B22] p-4 border border-[#F0D9CC] font-black text-xs flex items-center gap-3 rounded-2xl">
+          <ShieldAlert className="w-6 h-6 flex-shrink-0 text-[#C1633F]" />
           <div className="flex-1">Nous sommes lundi et la rotation de cette semaine n'est pas validée. Validez-la maintenant : elle s'applique immédiatement aux fiches du personnel.</div>
         </div>
       )}
@@ -561,19 +613,19 @@ export const RotationPoste: React.FC = () => {
               HYDROMINES • Rotation hebdomadaire des équipes
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1.5 w-full">
-              <div className="inline-flex items-center gap-2 bg-slate-900/80 border border-amber-400/40 px-3 py-1.5 rounded-xl shadow-md">
-                <CalendarDays className="w-4 h-4 text-[#ffd700]" />
-                <span className="text-[11px] font-black text-[#ffd700] tracking-wide">
+              <div className="inline-flex items-center gap-2 bg-white/90 border border-[#E2C675] px-3 py-1.5 rounded-xl shadow-sm">
+                <CalendarDays className="w-4 h-4 text-[#C9962E]" />
+                <span className="text-[11px] font-black text-[#7C6A3E] tracking-wide">
                   {readOnly ? 'Semaine en cours' : 'Semaine'} du <strong>{readOnly ? dateLongFr(currentMonday) : mondayLabel}</strong>
                 </span>
               </div>
               {!readOnly && hasDraft && !isValidated && (
-                <span className="inline-flex items-center bg-amber-500/80 text-slate-950 font-black text-[10px] uppercase tracking-wider px-2.5 py-1.5 rounded-xl border border-amber-300">
+                <span className="inline-flex items-center bg-[#FDF6E7] text-[#9C7A3A] font-black text-[10px] uppercase tracking-wider px-2.5 py-1.5 rounded-xl border border-[#F1E0B8]">
                   Brouillon chargé
                 </span>
               )}
               {view.doc && view.validatedAt && (
-                <span className="inline-flex items-center gap-1.5 bg-emerald-600/90 text-white font-black text-[10px] uppercase tracking-wider px-2.5 py-1.5 rounded-xl border border-emerald-300">
+                <span className="inline-flex items-center gap-1.5 bg-[#F1F7F1] text-[#2E6B47] font-black text-[10px] uppercase tracking-wider px-2.5 py-1.5 rounded-xl border border-[#DCEBDD]">
                   <Check className="w-3.5 h-3.5" />
                   Validée le {dateTimeFr(view.validatedAt)}
                   {view.doc.applied === false && ` · s'applique le ${dateFr(view.monday)}`}
@@ -581,14 +633,17 @@ export const RotationPoste: React.FC = () => {
               )}
             </div>
             {canViewCurrent && (
-              <div className="inline-flex rounded-xl overflow-hidden border border-amber-400/50 bg-slate-900/80 text-[11px] font-black uppercase tracking-wide">
-                <button type="button" onClick={() => setViewMode('next')} className={`px-3.5 py-1.5 cursor-pointer ${mode === 'next' ? 'bg-[#ffd700] text-slate-950' : 'text-amber-100 hover:bg-slate-800'}`}>Semaine prochaine</button>
-                <button type="button" onClick={() => setViewMode('current')} className={`px-3.5 py-1.5 cursor-pointer ${mode === 'current' ? 'bg-[#ffd700] text-slate-950' : 'text-amber-100 hover:bg-slate-800'}`}>Semaine en cours</button>
+              <div className="inline-flex rounded-xl overflow-hidden border border-[#E2C675] bg-white/90 text-[11px] font-black uppercase tracking-wide">
+                <button type="button" onClick={() => setViewMode('next')} className={`px-3.5 py-1.5 cursor-pointer ${mode === 'next' ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white' : 'text-[#7C6A3E] hover:bg-[#FCF3E3]'}`}>Semaine prochaine</button>
+                <button type="button" onClick={() => setViewMode('current')} className={`px-3.5 py-1.5 cursor-pointer ${mode === 'current' ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white' : 'text-[#7C6A3E] hover:bg-[#FCF3E3]'}`}>Semaine en cours</button>
               </div>
             )}
           </div>
 
-          {!readOnly && (
+          {!readOnly && !canWrite && (
+            <p className="text-[11px] font-bold text-[#7C6A3E] bg-white/90 border border-[#E2C675] rounded-xl px-3 py-1.5">Consultation seule : la rotation est préparée et validée par le secrétariat, les responsables ou l'administrateur.</p>
+          )}
+          {!readOnly && canWrite && (
             <div className="flex flex-wrap items-center justify-center gap-3 w-full mx-auto">
               {!(isValidated && legacyValidated) && (
                 <button
@@ -618,10 +673,10 @@ export const RotationPoste: React.FC = () => {
                   className={`flex items-center gap-2 px-5 py-3.5 rounded-xl shadow-md text-xs font-black uppercase tracking-widest transition-all border ${
                     !ready || validating || employees.length === 0
                       ? 'bg-neutral-100 text-neutral-400 border-neutral-200 cursor-not-allowed'
-                      : 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] hover:from-[#a07409] hover:to-[#e5bf4e] text-slate-950 border-[#b8860b]/30 cursor-pointer'
+                      : 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white border-[#b8860b]/30 cursor-pointer'
                   }`}
                 >
-                  <ArrowLeftRight className="w-4 h-4 text-slate-950" />
+                  <ArrowLeftRight className="w-4 h-4" />
                   {validating ? 'Validation…' : `Valider la rotation (${plural(employees.length, 'agent')})`}
                 </button>
               )}
@@ -635,11 +690,22 @@ export const RotationPoste: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <StatCard icon={<Users className="w-5 h-5" />} value={employees.length} label="Agents en rotation" />
           <StatCard icon={<Sliders className="w-5 h-5" />} value={manualCount} label="Postes saisis à la main" />
-          <StatCard
-            icon={<CheckCircle2 className="w-5 h-5" />}
-            value={`${people.filter(p => p.currentPost === 'Poste 1').length} / ${people.filter(p => p.currentPost === 'Poste 2').length} / ${people.filter(p => p.currentPost === 'Poste 3').length}`}
-            label="Répartition actuelle (P1 / P2 / P3)"
-          />
+          {(() => {
+            const n1 = people.filter(p => p.currentPost === 'Poste 1').length;
+            const n2 = people.filter(p => p.currentPost === 'Poste 2').length;
+            const n3 = people.filter(p => p.currentPost === 'Poste 3').length;
+            const none = people.length - n1 - n2 - n3;
+            // Les agents sans poste actuel sont comptés à part : la somme retombe toujours sur l'effectif
+            return (
+              <KpiCard
+                icon={<CheckCircle2 className="w-5 h-5" />}
+                value={`${n1} / ${n2} / ${n3}`}
+                label="Répartition actuelle (P1 / P2 / P3)"
+                note={none > 0 ? `+ ${plural(none, 'agent')} sans poste actuel (non configuré${none > 1 ? 's' : ''})` : `${plural(people.length, 'agent')} au total`}
+                tone={none > 0 ? 'warn' : 'neutral'}
+              />
+            );
+          })()}
         </div>
       )}
 
@@ -686,34 +752,51 @@ export const RotationPoste: React.FC = () => {
       )}
 
       {/* Onglets */}
-      {!readOnly && (
-        <div className="flex border-b border-gray-200 gap-2 pb-1">
+      <div className="flex border-b border-gray-200 gap-2 pb-1">
+        {!readOnly && (
           <button
             type="button"
             onClick={() => setActiveTab('prep')}
             className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider border-b-2 transition-all cursor-pointer ${
-              tab === 'prep' ? 'border-slate-900 text-slate-900 bg-gray-50/50 rounded-t-lg' : 'border-transparent text-gray-500 hover:text-gray-950 bg-transparent'
+              tab === 'prep' ? 'border-[#C9962E] text-[#7C6A3E] bg-[#FFF8E1]/60 rounded-t-lg' : 'border-transparent text-gray-500 hover:text-gray-950 bg-transparent'
             }`}
           >
             Préparation des équipes
           </button>
+        )}
           <button
             type="button"
             onClick={() => setActiveTab('board')}
             className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider border-b-2 transition-all cursor-pointer ${
-              tab === 'board' ? 'border-[#00BFFF] text-[#00BFFF] bg-sky-50/20 rounded-t-lg' : 'border-transparent text-gray-500 hover:text-gray-950 bg-transparent'
+              tab === 'board' ? 'border-[#C9962E] text-[#7C6A3E] bg-[#FFF8E1]/60 rounded-t-lg' : 'border-transparent text-gray-500 hover:text-gray-950 bg-transparent'
             }`}
           >
             Tableau officiel
           </button>
-        </div>
-      )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('history')}
+            className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider border-b-2 transition-all cursor-pointer ${
+              tab === 'history' ? 'border-[#C9962E] text-[#7C6A3E] bg-[#FFF8E1]/60 rounded-t-lg' : 'border-transparent text-gray-500 hover:text-gray-950 bg-transparent'
+            }`}
+          >
+            Historique 8 semaines
+          </button>
+      </div>
 
       {!ready ? (
         <div className="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-400 font-bold uppercase text-xs tracking-wider flex flex-col items-center gap-2">
-          <RefreshCw className="w-5 h-5 text-[#00BFFF] animate-spin" />
+          <RefreshCw className="w-5 h-5 text-[#C9962E] animate-spin" />
           <span>Chargement de la rotation…</span>
         </div>
+      ) : tab === 'history' ? (
+        <Suspense fallback={<div className="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-400 font-bold uppercase text-xs">Chargement…</div>}>
+          <RotationHistoryMatrix
+            people={people}
+            currentMonday={currentMonday}
+            upcoming={validatedDoc?.assignments && target && target > currentMonday ? { monday: target, assignments: validatedDoc.assignments } : null}
+          />
+        </Suspense>
       ) : tab === 'board' ? (
         <div className="bg-white border border-gray-200 rounded-3xl p-5 md:p-6 shadow-sm space-y-5">
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center border-b border-gray-100 pb-4 gap-4">
@@ -746,7 +829,7 @@ export const RotationPoste: React.FC = () => {
                 type="button"
                 onClick={() => startExport('download')}
                 disabled={!!job}
-                className="px-3.5 py-2 bg-[#00BFFF] text-white hover:bg-sky-500 disabled:bg-sky-300 disabled:cursor-not-allowed rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-xs"
+                className="px-3.5 py-2 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white disabled:opacity-50 disabled:cursor-not-allowed rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <Download className="w-4 h-4" /> {job?.mode === 'download' ? 'Génération…' : 'Télécharger PDF'}
               </button>
@@ -754,7 +837,7 @@ export const RotationPoste: React.FC = () => {
                 type="button"
                 onClick={() => startExport('print')}
                 disabled={!!job}
-                className="px-3.5 py-2 bg-[#8B0000] text-white hover:bg-red-800 disabled:bg-red-300 disabled:cursor-not-allowed rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-xs"
+                className="px-3.5 py-2 bg-white text-[#5B4A2A] border border-[#E2C675] hover:bg-[#FCF3E3] disabled:opacity-50 disabled:cursor-not-allowed rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <Printer className="w-4 h-4" /> {job?.mode === 'print' ? 'Préparation…' : 'Imprimer'}
               </button>
@@ -766,7 +849,7 @@ export const RotationPoste: React.FC = () => {
             people={view.people}
             plan={view.plan}
             config={config}
-            readOnly={readOnly}
+            readOnly={readOnly || !canWrite}
             postsLocked={postsLocked}
             onEngine={setEngine}
             onPump={setPump}
@@ -933,8 +1016,8 @@ export const RotationPoste: React.FC = () => {
 
       {/* Aperçu A4 */}
       {previewAt && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-stretch justify-center p-2 sm:p-6" role="dialog" aria-modal="true" aria-label="Aperçu du PDF">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-sm flex items-stretch justify-center p-2 sm:p-6" role="dialog" aria-modal="true" aria-label="Aperçu du PDF" onClick={() => setPreviewAt(null)}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-6xl flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-gray-200 bg-white">
               <div className="text-sm font-black uppercase tracking-wider text-slate-900">
                 Aperçu • {scope === 'overview' ? "vue d'ensemble (1 page)" : 'dossier complet (5 pages)'}
@@ -944,13 +1027,13 @@ export const RotationPoste: React.FC = () => {
                   <option value="overview">Vue d'ensemble (1 page)</option>
                   <option value="full">Dossier complet (5 pages)</option>
                 </select>
-                <button type="button" onClick={() => startExport('download')} disabled={!!job} className="px-3 py-1.5 bg-[#00BFFF] text-white hover:bg-sky-500 disabled:bg-sky-300 rounded-lg text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer">
+                <button type="button" onClick={() => startExport('download')} disabled={!!job} className="px-3 py-1.5 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white disabled:opacity-50 rounded-lg text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer">
                   <Download className="w-4 h-4" /> Télécharger PDF
                 </button>
-                <button type="button" onClick={() => startExport('print')} disabled={!!job} className="px-3 py-1.5 bg-[#8B0000] text-white hover:bg-red-800 disabled:bg-red-300 rounded-lg text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer">
+                <button type="button" onClick={() => startExport('print')} disabled={!!job} className="px-3 py-1.5 bg-white text-[#5B4A2A] border border-[#E2C675] hover:bg-[#FCF3E3] disabled:opacity-50 rounded-lg text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer">
                   <Printer className="w-4 h-4" /> Imprimer
                 </button>
-                <button type="button" onClick={() => setPreviewAt(null)} className="px-3 py-1.5 bg-slate-800 text-white hover:bg-slate-900 rounded-lg text-xs font-black uppercase cursor-pointer">Fermer</button>
+                <button type="button" onClick={() => setPreviewAt(null)} className="px-3 py-1.5 bg-white text-slate-700 border border-gray-300 hover:bg-gray-50 rounded-lg text-xs font-black uppercase cursor-pointer" title="Fermer (Échap)">Fermer</button>
               </div>
             </div>
             <PreviewPages board={view.board} monday={view.monday} validatedAt={view.validatedAt} generatedAt={previewAt} scope={scope} />

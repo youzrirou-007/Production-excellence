@@ -8,7 +8,8 @@ import {
   getWagonsTargetForRegisterDate,
   retargetWagonsOnCopy as retargetOnCopy,
 } from '../lib/wagonsTarget';
-import { setYieldThresholds } from '../lib/yieldClassification';
+import { setYieldThresholds, setYieldThresholdsByBar } from '../lib/yieldClassification';
+import { setAdvances, setBarsByType, setTheoreticalExplosives, toAdvanceSettingsMap } from '../lib/operationTypes';
 import { setExplosifsTolerancePct } from '../lib/explosifsDeviation';
 import { setFreeWindowHours } from '../lib/operationalDelays';
 import { setReportSiteName } from '../lib/reportBranding';
@@ -43,6 +44,8 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
   const { user, profile } = useAuth();
   const [settings, setSettings] = useState<RawSettings>(null);
   const [loaded, setLoaded] = useState(false);
+  // Ancien document des avancées 1,8 / 2,4 m (repli de `settings/platform.advances`)
+  const [opConfig, setOpConfig] = useState<Record<string, any> | null>(null);
   // Les règles Firestore n'autorisent la lecture des réglages qu'aux comptes validés
   const canRead = !!user && !!profile && profile.role !== 'pending';
 
@@ -63,6 +66,10 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
         setExplosifsTolerancePct((data as any)?.explosifsTolerancePct);
         setFreeWindowHours((data as any)?.freeWindowHours);
         setReportSiteName((data as any)?.reportSiteName);
+        // Types d'avancement, barres, seuils des barres de cheminée et explosifs théoriques (Administration)
+        setBarsByType((data as any)?.barsByType || null);
+        setYieldThresholdsByBar((data as any)?.yieldThresholdsByBar || null);
+        setTheoreticalExplosives((data as any)?.theoreticalExplosives || null);
         setLoaded(true);
       },
       (err) => {
@@ -70,8 +77,16 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
         setLoaded(true);
       }
     );
-    return () => unsub();
+    const unsubOp = onSnapshot(
+      doc(db, 'platform_settings', 'config'),
+      (snap) => setOpConfig(snap.exists() ? (snap.data() as any) : null),
+      (err) => console.warn('Lecture des avancées (platform_settings/config) impossible :', err)
+    );
+    return () => { unsub(); unsubOp(); };
   }, [canRead, user?.uid]);
+
+  // Avancée par barre : `settings/platform.advances`, repli `platform_settings/config` (1,8 / 2,4 m)
+  useEffect(() => { setAdvances(toAdvanceSettingsMap(settings, opConfig)); }, [settings, opConfig]);
 
   const wagonsTargetFor = useCallback((planDate?: string) => getWagonsTargetForDate(settings, planDate), [settings]);
   const wagonsTargetForRegister = useCallback((registerDate?: string) => getWagonsTargetForRegisterDate(settings, registerDate), [settings]);

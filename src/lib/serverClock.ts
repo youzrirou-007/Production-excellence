@@ -31,6 +31,17 @@ export const serverTodayStr = (): string => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 };
 
+/**
+ * Jour MINIER en cours « AAAA-MM-JJ » : la journée va de 07h00 à 07h00. Entre 00h et 07h, on est encore dans
+ * la journée commencée la veille (le poste 3 n'est pas fini, son registre n'est pas scellé).
+ */
+export const serverMiningDayStr = (): string => {
+  const d = new Date(serverNow());
+  if (d.getHours() < 7) d.setDate(d.getDate() - 1);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+
 /** true quand l'écart avec le serveur a été mesuré au moins une fois. */
 export const isServerClockSynced = (): boolean => lastSyncAt > 0;
 

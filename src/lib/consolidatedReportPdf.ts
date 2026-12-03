@@ -4,7 +4,8 @@ import {
   totalsOfMinage, totalsOfDeblayage, totalsOfExtraction, totalsOfMaintenance, bySectorKey,
 } from './consolidatedReport';
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
-import { classifyYield, normalizeBarType, barLabel, YIELD_LABELS } from './yieldClassification';
+import { classifyYieldOrNull, barLabelOf, YIELD_LABELS } from './yieldClassification';
+import { advanceTypeOfRow, barOfRow, sectionOfRow } from './operationTypes';
 import { rateOf } from './sectorAggregates';
 import { toFixedFr, fmtNum } from './formatNumber';
 import { getReportSiteName } from './reportBranding';
@@ -335,18 +336,18 @@ export async function buildConsolidatedPdf(input: ConsolidatedPdfInput): Promise
         if (failed) yieldCell = { text: 'VOLÉE RATÉE', bold: true, color: RED };
         else if (rounds > 0) {
           const ry = meters / rounds;
-          const level = classifyYield(ry, reel.barType || rowPlan(r).barType);
-          yieldCell = {
-            text: `${toFixedFr(ry, 2)} - ${YIELD_LABELS[level]}`,
-            color: level === 'performant' ? GREEN : level === 'faible' ? RED : AMBER,
-          };
+          const rb = barOfRow(r);
+          const level = rb ? classifyYieldOrNull(ry, rb) : null;
+          yieldCell = level
+            ? { text: `${toFixedFr(ry, 2)} - ${YIELD_LABELS[level]}`, color: level === 'performant' ? GREEN : level === 'faible' ? RED : AMBER }
+            : { text: `${toFixedFr(ry, 2)} m/volée`, color: GREY };
         } else yieldCell = { text: '—', color: GREY };
         const plan = plannedMeterageOf(rowPlan(r), input.advances);
         const chantierId = reel.chantierId || rowPlan(r).chantierId || '';
         return {
           fill: failed ? FAIL_FILL : undefined,
           cells: [
-            `${input.chantierName(chantierId)}\nSection ${reel.gallerySize || 12} m² · Barre ${barLabel(normalizeBarType(reel.barType || rowPlan(r).barType))}`,
+            `${input.chantierName(chantierId)}\n${advanceTypeOfRow(r) !== 'Avancement' ? `${advanceTypeOfRow(r)} · ` : ''}Section ${sectionOfRow(r) ? `${sectionOfRow(r)} m²` : '—'} · Barre ${barOfRow(r) ? barLabelOf(barOfRow(r)!) : '—'}`,
             `${personWithMat(reel.minerMatricule) || '—'}\nAide : ${personWithMat(reel.assistantMatricule) || 'N/A'}`,
             pn(reel.realHoles, 0),
             pn(rounds, 0),

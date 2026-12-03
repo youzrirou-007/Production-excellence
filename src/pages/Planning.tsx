@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { getExplosifsData } from './TechniqueMiniere/explosifsCalc';
+import { advanceOf, allowedBars, annexTypesOf, ANNEX_TYPES, type ChantierSondage, chantierAdvanceTypes, chantierSection, defaultBar, parseBar, parseSection, readAnnexType, theoreticalExplosives, ALL_BARS, type AdvanceType, type BarType, type SectionM2 } from '../lib/operationTypes';
+import { barLabelOf } from '../lib/yieldClassification';
 import { 
   Check,
-  X,
   Hammer,
   Save,
   RotateCcw,
@@ -34,9 +34,9 @@ import {
   Waves,
   ArrowDownToLine,
   BarChart3,
-  Eye,
   HelpCircle,
-  Bolt
+  Bolt,
+  Printer
 } from 'lucide-react';
 import { collection, query, onSnapshot, setDoc, doc, getDocs, where, writeBatch, addDoc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { serverNow, serverIso } from '../lib/serverClock';
@@ -54,11 +54,18 @@ import { productionDateForPlanningId } from '../lib/plannedMeterage';
 import { format, addDays } from 'date-fns';
 import { MatriculeAutocomplete, MobilisedMatriculesContext } from '../components/MatriculeAutocomplete';
 import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import excellenceLogoImg from '../assets/images/excellence_logo.png';
+import type { PlanningPrintData, PrintPoste } from '../lib/planningPrint';
 import { ExcelExportButton } from '../components/ExcelExportButton';
+const PlanningCahiersCalendar = React.lazy(() => import('../components/PlanningCahiersCalendar').then(m => ({ default: m.PlanningCahiersCalendar })));
 import { AuditLogsDrawer, logPlanningAction } from '../components/AuditLogsDrawer';
 import { confirmDialog, infoDialog } from '../components/ConfirmHost';
 import { notify } from '../components/ToastHost';
 import { subscribeShared } from '../lib/sharedData';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { AnnexDetailCell } from '../components/planning/AnnexDetailCell';
+import { annexDetailText, annexFieldsReset, annexPlanWarnings, normalizeAnnexPlanRow, tenth, whole } from '../lib/annexPlanRow';
+import { sondageStatus } from '../lib/annexReport';
 import { shiftDay } from '../lib/dateWindows';
 
 const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -71,6 +78,51 @@ const monthLabelFr = (key: string): string => {
 const frDate = (d: string): string => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.substring(0, 10).split('-').reverse().join('/') : d || '');
 
 /** Ligne de minage « sous-volée » (ancien format) : elle ne compte jamais dans les totaux ni les listes. */
+// Numéro AFFICHÉ d'une ligne : sa position de haut en bas dans le tableau (secteur par secteur),
+// et non son ordre de saisie dans la fiche. Sert à l'écran et dans les messages « ligne n ».
+const DISPLAY_SECTOR_ORDER = ['Imiter 1', 'Imiter 2', 'Imiter Est', 'Autres / Non classés'];
+const displayLineNumbers = (rows: any[]): Map<number, number> => {
+  const out = new Map<number, number>();
+  let n = 0;
+  for (const sec of DISPLAY_SECTOR_ORDER) {
+    (rows || []).forEach((r, i) => { if ((r?.sectorGroup || 'Autres / Non classés') === sec) out.set(i, ++n); });
+  }
+  // Une ligne d'un secteur inconnu garde un numéro (après les autres) plutôt que rien.
+  (rows || []).forEach((_, i) => { if (!out.has(i)) out.set(i, ++n); });
+  return out;
+};
+
+/** Heure toujours en 24 h (HH:MM), quelle que soit la langue du navigateur. */
+const Time24Input: React.FC<{ value: string; onChange: (v: string) => void; label: string; onKeyDown?: React.KeyboardEventHandler<any> }> = ({ value, onChange, label, onKeyDown }) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(value || '') || [];
+  const hh = String(Math.min(23, Number(m[1]) || 0)).padStart(2, '0');
+  const mm = String(Math.min(59, Number(m[2]) || 0)).padStart(2, '0');
+  const minutes = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0'));
+  if (!minutes.includes(mm)) minutes.push(mm);
+  minutes.sort();
+  const cls = 'bg-transparent text-xs font-mono text-slate-800 font-bold outline-none cursor-pointer';
+  return (
+    <span className="inline-flex items-center gap-0.5" role="group" aria-label={label}>
+      <select value={hh} onKeyDown={onKeyDown} onChange={e => onChange(`${e.target.value}:${mm}`)} className={cls} aria-label={`${label} : heures`}>
+        {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map(h => <option key={h} value={h}>{h}</option>)}
+      </select>
+      <span className="text-xs font-mono font-bold text-slate-500">h</span>
+      <select value={mm} onKeyDown={onKeyDown} onChange={e => onChange(`${hh}:${e.target.value}`)} className={cls} aria-label={`${label} : minutes`}>
+        {minutes.map(x => <option key={x} value={x}>{x}</option>)}
+      </select>
+    </span>
+  );
+};
+
+/** Une ligne de Boulonnage compte (écran, contrôle, sauvegarde, écarts J-1) : un chantier ET une équipe
+ *  (mineur ou aide), ou un nom de mineur avec des boulons prévus. Une seule définition partout. */
+/** Une ligne de Maintenance compte : un mécanicien affecté OU un engin choisi (intervention à affecter). Partout pareil. */
+const isFilledMaintenance = (r: any): boolean =>
+  !!(r && ((r.agentMatricule || '').trim() || (r.engineId || '').trim() || (r.engineCode || '').trim()));
+
+const isFilledBoulonnage = (r: any): boolean =>
+  !!(r && r.chantierId && (r.minerMatricule?.trim() || r.assistantMatricule?.trim() || (Number(r.plannedBolts) > 0 && r.minerName?.trim())));
+
 const isVoleeRow = (r: any): boolean => !!(r && typeof r.remarks === 'string' && r.remarks.includes('(Volée'));
 
 /** Écritures groupées : tout ou rien tant que le lot reste sous la limite Firestore (500) ; découpé au-delà (cas théorique). */
@@ -100,12 +152,17 @@ interface ExcelMinage {
   minerName: string;
   assistantMatricule: string;
   assistantName: string;
-  gallerySize: 9 | 12; // m²
+  /** Section de la LIGNE (4, 9 ou 12 m²), préremplie par le chantier ; null = non saisie. */
+  gallerySize: SectionM2 | null;
+  /** Type d'avancement de la ligne (obligatoire pour enregistrer la fiche). */
+  advanceType?: AdvanceType | '';
   plannedHoles: number;
   realHoles: number;
   emptyHoles?: number; // Trous forés mais non chargés
   realRounds: number;
-  barType?: '1.8m' | '2.4m';
+  /** Volées prévues (anciennes fiches ; sinon 1 volée par poste). */
+  plannedRounds?: number;
+  barType?: BarType;
   meterage: number; // calculated target avancement
   anfo: number;
   tovex: number;
@@ -139,12 +196,27 @@ interface ExcelBoulonnage {
   minerName: string;
   assistantMatricule: string;
   assistantName: string;
-  type: 'Boulonnage' | 'Soutenement';
+  /** Type de travail annexe : les 6 types officiels ou un type ajouté dans l'Administration. */
+  type: string;
   plannedBolts: number;
   realBolts: number;
   hasGrillage: boolean;
   grillageQuantity: number;
   sectorGroup?: string;
+  /** Sondage T28 : sondage du chantier et mètres prévus (facultatifs). */
+  sondageId?: string | null;
+  sondageName?: string | null;
+  plannedMeters?: number | null;
+  /** Trou d'ancrage : trous, barre (1,2 m par défaut), longueur (m). */
+  anchorHoles?: number | null;
+  anchorBar?: BarType | null;
+  anchorLengthM?: number | null;
+  /** Mise à disposition : objet et heures ; type ajouté : heures et remarque. */
+  madObject?: string;
+  hours?: number | null;
+  annexRemark?: string;
+  /** Relevage et rectification : pétards. */
+  petards?: number | null;
 }
 
 interface ExcelExtraction {
@@ -171,24 +243,31 @@ const POST_HOURS: Record<'Poste 1' | 'Poste 2' | 'Poste 3', { start: string; end
   'Poste 3': { start: '23:00', end: '06:00', duration: 7 },
 };
 
+/**
+ * Explosifs et trous PRÉVUS d'une ligne : théorique de l'Administration (type × section × barre) × volées.
+ * Pas de théorique pour la combinaison (ou type / section / barre non saisis) → valeurs `null` : cellules vides,
+ * jamais de zéro inventé.
+ */
 const computeExplosives = (
-  gallerySize: 9 | 12,
+  advanceType: AdvanceType | '' | undefined,
+  gallerySize: SectionM2 | null | undefined,
   plannedRounds: number,
-  _platformSettings?: any,
-  barType: '1.8m' | '2.4m' = '1.8m'
+  barType: BarType | undefined,
 ) => {
-  // Source unique de vérité : src/pages/TechniqueMiniere/explosifsCalc.ts (getExplosifsData)
-  const gabarit = gallerySize === 9 ? '9m2' : '12m2';
-  const barreType = barType === '2.4m' ? '2.4' : '1.8';
-  const base = getExplosifsData(gabarit, barreType);
+  const t = advanceType && gallerySize && barType ? theoreticalExplosives(advanceType, gallerySize, barType) : null;
   const rounds = plannedRounds || 0;
+  if (!t) return { anfo: null as number | null, tovex: null as number | null, amorces: null as number | null, plannedHoles: null as number | null };
   return {
-    anfo: Math.round(base.anfoKgTotal * rounds * 100) / 100,
-    tovex: Math.round(base.tovexKgTotal * rounds * 100) / 100,
-    amorces: Math.round(base.amorces * rounds),
-    plannedHoles: base.totalHoles * rounds,
+    anfo: Math.round(t.anfoKg * rounds * 100) / 100,
+    tovex: Math.round(t.tovexKg * rounds * 100) / 100,
+    amorces: Math.round(t.amorces * rounds),
+    plannedHoles: t.trous * rounds,
   };
 };
+
+/** Métrage prévu d'une ligne : volées × avancée de SA barre (réglage de l'Administration). Barre inconnue → 0. */
+const meterageOfPlanRow = (barType: BarType | undefined, rounds: number | undefined): number =>
+  barType ? Math.round(advanceOf(barType) * (Number(rounds) || 1) * 1000) / 1000 : 0;
 
 const isMinageRowActive = (row: any): boolean => {
   const hasTeam = !!(row.minerMatricule?.trim() || row.assistantMatricule?.trim());
@@ -218,7 +297,7 @@ const recalculateExplosivesIfNeeded = (row: any, platformSettings?: any) => {
     };
   } else {
     if (!row.explosivesManualOverride) {
-      const computed = computeExplosives(row.gallerySize || 12, row.plannedRounds || 1, platformSettings, row.barType || '1.8m');
+      const computed = computeExplosives(row.advanceType, parseSection(row.gallerySize), row.plannedRounds || 1, parseBar(row.barType) || undefined);
       return {
         ...row,
         plannedHoles: computed.plannedHoles,
@@ -359,7 +438,16 @@ interface ExcelMaintenance {
 const buildContentSignature = (
   minage: any, deblayage: any, boulonnage: any, extraction: any, maintenance: any,
   chiefs: any, boutefeus: any
-): string => JSON.stringify({ minage, deblayage, boulonnage, extraction, maintenance, chiefs, boutefeus });
+): string => JSON.stringify({ minage, deblayage, boulonnage, extraction, maintenance, chiefs, boutefeus }, (k, v) => (k === '_rk' ? undefined : v)); // _rk (clé React interne) n'est jamais une modification
+
+// Clé React stable par ligne (_rk) : survit aux éditions ({...row}) mais pas persistée (retirée à l'enregistrement).
+// Sans elle, les <tr> étaient indexés par position : supprimer une ligne au milieu décalait l'état transitoire
+// (menu matricule ouvert, texte non validé) sur la ligne voisine.
+let __rowKeySeq = 0;
+const nextRowKey = () => `rk_${(++__rowKeySeq).toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+const tagRowKey = (row: any) => (row && row._rk ? row : { ...row, _rk: nextRowKey() });
+// Pose une clé sur toutes les lignes d'un objet { 'Poste 1': [...], ... } (duplication, ancien brouillon).
+const tagRowsByPost = (obj: any) => Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => [k, Array.isArray(v) ? v.map(tagRowKey) : v])) as any;
 
 const ensureMinimumRows = (
   loadedRows: any[],
@@ -383,7 +471,14 @@ const ensureMinimumRows = (
     });
 
     sectorLoaded.forEach(row => {
-      finalSectorRows.push({ ...row, sectorGroup: sec });
+      // Ancienne ligne sans type d'avancement : le chantier n'en a qu'un → on le reprend (sinon il reste à choisir).
+      let withType = row;
+      if (type === 'minage' && !row.advanceType && row.chantierId) {
+        const ch = chantiersList.find(c => c.id === row.chantierId);
+        const types = ch ? chantierAdvanceTypes(ch) : [];
+        if (types.length === 1) withType = { ...row, advanceType: types[0] };
+      }
+      finalSectorRows.push({ ...withType, sectorGroup: sec });
       const idx = unassignedLoaded.indexOf(row);
       if (idx !== -1) unassignedLoaded.splice(idx, 1);
     });
@@ -391,12 +486,11 @@ const ensureMinimumRows = (
     // If no rows were loaded/planned for this sector, provide exactly 1 clean line ready for assignment
     if (finalSectorRows.length === 0) {
       if (type === 'minage') {
-        const explosives = computeExplosives(12, 1, platformSettings);
-        const defMeterage = platformSettings?.advance_18m ?? 1.7;
+        // Ligne vide : type, section et barre seront remplis au choix du chantier
         finalSectorRows.push({
           chantierId: '', chiefMatricule: '', chiefName: '', minerMatricule: '', minerName: '',
-          assistantMatricule: '', assistantName: '', gallerySize: 12, plannedHoles: explosives.plannedHoles, realHoles: explosives.plannedHoles,
-          realRounds: 1, barType: '1.8m', meterage: defMeterage, anfo: explosives.anfo, tovex: explosives.tovex, amorces: explosives.amorces,
+          assistantMatricule: '', assistantName: '', gallerySize: null, advanceType: '', plannedHoles: 0, realHoles: 0,
+          realRounds: 1, barType: '1.8m', meterage: 0, anfo: 0, tovex: 0, amorces: 0,
           sectorGroup: sec, explosivesManualOverride: false
         });
       } else if (type === 'deblayage') {
@@ -425,9 +519,13 @@ const ensureMinimumRows = (
   }
 
   if (type === 'minage') {
-    return result.map(row => recalculateExplosivesIfNeeded(row, platformSettings));
+    return result.map(row => tagRowKey(recalculateExplosivesIfNeeded(row, platformSettings)));
   }
-  return result;
+  if (type === 'boulonnage') {
+    // Type officiel (« Soutenement » → « Soutènement ») ; un type ajouté dans l'Administration est gardé tel quel.
+    return result.map(row => tagRowKey(normalizeAnnexPlanRow(row, [...ANNEX_TYPES, String(row.type || '')])));
+  }
+  return result.map(tagRowKey);
 };
 
 export const Planning: React.FC = () => {
@@ -436,7 +534,22 @@ export const Planning: React.FC = () => {
 
   // App views: 'sheet' (Excel Mode) or 'history' (Consolidated lists)
   const [viewMode, setViewMode] = useState<'sheet' | 'history'>('sheet');
+  // Bandeau « agent affecté plusieurs fois » : replié par défaut (c'est souvent normal : chantiers voisins).
+  const [showDuplicateDetails, setShowDuplicateDetails] = useState(false);
   const [activeSheetTab, setActiveSheetTab] = useState<'minage' | 'deblayage' | 'extraction' | 'maintenance' | 'boulonnage'>('minage');
+  // Types de travaux annexes : 6 types officiels + types ajoutés dans l'Administration (settings/platform.annexTypes)
+  const { settings: rawPlatformSettings } = usePlatformSettings();
+  const annexTypeList = useMemo(() => annexTypesOf(rawPlatformSettings), [rawPlatformSettings]);
+  // Registres scellés : statut (en cours / terminé) des sondages T28, lus seulement quand l'onglet Travaux annexes est ouvert
+  const [sealedRegsForSondage, setSealedRegsForSondage] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (activeSheetTab !== 'boulonnage') return;
+    const unsub = subscribeShared('production', {}, (docs) => setSealedRegsForSondage((docs as any[]).filter(isSealedRegister)),
+      (err) => console.warn('Lecture des registres (statut des sondages) impossible :', err));
+    return () => unsub();
+  }, [activeSheetTab]);
+  const sondageStatusOf = (sd: ChantierSondage): 'en_cours' | 'termine' | null =>
+    sealedRegsForSondage ? sondageStatus(sd, sealedRegsForSondage) : null;
 
   // Core planning filters: default date is today
   // « Aujourd'hui » = date du SERVEUR, jamais celle du PC.
@@ -456,6 +569,9 @@ export const Planning: React.FC = () => {
   // Local autosave states
   const [lastAutosaveTime, setLastAutosaveTime] = useState<Date | null>(null);
   const [draftAvailable, setDraftAvailable] = useState<{ savedAt: string; data: any } | null>(null);
+  // Bannière « brouillon local » affichée : l'auto-sauvegarde ne doit JAMAIS effacer ce brouillon avant la décision (Restaurer / Ignorer)
+  const draftPendingRef = useRef(false);
+  draftPendingRef.current = !!draftAvailable;
   // Empreinte du contenu tel qu'il est ENREGISTRÉ (mise à jour après chargement et après gravure)
   const savedContentRef = useRef<string>('');
 
@@ -463,6 +579,9 @@ export const Planning: React.FC = () => {
   const [planningsHistory, setPlanningsHistory] = useState<any[]>([]);
   // Profondeur de l'historique chargé : 180 jours, puis +365 jours à chaque clic ; 'all' = tout l'historique.
   const [historyDaysBack, setHistoryDaysBack] = useState<number | 'all'>(180);
+  // Rapidité : les cahiers (180 jours de fiches + registres) ne se chargent qu'à la première ouverture de « Cahiers ».
+  const [historyWanted, setHistoryWanted] = useState(false);
+  useEffect(() => { if (viewMode === 'history') setHistoryWanted(true); }, [viewMode]);
   const historyFrom = useMemo(
     () => (historyDaysBack === 'all' ? undefined : shiftDay(format(new Date(serverNow()), 'yyyy-MM-dd'), -historyDaysBack)),
     [historyDaysBack]
@@ -490,6 +609,9 @@ export const Planning: React.FC = () => {
 
   const [chantiers, setChantiers] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
+  /** Premières réponses reçues pour chaque liste / réglage (la grille attend qu'elles soient toutes là). */
+  const [catalogsLoaded, setCatalogsLoaded] = useState({ chantiers: false, rh: false, settings: false, opSettings: false });
+  const markLoaded = (k: 'chantiers' | 'rh' | 'settings' | 'opSettings') => setCatalogsLoaded(prev => prev[k] ? prev : { ...prev, [k]: true });
   const [platformSettings, setPlatformSettings] = useState<{
     sectors: string[];
     engines: string[];
@@ -558,10 +680,13 @@ export const Planning: React.FC = () => {
   // Heure exacte du serveur (jamais l'horloge du PC) pour le verrouillage à 24 h et la fenêtre de déverrouillage.
   const [currentTime, setCurrentTime] = useState(() => serverNow());
 
+  // L'heure ne sert qu'au verrou de 24 h (fiche validée) et au compte à rebours d'un déverrouillage approuvé.
+  // Rapidité : sans l'un ni l'autre, on ne redessine plus toute la page toutes les 10 s.
+  const clockNeededRef = useRef(false);
   useEffect(() => {
     const timer = setInterval(() => {
-      setCurrentTime(serverNow());
-    }, 10000); // updates every 10 seconds to keep minutes countdown accurate
+      if (clockNeededRef.current) setCurrentTime(serverNow());
+    }, 10000); // toutes les 10 s : compte à rebours exact à la minute
     return () => clearInterval(timer);
   }, []);
 
@@ -648,20 +773,6 @@ export const Planning: React.FC = () => {
     warnings: string[];
   } | null>(null);
 
-  // Soutènement / Boulonnage Inline Modal State
-  const [activeBoulonnageModal, setActiveBoulonnageModal] = useState<{
-    post: 'Poste 1' | 'Poste 2' | 'Poste 3';
-    minageRowIndex: number;
-    chantierId: string;
-    chantierName: string;
-  } | null>(null);
-
-  const [modalBoulonnageEnabled, setModalBoulonnageEnabled] = useState(false);
-  const [modalBoulonnageType, setModalBoulonnageType] = useState<'Boulonnage' | 'Soutenement'>('Boulonnage');
-  const [modalPlannedBolts, setModalPlannedBolts] = useState<number>(20);
-  const [modalHasGrillage, setModalHasGrillage] = useState<boolean>(false);
-  const [modalGrillageQty, setModalGrillageQty] = useState<number>(0);
-
   // Planning Excel grids template state
   const [minageRowsByPost, setMinageRowsByPost] = useState<Record<'Poste 1' | 'Poste 2' | 'Poste 3', ExcelMinage[]>>({
     'Poste 1': [],
@@ -710,8 +821,12 @@ export const Planning: React.FC = () => {
       maintenanceRowsByPost,
       sectorChiefs,
       sectorBoutefeus,
+      yesterdayDateStr,        // date source de « Dupliquer J-1 » (libellés de l'analyse des écarts)
+      duplicatedFromDayData,   // le modèle « Dupliquer J-1 » voyage avec le brouillon (suivi des écarts conservé)
     };
   }, [
+    duplicatedFromDayData,
+    yesterdayDateStr,
     selectedDate,
     minageRowsByPost,
     deblayageRowsByPost,
@@ -739,7 +854,7 @@ export const Planning: React.FC = () => {
         );
         // Nothing changed since the last save: clear any stale draft, don't flag unsaved work.
         if (currentSignature === savedContentRef.current) {
-          try { localStorage.removeItem(`planning_draft_${snap.date}`); } catch (e) {}
+          if (!draftPendingRef.current) { try { localStorage.removeItem(`planning_draft_${snap.date}`); } catch (e) {} }
           return;
         }
         localStorage.setItem(`planning_draft_${snap.date}`, JSON.stringify({ ...snap, savedAt: serverIso() }));
@@ -752,11 +867,12 @@ export const Planning: React.FC = () => {
     return () => clearInterval(autosaveInterval);
   }, [isMonthClosedForPlanning]);
 
+  const hasUnsavedChangesRef = useRef<() => boolean>(() => false);
   // Prevent closing the tab with unsaved modifications
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      const draft = localStorage.getItem(`planning_draft_${selectedDate}`);
-      if (draft) {
+      // la grille actuelle diffère de ce qui est gravé (même si la sauvegarde automatique de 30 s n'est pas encore passée)
+      if (hasUnsavedChangesRef.current()) {
         e.preventDefault();
         e.returnValue = "Vous avez des modifications non enregistrées sur cette Planification. Souhaitez-vous vraiment quitter ?";
         return e.returnValue;
@@ -783,7 +899,7 @@ export const Planning: React.FC = () => {
     }
   };
 
-  const getDefaultExtractionRows = (post: 'Poste 1' | 'Poste 2' | 'Poste 3'): ExcelExtraction[] => {
+  const getDefaultExtractionRows = (post: 'Poste 1' | 'Poste 2' | 'Poste 3', forDate: string = selectedDate): ExcelExtraction[] => {
     const defaults = POST_HOURS[post];
     return [
       {
@@ -793,7 +909,7 @@ export const Planning: React.FC = () => {
         equipier2: '',
         equipier3: '',
         equipier4: '',
-        wagonsTarget: getWagonsTargetForDate(platformSettings, selectedDate),
+        wagonsTarget: getWagonsTargetForDate(platformSettings, forDate),
         wagonsActual: 0,
         sterileBureImiterEst: 0,
         startTime: defaults.start,
@@ -806,6 +922,7 @@ export const Planning: React.FC = () => {
   // le bouton « Charger les cahiers plus anciens » l'élargit. Les deux listes partagent la même borne : toute fiche
   // affichée a donc son registre scellé connu (la garde de suppression reste exacte).
   useEffect(() => {
+    if (!historyWanted) return;
     const mySite = activeSiteId || 'SMI';
     // 1. Load consolidated planning record history
     const unsubHist = subscribeShared('daily_planning_sheets', { from: historyFrom }, (docs) => {
@@ -839,11 +956,18 @@ export const Planning: React.FC = () => {
               consolidatedDeblayage.push(...activeDeblayage);
             }
             if (pVal.extraction) {
-              const activeExtraction = pVal.extraction.filter((r: any) => r.treuilliste || (r.chantierName && r.chantierName.trim() !== ''));
+              // extraction réelle = un treuilliste OU au moins un équipier ; le chantierName est toujours
+              // rempli par sanitizeExtractionRows, donc il ne peut pas servir de critère « ligne remplie »
+              const activeExtraction = pVal.extraction.filter((r: any) => {
+                // lignes sauvegardées : equipier1..4 (pas un tableau equipiers)
+                const nbEq = [r.equipier1, r.equipier2, r.equipier3, r.equipier4].filter((e: any) => String(e || '').trim()).length;
+                return String(r.treuilliste || '').trim() || nbEq > 0;
+              });
               consolidatedExtraction.push(...activeExtraction);
             }
             if (pVal.maintenance) {
-              const activeMaintenance = pVal.maintenance.filter((r: any) => r.agentMatricule && r.agentMatricule.trim() !== '');
+              // même règle que la validation : un engin seul (sans mécanicien) compte comme intervention
+              const activeMaintenance = pVal.maintenance.filter((r: any) => isFilledMaintenance(r));
               consolidatedMaintenance.push(...activeMaintenance);
             }
           });
@@ -883,7 +1007,7 @@ export const Planning: React.FC = () => {
     });
 
     return () => { unsubHist(); unsubProd(); };
-  }, [activeSiteId, historyFrom]);
+  }, [activeSiteId, historyFrom, historyWanted]);
 
   // Load baseline master configuration lists & historical saved sheets from Firestore
   useEffect(() => {
@@ -891,15 +1015,19 @@ export const Planning: React.FC = () => {
     const qChan = query(collection(db, 'chantiers'), where('status', '==', 'ouvert'), where('siteId', '==', activeSiteId));
     const unsubChan = onSnapshot(qChan, (snapshot) => {
       setChantiers(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+      markLoaded('chantiers');
     }, (err) => {
       console.warn("Lecture des chantiers impossible:", err.message);
+      markLoaded('chantiers');
     });
 
     // 3. Personnel records
     const unsubRH = subscribeShared('personnel', {}, (docs) => {
       setEmployees(docs);
+      markLoaded('rh');
     }, (err) => {
       console.warn("Lecture du personnel impossible:", err.message);
+      markLoaded('rh');
     });
 
     // 5. Platform settings (Restrictive lists)
@@ -924,8 +1052,10 @@ export const Planning: React.FC = () => {
           }
         }));
       }
+      markLoaded('settings');
     }, (err) => {
       console.warn("Permission logs on Snapshot setting platform:", err.message);
+      markLoaded('settings');
     });
 
     const unsubOpSettings = onSnapshot(doc(db, 'platform_settings', 'config'), (docSnap) => {
@@ -937,8 +1067,10 @@ export const Planning: React.FC = () => {
           advance_24m: data.advance_24m ?? 2.3,
         }));
       }
+      markLoaded('opSettings');
     }, (err) => {
       console.warn("Permission logs on Snapshot platform_settings config:", err.message);
+      markLoaded('opSettings');
     });
 
     return () => { unsubChan(); unsubRH(); unsubSettings(); unsubOpSettings(); };
@@ -984,7 +1116,9 @@ export const Planning: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     const key = selectedDate;
-    const catalogsReady = chantiers.length > 0;
+    // Toutes les listes et les réglages (objectif wagons, godets, avancement 1,7 / 2,3 m) sont arrivés — même si
+    // aucun chantier n'est ouvert : la grille n'est jamais construite avec des valeurs de secours.
+    const catalogsReady = catalogsLoaded.chantiers && catalogsLoaded.rh && catalogsLoaded.settings && catalogsLoaded.opSettings;
 
     // Before the first successful build, wait for catalogs so the grid isn't built empty.
     if (!workbookInitialized.current && !catalogsReady) return;
@@ -1002,7 +1136,7 @@ export const Planning: React.FC = () => {
       workbookInitialized.current = true;
       loadPlanningWorkbook();
     }
-  }, [selectedDate, chantiers, platformSettings]);
+  }, [selectedDate, chantiers, platformSettings, catalogsLoaded]);
 
   // Realtime subscription to modification requests subcollection for the selected day
   useEffect(() => {
@@ -1047,7 +1181,7 @@ export const Planning: React.FC = () => {
         }
       }
 
-      const draftKey = `planning_draft_${selectedDate}`;
+      const draftKey = `planning_draft_${dateAtCall}`;
       const localDraftStr = localStorage.getItem(draftKey);
       if (localDraftStr) {
         try {
@@ -1119,7 +1253,7 @@ export const Planning: React.FC = () => {
           loadedMinageByPost[p] = ensureMinimumRows(minageRowsRaw, 'minage', p, chantiers, platformSettings);
           loadedDeblayageByPost[p] = ensureMinimumRows(pData?.deblayage || [], 'deblayage', p, chantiers, platformSettings);
           loadedBoulonnageByPost[p] = ensureMinimumRows(pData?.boulonnage || [], 'boulonnage', p, chantiers, platformSettings);
-          loadedExtractionByPost[p] = sanitizeExtractionRows(pData?.extraction, currentDefaults, getWagonsTargetForDate(platformSettings, selectedDate));
+          loadedExtractionByPost[p] = sanitizeExtractionRows(pData?.extraction, currentDefaults, getWagonsTargetForDate(platformSettings, dateAtCall));
           loadedMaintenanceByPost[p] = pData?.maintenance || [];
           if (loadedMaintenanceByPost[p].length === 0) {
             loadedMaintenanceByPost[p] = getDefaultMaintenanceRows(p);
@@ -1136,6 +1270,7 @@ export const Planning: React.FC = () => {
         setDeblayageRowsByPost(loadedDeblayageByPost);
         setBoulonnageRowsByPost(loadedBoulonnageByPost);
         setExtractionRowsByPost(loadedExtractionByPost);
+        (['Poste 1','Poste 2','Poste 3'] as const).forEach(pp => { loadedMaintenanceByPost[pp] = (loadedMaintenanceByPost[pp] || []).map(tagRowKey); });
         setMaintenanceRowsByPost(loadedMaintenanceByPost);
         return;
       }
@@ -1148,7 +1283,7 @@ export const Planning: React.FC = () => {
           hoursWorked: POST_HOURS[p].duration
         }));
         loadedBoulonnageByPost[p] = ensureMinimumRows([], 'boulonnage', p, chantiers, platformSettings);
-        loadedExtractionByPost[p] = getDefaultExtractionRows(p);
+        loadedExtractionByPost[p] = getDefaultExtractionRows(p, dateAtCall);
         loadedMaintenanceByPost[p] = getDefaultMaintenanceRows(p);
       });
 
@@ -1162,6 +1297,7 @@ export const Planning: React.FC = () => {
       setDeblayageRowsByPost(loadedDeblayageByPost);
       setBoulonnageRowsByPost(loadedBoulonnageByPost);
       setExtractionRowsByPost(loadedExtractionByPost);
+      (['Poste 1','Poste 2','Poste 3'] as const).forEach(pp => { loadedMaintenanceByPost[pp] = (loadedMaintenanceByPost[pp] || []).map(tagRowKey); });
       setMaintenanceRowsByPost(loadedMaintenanceByPost);
       setSignatureInfo(null);
       setValidationInfo(null);
@@ -1187,6 +1323,7 @@ export const Planning: React.FC = () => {
     );
     return cur !== savedContentRef.current;
   };
+  hasUnsavedChangesRef.current = hasUnsavedChanges;
 
   // Changer de date abandonne les saisies non gravées : on demande confirmation (sauf fiche verrouillée, où rien ne peut être saisi).
   const requestDateChange = (newDate: string, then?: () => void) => {
@@ -1218,13 +1355,18 @@ export const Planning: React.FC = () => {
     if (!draftAvailable) return;
     const { data } = draftAvailable;
     try {
-      if (data.minageRowsByPost) setMinageRowsByPost(data.minageRowsByPost);
-      if (data.deblayageRowsByPost) setDeblayageRowsByPost(data.deblayageRowsByPost);
-      if (data.boulonnageRowsByPost) setBoulonnageRowsByPost(data.boulonnageRowsByPost);
+      if (data.minageRowsByPost) setMinageRowsByPost(tagRowsByPost(data.minageRowsByPost));
+      if (data.deblayageRowsByPost) setDeblayageRowsByPost(tagRowsByPost(data.deblayageRowsByPost));
+      if (data.boulonnageRowsByPost) setBoulonnageRowsByPost(tagRowsByPost(data.boulonnageRowsByPost));
       if (data.extractionRowsByPost) setExtractionRowsByPost(data.extractionRowsByPost);
-      if (data.maintenanceRowsByPost) setMaintenanceRowsByPost(data.maintenanceRowsByPost);
+      if (data.maintenanceRowsByPost) setMaintenanceRowsByPost(tagRowsByPost(data.maintenanceRowsByPost));
       if (data.sectorChiefs) setSectorChiefs(data.sectorChiefs);
       if (data.sectorBoutefeus) setSectorBoutefeus(data.sectorBoutefeus);
+      if (data.duplicatedFromDayData) {
+        setDuplicatedFromDayData(data.duplicatedFromDayData);
+        // date source J-1 : celle du brouillon, sinon la veille de la fiche courante
+        setYesterdayDateStr(data.yesterdayDateStr || format(addDays(new Date(`${selectedDate}T00:00:00`), -1), 'yyyy-MM-dd'));
+      }
 
       setLastAutosaveTime(new Date(data.savedAt));
       setDraftAvailable(null);
@@ -1272,10 +1414,14 @@ export const Planning: React.FC = () => {
   // Totaux d'explosifs par poste — pré-calculés (évite 3 reduce par rendu dans la boucle d'affichage)
   const explosifsTotauxParPoste = useMemo(() => {
     const posts: ('Poste 1' | 'Poste 2' | 'Poste 3')[] = ['Poste 1', 'Poste 2', 'Poste 3'];
-    const res: Record<string, { anfo: number; tovex: number; amorces: number }> = {};
+    const res: Record<string, { anfo: number; tovex: number; amorces: number; chantiers: number; meters: number }> = {};
     for (const p of posts) {
       const rows = minageRowsByPost[p] || [];
+      // Lignes « principales » avec un chantier (une sous-volée n'est pas un chantier de plus)
+      const main = rows.filter(r => !isVoleeRow(r) && !!r.chantierId);
       res[p] = {
+        chantiers: new Set(main.map(r => r.chantierId)).size,
+        meters: main.reduce((sum, r) => sum + (Number(r.meterage) || 0), 0),
         anfo: rows.reduce((sum, r) => sum + (Number(r.anfo) || 0), 0),
         tovex: rows.reduce((sum, r) => sum + (Number(r.tovex) || 0), 0),
         amorces: rows.reduce((sum, r) => sum + (Number(r.amorces) || 0), 0),
@@ -1283,6 +1429,120 @@ export const Planning: React.FC = () => {
     }
     return res;
   }, [minageRowsByPost]);
+
+  // ── Fiche A4 (PDF) des 3 postes : même charte que l'export Excel ─────────────────────────────
+  const [generatingPrint, setGeneratingPrint] = useState(false);
+  const printName = (matricule?: string, fallback?: string): string => {
+    const m = String(matricule || '').trim().toUpperCase();
+    if (!m) return (fallback || '').trim();
+    const emp = employees.find((e: any) => String(e.matricule || '').trim().toUpperCase() === m);
+    return emp ? `${emp.nom || ''} ${emp.prenom || ''}`.trim() || m : ((fallback || '').trim() || m);
+  };
+  const printChantier = (id?: string): string => {
+    if (!id) return '—';
+    if (id.startsWith('stock_')) return `Stock : ${id.replace('stock_', '')}`;
+    if (id === 'goulotte_BURE') return 'Remplissage de la goulotte';   // mêmes libellés qu'à l'écran et dans Excel
+    if (id === 'fosse_BURE') return 'Déblayage de la fosse';
+    return chantiersById.get(id)?.name || id;
+  };
+  const buildPrintData = (): PlanningPrintData => {
+    const posts: ('Poste 1' | 'Poste 2' | 'Poste 3')[] = ['Poste 1', 'Poste 2', 'Poste 3'];
+    const hours: Record<string, string> = { 'Poste 1': '07h00 – 14h00', 'Poste 2': '15h00 – 22h00', 'Poste 3': '23h00 – 06h00' };
+    const sectors = ['Imiter 1', 'Imiter 2', 'Imiter Est'] as const;
+    const defaultWagons = getWagonsTargetForDate(platformSettings, selectedDate);
+    const postes: PrintPoste[] = posts.map(p => {
+      const minRows = (minageRowsByPost[p] || []).filter((r: any) => r.chantierId?.trim() || r.minerMatricule?.trim() || r.assistantMatricule?.trim());
+      const minOrder = displayLineNumbers(minRows);
+      const minSorted = minRows.map((r, i) => ({ r, i })).sort((a, b) => (minOrder.get(a.i) || 0) - (minOrder.get(b.i) || 0)).map(x => x.r);
+      const debRows = (deblayageRowsByPost[p] || []).filter((r: any) => r.chantierId?.trim() || r.driverMatricule?.trim() || r.engineId?.trim());
+      const boulRows = (boulonnageRowsByPost[p] || []).filter((r: any) => r.chantierId?.trim() || r.minerMatricule?.trim() || r.assistantMatricule?.trim());
+      const extRows = (extractionRowsByPost[p] || []).filter((r: any) => [r.treuilliste, r.equipier1, r.equipier2, r.equipier3, r.equipier4].some(x => String(x || '').trim()));
+      const mntRows = (maintenanceRowsByPost[p] || []).filter((r: any) => r.agentMatricule?.trim() || r.engineId?.trim() || r.engineCode?.trim());
+      const usedSectors = new Set(minRows.map((r: any) => r.sectorGroup));
+      return {
+        label: p,
+        hours: hours[p],
+        chefLabel: p === 'Poste 1' ? 'responsable de secteur' : 'chef de poste',
+        chefs: sectors
+          .map(sec => ({ sec, chef: (sectorChiefs as any)?.[p]?.[sec] || '', bf: (sectorBoutefeus as any)?.[p]?.[sec] || '' }))
+          .filter(x => x.chef || x.bf || usedSectors.has(x.sec))
+          .map(x => ({ sector: x.sec, chef: printName(x.chef), boutefeu: printName(x.bf) })),
+        minage: minSorted.map((r: any) => ({
+          sector: r.sectorGroup || '—',
+          chantier: printChantier(r.chantierId),
+          miner: printName(r.minerMatricule, r.minerName),
+          aide: printName(r.assistantMatricule, r.assistantName),
+          gabarit: r.gallerySize ? `${r.gallerySize} m²` : '—',
+          barre: r.barType ? barLabelOf(r.barType) : '—',
+          advanceType: r.advanceType || '—',
+          volees: Number(r.plannedRounds ?? r.realRounds ?? 0) || 0,
+          metres: Number(r.meterage) || 0,
+          anfo: Number(r.anfo) || 0,
+          tovex: Number(r.tovex) || 0,
+          amorces: Number(r.amorces) || 0,
+        })),
+        deblayage: debRows.map((r: any) => ({
+          sector: r.sectorGroup || '—',
+          chantier: printChantier(r.chantierId),
+          conducteur: printName(r.driverMatricule, r.driverName),
+          engin: r.engineCode || r.engineId || '—',
+          godets: Number(r.godets) || 0,
+          volume: Number(r.volumeEstimated) || 0,
+          heures: Number(r.hoursWorked) || 0,
+        })),
+        boulonnage: boulRows.map((r: any) => ({
+          sector: r.sectorGroup || '—',
+          chantier: printChantier(r.chantierId),
+          miner: printName(r.minerMatricule, r.minerName),
+          aide: printName(r.assistantMatricule, r.assistantName),
+          type: readAnnexType(r, [...ANNEX_TYPES, String(r.type || '')]),
+          detail: annexDetailText(r),
+        })),
+        extraction: extRows.map((r: any) => ({
+          treuilliste: printName(r.treuilliste),
+          equipiers: [r.equipier1, r.equipier2, r.equipier3, r.equipier4].filter(x => String(x || '').trim()).map((x: string) => printName(x)),
+          wagons: r.wagonsTarget !== undefined && r.wagonsTarget !== null ? (Number(r.wagonsTarget) || 0) : defaultWagons,
+          horaire: `${(r.startTime || POST_HOURS[p].start).replace(':', 'h')} – ${(r.endTime || POST_HOURS[p].end).replace(':', 'h')}`,
+        })),
+        maintenance: mntRows.map((r: any) => ({
+          role: r.roleLabel || '—',
+          agent: printName(r.agentMatricule, r.agentName),
+          engin: r.engineCode || r.engineId || '—',
+          heures: Number(r.hoursSpent) || 0,
+          operations: r.workDescription || '',
+        })),
+      };
+    });
+    return {
+      planDate: selectedDate,
+      registreDate: planningProductionDate,
+      statut: validationInfo?.status === 'valide' ? 'Validée' : isPlanningSavedInDb ? 'Gravée' : 'Brouillon (non gravée)',
+      postes,
+    };
+  };
+  const generatePrintSheet = async () => {
+    setGeneratingPrint(true);
+    const win = window.open('', '_blank');
+    if (!win) { setGeneratingPrint(false); notify({ type: 'error', title: 'Fiche A4', message: "Le navigateur a bloqué la fenêtre du PDF : autorisez les fenêtres pour cette page." }); return; }
+    try {
+      const [{ default: libSrc }, { buildPlanningPrintHtml }] = await Promise.all([
+        import('html2pdf.js/dist/html2pdf.bundle.min.js?raw'),
+        import('../lib/planningPrint'),
+      ]);
+      win.document.open();
+      win.document.write(buildPlanningPrintHtml(buildPrintData(), {
+        libSrc,
+        logoUrl: new URL(excellenceLogoImg, window.location.href).href,
+        generatedAt: format(serverNow(), 'dd/MM/yyyy HH:mm'),
+      }));
+      win.document.close();
+    } catch {
+      win.close();
+      notify({ type: 'error', title: 'Fiche A4', message: "La fiche PDF n'a pas pu être préparée. Réessayez." });
+    } finally {
+      setGeneratingPrint(false);
+    }
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent<any>) => {
     const isEnter = e.key === 'Enter';
@@ -1294,6 +1554,31 @@ export const Planning: React.FC = () => {
 
     if (!isEnter && !isTab && !isArrowUp && !isArrowDown && !isArrowLeft && !isArrowRight) {
       return; 
+    }
+    // Tab / Maj+Tab : déplacement natif du navigateur (comme dans le Registre). L'ancien code les enfermait
+    // dans le <tbody> courant : impossible de sortir vers les boutons ou le poste suivant.
+    if (isTab) return;
+
+    // En-tête de secteur (Chef / Boutefeu) : une grande cellule (colSpan) → Entrée et flèches passent d'un champ à l'autre
+    {
+      const hdrInput = e.target as HTMLElement;
+      const hdrTd = hdrInput?.closest?.('td') as HTMLTableCellElement | null;
+      if (hdrTd && hdrTd.colSpan > 1 && !(hdrInput instanceof HTMLTextAreaElement)) {
+        const fields = Array.from(hdrTd.querySelectorAll('input:not([disabled]), select:not([disabled])')) as HTMLElement[];
+        const at = fields.indexOf(hdrInput);
+        if (at !== -1) {
+          const forward = isEnter || isArrowDown || isArrowRight;
+          if ((isArrowLeft || isArrowRight) && hdrInput instanceof HTMLInputElement && hdrInput.value &&
+              hdrInput.selectionStart !== (isArrowRight ? hdrInput.value.length : 0)) return;
+          const nxt = fields[at + (forward ? 1 : -1)];
+          if (nxt) {
+            e.preventDefault();
+            nxt.focus();
+            if (nxt instanceof HTMLInputElement) nxt.select();
+          }
+          return;
+        }
+      }
     }
 
     const currentInput = e.target as HTMLInputElement | HTMLSelectElement;
@@ -1450,14 +1735,25 @@ export const Planning: React.FC = () => {
     if (field === 'chantierId') {
       const selectedChantier = chantiers.find(c => c.id === value);
       if (selectedChantier) {
-        const sizeVal: 9 | 12 = selectedChantier.galleryType === '9m2' ? 9 : 12;
-        clone[index].gallerySize = sizeVal;
+        // La section du chantier préremplit la ligne ; un seul type → rempli, plusieurs → à choisir.
+        clone[index].gallerySize = chantierSection(selectedChantier);
+        const types = chantierAdvanceTypes(selectedChantier);
+        const cur = clone[index].advanceType;
+        clone[index].advanceType = types.length === 1 ? types[0] : (cur && types.includes(cur as AdvanceType) ? cur : '');
+        if (clone[index].advanceType) {
+          const t = clone[index].advanceType as AdvanceType;
+          if (!allowedBars(t).includes(clone[index].barType as BarType)) clone[index].barType = defaultBar(t);
+        }
       }
       // Une galerie = une seule volée par poste : le métrage correspond toujours à 1 volée.
-      const advanceFactor = clone[index].barType === '2.4m' 
-        ? (platformSettings?.advance_24m ?? 2.3) 
-        : (platformSettings?.advance_18m ?? 1.7);
-      clone[index].meterage = advanceFactor;
+      clone[index].meterage = meterageOfPlanRow(clone[index].barType, clone[index].plannedRounds);
+    }
+    if (field === 'advanceType') {
+      const t = value as AdvanceType | '';
+      clone[index].advanceType = t;
+      // La barre par défaut du type (cheminée : 1,2 m) remplace une barre qu'il ne propose pas.
+      if (t && !allowedBars(t).includes(clone[index].barType as BarType)) clone[index].barType = defaultBar(t);
+      clone[index].meterage = meterageOfPlanRow(clone[index].barType, clone[index].plannedRounds);
     }
     if (field === 'chiefMatricule') {
       const emp = employees.find(e => e.matricule?.toUpperCase() === String(value).trim().toUpperCase());
@@ -1475,11 +1771,13 @@ export const Planning: React.FC = () => {
 
 
     if (field === 'barType') {
-      const newBarType = value as '1.8m' | '2.4m';
+      const newBarType = parseBar(value) || undefined;
       clone[index].barType = newBarType;
       // Une galerie = une seule volée par poste : le métrage correspond toujours à 1 volée.
-      const advanceFactor = newBarType === '2.4m' ? (platformSettings?.advance_24m ?? 2.3) : (platformSettings?.advance_18m ?? 1.7);
-      clone[index].meterage = advanceFactor;
+      clone[index].meterage = meterageOfPlanRow(newBarType, clone[index].plannedRounds);
+    }
+    if (field === 'gallerySize') {
+      clone[index].gallerySize = value === '' || value === null ? null : parseSection(value);
     }
 
     // Cleanly and dynamically recalculate explosives of the targeted row based on activity
@@ -1562,7 +1860,7 @@ export const Planning: React.FC = () => {
     };
     setMaintenanceRowsByPost(prev => ({
       ...prev,
-      [post]: [...currentRows, newRow]
+      [post]: [...currentRows, tagRowKey(newRow)]
     }));
   };
 
@@ -1649,15 +1947,15 @@ export const Planning: React.FC = () => {
 
     const newRow: ExcelBoulonnage = {
       chantierId: '', minerMatricule: '', minerName: '', assistantMatricule: '', assistantName: '',
-      type: 'Boulonnage', plannedBolts: 20, realBolts: 0, hasGrillage: false, grillageQuantity: 0,
+      ...(annexFieldsReset('Boulonnage') as any),
       sectorGroup: sec
     };
 
     const clone = [...currentRows];
     if (lastIndex !== -1) {
-      clone.splice(lastIndex + 1, 0, newRow);
+      clone.splice(lastIndex + 1, 0, tagRowKey(newRow));
     } else {
-      clone.push(newRow);
+      clone.push(tagRowKey(newRow));
     }
     setBoulonnageRowsByPost(prev => ({ ...prev, [post]: clone }));
   };
@@ -1684,32 +1982,44 @@ export const Planning: React.FC = () => {
     const originalRows = boulonnageRowsByPost[post] || [];
     const clone = [...originalRows];
     if (!clone[index]) return;
-    
+
     let safeValue = value;
-    if (field === 'plannedBolts') {
-      const n = Number(value);
-      safeValue = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
-    } else if (field === 'grillageQuantity') {
-      const n = Number(value);
-      safeValue = Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
-    }
-    let updatedRow = { ...clone[index], [field]: safeValue };
+    if (field === 'plannedBolts') safeValue = whole(value) ?? 0;
+    else if (field === 'grillageQuantity') safeValue = tenth(value) ?? 0; // m², au dixième
+    else if (field === 'anchorHoles' || field === 'petards') safeValue = whole(value);
+    else if (field === 'plannedMeters' || field === 'anchorLengthM' || field === 'hours') safeValue = tenth(value);
+    else if (field === 'anchorBar') safeValue = parseBar(value) || '1.2m';
+    let updatedRow: any = { ...clone[index], [field]: safeValue };
     if (field === 'minerMatricule' || field === 'assistantMatricule') {
       const emp = employees.find(e => e.matricule?.toUpperCase() === String(value).trim().toUpperCase());
       const nameField = field === 'minerMatricule' ? 'minerName' : 'assistantName';
       updatedRow[nameField] = emp ? `${emp.nom} ${emp.prenom}` : '';
     }
-    
-    if (field === 'type') {
-      if (value === 'Soutenement') {
-        updatedRow.hasGrillage = true;
-        updatedRow.grillageQuantity = 0; // surface en m², à renseigner (aucune valeur inventée)
-      } else {
-        updatedRow.hasGrillage = false;
-        updatedRow.grillageQuantity = 0;
+
+    // Nouveau type : ses propres champs repartent à vide (aucune valeur d'un autre type ne reste dans la ligne)
+    if (field === 'type') updatedRow = { ...updatedRow, ...annexFieldsReset(String(value)) };
+
+    // Autre chantier : le sondage choisi appartenait à l'ancien chantier
+    if (field === 'chantierId') { updatedRow.sondageId = null; updatedRow.sondageName = null; }
+
+    if (field === 'sondageId') {
+      const ch = chantiersById.get(updatedRow.chantierId);
+      const sd = (ch?.sondages || []).find((x: ChantierSondage) => x.id === value) || null;
+      updatedRow.sondageId = sd ? sd.id : null;
+      updatedRow.sondageName = sd ? sd.name : null;
+      const apply = () => {
+        clone[index] = updatedRow;
+        setBoulonnageRowsByPost(prev => ({ ...prev, [post]: clone }));
+      };
+      // Sondage déjà déclaré terminé : on demande confirmation avant de le planifier
+      if (sd && sondageStatusOf(sd) === 'termine') {
+        safeConfirm(`Le sondage ${sd.name} du chantier ${ch?.name || updatedRow.chantierId} est déclaré terminé. Êtes-vous sûr qu'il reste des travaux dans ce sondage ?`, apply);
+        return;
       }
+      apply();
+      return;
     }
-    
+
     clone[index] = updatedRow;
     setBoulonnageRowsByPost(prev => ({ ...prev, [post]: clone }));
   };
@@ -1725,16 +2035,16 @@ export const Planning: React.FC = () => {
 
     const newRow: ExcelMinage = recalculateExplosivesIfNeeded({
       chantierId: '', chiefMatricule: '', chiefName: '', minerMatricule: '', minerName: '',
-      assistantMatricule: '', assistantName: '', gallerySize: 12, plannedHoles: 0, realHoles: 0,
-      realRounds: 1, barType: '1.8m', meterage: platformSettings?.advance_18m ?? 1.7, anfo: 0, tovex: 0, amorces: 0,
+      assistantMatricule: '', assistantName: '', gallerySize: null, advanceType: '', plannedHoles: 0, realHoles: 0,
+      realRounds: 1, barType: '1.8m', meterage: 0, anfo: 0, tovex: 0, amorces: 0,
       sectorGroup: sec, explosivesManualOverride: false
     }, platformSettings);
 
     const clone = [...currentRows];
     if (lastIndex !== -1) {
-      clone.splice(lastIndex + 1, 0, newRow);
+      clone.splice(lastIndex + 1, 0, tagRowKey(newRow));
     } else {
-      clone.push(newRow);
+      clone.push(tagRowKey(newRow));
     }
     setMinageRowsByPost(prev => ({ ...prev, [post]: clone }));
   };
@@ -1780,9 +2090,9 @@ export const Planning: React.FC = () => {
 
     const clone = [...currentRows];
     if (lastIndex !== -1) {
-      clone.splice(lastIndex + 1, 0, newRow);
+      clone.splice(lastIndex + 1, 0, tagRowKey(newRow));
     } else {
-      clone.push(newRow);
+      clone.push(tagRowKey(newRow));
     }
     setDeblayageRowsByPost(prev => ({ ...prev, [post]: clone }));
   };
@@ -1805,9 +2115,9 @@ export const Planning: React.FC = () => {
 
     const clone = [...currentRows];
     if (lastIndex !== -1) {
-      clone.splice(lastIndex + 1, 0, newRow);
+      clone.splice(lastIndex + 1, 0, tagRowKey(newRow));
     } else {
-      clone.push(newRow);
+      clone.push(tagRowKey(newRow));
     }
     setDeblayageRowsByPost(prev => ({ ...prev, [post]: clone }));
   };
@@ -1826,8 +2136,8 @@ export const Planning: React.FC = () => {
       sectorGroup: sec
     };
     const clone = [...currentRows];
-    if (lastIndex !== -1) clone.splice(lastIndex + 1, 0, newRow);
-    else clone.push(newRow);
+    if (lastIndex !== -1) clone.splice(lastIndex + 1, 0, tagRowKey(newRow));
+    else clone.push(tagRowKey(newRow));
     setDeblayageRowsByPost(prev => ({ ...prev, [post]: clone }));
   };
 
@@ -1845,8 +2155,8 @@ export const Planning: React.FC = () => {
       sectorGroup: sec
     };
     const clone = [...currentRows];
-    if (lastIndex !== -1) clone.splice(lastIndex + 1, 0, newRow);
-    else clone.push(newRow);
+    if (lastIndex !== -1) clone.splice(lastIndex + 1, 0, tagRowKey(newRow));
+    else clone.push(tagRowKey(newRow));
     setDeblayageRowsByPost(prev => ({ ...prev, [post]: clone }));
   };
 
@@ -1885,9 +2195,11 @@ export const Planning: React.FC = () => {
     }
     const selectedDateObj = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
 
-    // Check if the selected target date is a Monday (1)
-    if (selectedDateObj.getDay() === 1) {
-      safeAlert("Les lundis, la composition des équipes et la rotation des postes changent à SMI Imiter. La planification du lundi doit être configurée à la main : la duplication de la veille est désactivée pour cette date.", "Planification SMI", "info");
+    // Le LUNDI, la composition des équipes et la rotation des postes changent à SMI Imiter.
+    // La fiche qui prépare le registre du lundi est celle du DIMANCHE (planning de la veille) : c'est elle qui se fait
+    // à la main. La fiche du lundi (registre du mardi) peut de nouveau dupliquer celle du dimanche.
+    if (selectedDateObj.getDay() === 0) {
+      safeAlert("Le lundi, la composition des équipes et la rotation des postes changent à SMI Imiter. Cette fiche du dimanche prépare le registre du lundi : elle doit être configurée à la main, la duplication de la veille est désactivée pour cette date.", "Planification SMI", "info");
       return;
     }
 
@@ -2046,11 +2358,12 @@ export const Planning: React.FC = () => {
 
       setMinageRowsByPost(clonedMinage);
       setDeblayageRowsByPost(clonedDeblayage);
-      setBoulonnageRowsByPost(clonedBoulonnage);
+      setBoulonnageRowsByPost(tagRowsByPost(clonedBoulonnage));
       setSectorChiefs(clonedSectorChiefs);
       setSectorBoutefeus(clonedSectorBoutefeus);
       setExtractionRowsByPost(clonedExtraction);
-      setMaintenanceRowsByPost(clonedMaintenance);
+      setMaintenanceRowsByPost(tagRowsByPost(clonedMaintenance));
+      setDraftAvailable(null); // la grille vient d'être remplacée par le J-1 : un ancien brouillon ne doit plus pouvoir l'écraser
 
       safeAlert(`Les données du J-1 (${frDate(yesterdayDateStr)}) sont importées. Le secrétaire de permanence doit maintenant ajuster la planification de la journée si nécessaire.`, "Planification SMI", "success");
     } catch (err) {
@@ -2074,6 +2387,24 @@ export const Planning: React.FC = () => {
       'Poste 3': 'poste3'
     };
 
+    // Les lignes d'hier et d'aujourd'hui sont appariées par leur CLÉ (chantier, conducteur, engin…), pas par leur rang :
+    // supprimer ou ajouter une ligne ne décale plus toutes les comparaisons.
+    const alignByKey = (oldL: any[], curL: any[], key: (r: any) => string): [any[], any[]] => {
+      const used = new Set<number>(), a: any[] = [], b: any[] = [];
+      oldL.forEach(o => {
+        const j = curL.findIndex((c, ci) => !used.has(ci) && key(c) === key(o));
+        a.push(o); b.push(j >= 0 ? curL[j] : undefined); if (j >= 0) used.add(j);
+      });
+      curL.forEach((c, ci) => { if (!used.has(ci)) { a.push(undefined); b.push(c); } });
+      return [a, b];
+    };
+    const norm = (v: any) => (v === undefined || v === null ? '' : String(v).trim().toUpperCase());
+    /** Champs supplémentaires comparés sur une ligne appariée (section, barre, explosifs, heures, grillage…). */
+    const diffFields = (type: string, post: string, who: string, o: any, n: any, fields: Array<[string, string, string?]>) => {
+      fields.forEach(([f, label, unit]) => {
+        if (norm(o?.[f]) !== norm(n?.[f])) diffs.push({ type, post, desc: `${who} : ${label} | ${o?.[f] ?? '—'}${unit || ''} ➔ ${n?.[f] ?? '—'}${unit || ''}` });
+      });
+    };
     posts.forEach(p => {
       const srcKey = dbPostMapping[p];
       const srcPost = duplicatedFromDayData.postes?.[srcKey] || {};
@@ -2099,8 +2430,7 @@ export const Planning: React.FC = () => {
       const oldMinage = srcPost.minage || [];
       const currentMinage = minageRowsByPost[p] || [];
       const filterMin = (list: any[]) => list.filter((r: any) => r.chantierId !== '' && (r.minerMatricule?.trim() || r.assistantMatricule?.trim()));
-      const fOldMin = filterMin(oldMinage);
-      const fCurMin = filterMin(currentMinage);
+      const [fOldMin, fCurMin] = alignByKey(filterMin(oldMinage), filterMin(currentMinage), r => norm(r.chantierId));
 
       const maxMinLen = Math.max(fOldMin.length, fCurMin.length);
       for (let i = 0; i < maxMinLen; i++) {
@@ -2122,16 +2452,9 @@ export const Planning: React.FC = () => {
             desc: `Nouveau : Chantier ${chName} attribué à ${getEmployeeName(newRow.minerMatricule)}`
           });
         } else if (oldRow && newRow) {
-          const chOldName = chantiers.find(c => c.id === oldRow.chantierId)?.name || 'Chantier';
+          diffFields('Minage', p, `Chantier ${chantiers.find(c => c.id === newRow.chantierId)?.name || 'Chantier'}`, oldRow, newRow, [['advanceType', "Type d'avancement"], ['gallerySize', 'Section', ' m²'], ['barType', 'Barre'], ['meterage', 'Métrage', ' m'], ['anfo', 'ANFO', ' kg'], ['tovex', 'Tovex', ' kg'], ['amorces', 'Amorces'], ['explosivesManualOverride', 'Explosifs saisis à la main']]);
           const chNewName = chantiers.find(c => c.id === newRow.chantierId)?.name || 'Chantier';
           
-          if (oldRow.chantierId !== newRow.chantierId) {
-            diffs.push({
-              type: 'Minage',
-              post: p,
-              desc: `Ligne ${i + 1} : Chantier modifié ${chOldName} ➔ ${chNewName}`
-            });
-          }
           if (oldRow.minerMatricule?.trim().toUpperCase() !== newRow.minerMatricule?.trim().toUpperCase()) {
             diffs.push({
               type: 'Minage',
@@ -2143,7 +2466,7 @@ export const Planning: React.FC = () => {
             diffs.push({
               type: 'Minage',
               post: p,
-              desc: `Chantier ${chNewName} : Aide-Mineur changé | ${getEmployeeName(oldRow.assistantMatricule) || 'Aucun'} ➔ ${getEmployeeName(newRow.assistantMatricule)}`
+              desc: `Chantier ${chNewName} : aide-mineur changé | ${getEmployeeName(oldRow.assistantMatricule) || 'Aucun'} ➔ ${getEmployeeName(newRow.assistantMatricule)}`
             });
           }
           if (Number(oldRow.plannedHoles) !== Number(newRow.plannedHoles)) {
@@ -2159,9 +2482,8 @@ export const Planning: React.FC = () => {
       // 3. Deblayage
       const oldDeb = srcPost.deblayage || [];
       const currentDeb = deblayageRowsByPost[p] || [];
-      const filterDeb = (list: any[]) => list.filter((r: any) => r.driverMatricule !== '');
-      const fOldDeb = filterDeb(oldDeb);
-      const fCurDeb = filterDeb(currentDeb);
+      const filterDeb = (list: any[]) => list.filter((r: any) => (r.driverMatricule || '').trim() !== '');
+      const [fOldDeb, fCurDeb] = alignByKey(filterDeb(oldDeb), filterDeb(currentDeb), r => norm(r.driverMatricule));
 
       const maxDebLen = Math.max(fOldDeb.length, fCurDeb.length);
       for (let i = 0; i < maxDebLen; i++) {
@@ -2192,7 +2514,7 @@ export const Planning: React.FC = () => {
             diffs.push({
               type: 'Déblayage',
               post: p,
-              desc: `Conducteur ${getEmployeeName(newRow.driverMatricule)} : Engin | ${oldRow.engineCode || 'Aucun'} ➔ ${newRow.engineCode || 'Aucun'}`
+              desc: `Conducteur ${getEmployeeName(newRow.driverMatricule)} : Engin | ${oldRow.engineCode || oldRow.engineId || 'Aucun'} ➔ ${newRow.engineCode || newRow.engineId || 'Aucun'}`
             });
           }
           if (oldRow.chantierId !== newRow.chantierId) {
@@ -2224,41 +2546,48 @@ export const Planning: React.FC = () => {
       // 4. Extraction
       const oldExt = srcPost.extraction || [];
       const currentExt = extractionRowsByPost[p] || [];
-      const fOldExt = oldExt[0] || {};
-      const fCurExt = currentExt[0] || {};
+      const fOldExt: any = { ...(oldExt[0] || {}) };
+      const fCurExt: any = { ...(currentExt[0] || {}) };
+      // ancien nom de champ (treuilliste1) lu comme au chargement
+      fOldExt.treuilliste = fOldExt.treuilliste || fOldExt.treuilliste1 || '';
+      fCurExt.treuilliste = fCurExt.treuilliste || fCurExt.treuilliste1 || '';
+      // Comparer la cible wagons et les horaires si l'un des deux jours a une VRAIE extraction
+      // (treuilliste ou au moins un équipier). Ainsi : pas de faux écart sur une ligne par défaut vide,
+      // mais un changement volontaire est bien détecté même si J-1 n'avait pas d'extraction.
+      const hasTeam = (r: any) => !!(String(r?.treuilliste || r?.treuilliste1 || '').trim()
+        || [r?.equipier1, r?.equipier2, r?.equipier3, r?.equipier4].some(e => String(e || '').trim()));
+      const oldHadExt = hasTeam(fOldExt) || hasTeam(fCurExt);
 
-      if (fOldExt && fCurExt) {
-        if (fOldExt.treuilliste !== fCurExt.treuilliste) {
-          diffs.push({
-            type: 'Extraction',
-            post: p,
-            desc: `Treuilliste : ${getEmployeeName(fOldExt.treuilliste) || 'Aucun'} ➔ ${getEmployeeName(fCurExt.treuilliste)}`
-          });
-        }
-        if (fOldExt.wagonsTarget !== fCurExt.wagonsTarget) {
-          diffs.push({
-            type: 'Extraction',
-            post: p,
-            desc: `Cible wagons : ${fOldExt.wagonsTarget} ➔ ${fCurExt.wagonsTarget}`
-          });
-        }
-        ['equipier1', 'equipier2', 'equipier3', 'equipier4'].forEach((eq, idx) => {
-          if (fOldExt[eq] !== fCurExt[eq]) {
-            diffs.push({
-              type: 'Extraction',
-              post: p,
-              desc: `Équipier ${idx + 1} : ${getEmployeeName(fOldExt[eq]) || 'Aucun'} ➔ ${getEmployeeName(fCurExt[eq])}`
-            });
-          }
+      if (norm(fOldExt.treuilliste) !== norm(fCurExt.treuilliste)) {
+        diffs.push({
+          type: 'Extraction',
+          post: p,
+          desc: `Treuilliste : ${getEmployeeName(fOldExt.treuilliste) || 'Aucun'} ➔ ${getEmployeeName(fCurExt.treuilliste) || 'Aucun'}`
         });
       }
+      if (oldHadExt && norm(fOldExt.wagonsTarget) !== norm(fCurExt.wagonsTarget)) {
+        diffs.push({
+          type: 'Extraction',
+          post: p,
+          desc: `Cible wagons : ${fOldExt.wagonsTarget ?? '—'} ➔ ${fCurExt.wagonsTarget ?? '—'}`
+        });
+      }
+      if (oldHadExt) diffFields('Extraction', p, 'Horaires', fOldExt, fCurExt, [['startTime', 'début'], ['endTime', 'fin']]);
+      ['equipier1', 'equipier2', 'equipier3', 'equipier4'].forEach((eq, idx) => {
+        if (norm(fOldExt[eq]) !== norm(fCurExt[eq])) {
+          diffs.push({
+            type: 'Extraction',
+            post: p,
+            desc: `Équipier ${idx + 1} : ${getEmployeeName(fOldExt[eq]) || 'Aucun'} ➔ ${getEmployeeName(fCurExt[eq]) || 'Aucun'}`
+          });
+        }
+      });
 
       // 5. Maintenance
       const oldMaint = srcPost.maintenance || [];
       const currentMaint = maintenanceRowsByPost[p] || [];
-      const filterMaint = (list: any[]) => list.filter((r: any) => r.agentMatricule !== '');
-      const fOldMaint = filterMaint(oldMaint);
-      const fCurMaint = filterMaint(currentMaint);
+      const filterMaint = (list: any[]) => list.filter((r: any) => (r.agentMatricule || '').trim() !== '' || (r.engineId || r.engineCode || '').trim() !== '');
+      const [fOldMaint, fCurMaint] = alignByKey(filterMaint(oldMaint), filterMaint(currentMaint), r => norm(r.engineId || r.engineCode || r.agentMatricule));
 
       const maxMaintLen = Math.max(fOldMaint.length, fCurMaint.length);
       for (let i = 0; i < maxMaintLen; i++) {
@@ -2278,6 +2607,7 @@ export const Planning: React.FC = () => {
             desc: `Nouveau : Agent ${getEmployeeName(newRow.agentMatricule)} (${newRow.roleLabel})`
           });
         } else if (oldRow && newRow) {
+          diffFields('Maintenance', p, `Engin ${newRow.engineCode || newRow.engineId || ''}`, oldRow, newRow, [['hoursSpent', 'Heures', ' h'], ['roleLabel', 'Rôle']]); // l'engin est comparé plus bas (code lisible) : plus de doublon
           if (oldRow.agentMatricule?.trim().toUpperCase() !== newRow.agentMatricule?.trim().toUpperCase()) {
             diffs.push({
               type: 'Maintenance',
@@ -2285,18 +2615,18 @@ export const Planning: React.FC = () => {
               desc: `Ligne ${i + 1} : Agent changé | ${getEmployeeName(oldRow.agentMatricule)} ➔ ${getEmployeeName(newRow.agentMatricule)}`
             });
           }
-          if (oldRow.engineCode !== newRow.engineCode) {
+          if ((oldRow.engineCode || oldRow.engineId || '') !== (newRow.engineCode || newRow.engineId || '')) {
             diffs.push({
               type: 'Maintenance',
               post: p,
-              desc: `Agent ${getEmployeeName(newRow.agentMatricule)} : Engin | ${oldRow.engineCode || 'Aucun'} ➔ ${newRow.engineCode || 'Aucun'}`
+              desc: `Agent ${getEmployeeName(newRow.agentMatricule)} : Engin | ${oldRow.engineCode || oldRow.engineId || 'Aucun'} ➔ ${newRow.engineCode || newRow.engineId || 'Aucun'}`
             });
           }
-          if (oldRow.workDescription !== newRow.workDescription) {
+          if ((oldRow.workDescription || '').trim() !== (newRow.workDescription || '').trim()) {
             diffs.push({
               type: 'Maintenance',
               post: p,
-              desc: `Agent ${getEmployeeName(newRow.agentMatricule)} : Description | "${oldRow.workDescription}" ➔ "${newRow.workDescription}"`
+              desc: `Agent ${getEmployeeName(newRow.agentMatricule)} : Description | "${oldRow.workDescription || ''}" ➔ "${newRow.workDescription || ''}"`
             });
           }
         }
@@ -2305,9 +2635,8 @@ export const Planning: React.FC = () => {
       // 6. Boulonnage / Soutènement
       const oldBoul = srcPost.boulonnage || [];
       const currentBoul = boulonnageRowsByPost[p] || [];
-      const filterBoul = (list: any[]) => list.filter((r: any) => r.chantierId !== '' && (r.minerMatricule?.trim() || r.assistantMatricule?.trim()));
-      const fOldBoul = filterBoul(oldBoul);
-      const fCurBoul = filterBoul(currentBoul);
+      const filterBoul = (list: any[]) => list.filter(isFilledBoulonnage);
+      const [fOldBoul, fCurBoul] = alignByKey(filterBoul(oldBoul), filterBoul(currentBoul), r => norm(r.chantierId));
 
       const maxBoulLen = Math.max(fOldBoul.length, fCurBoul.length);
       for (let i = 0; i < maxBoulLen; i++) {
@@ -2329,16 +2658,9 @@ export const Planning: React.FC = () => {
             desc: `Nouveau : Chantier ${chName} attribué à ${getEmployeeName(newRow.minerMatricule)}`
           });
         } else if (oldRow && newRow) {
-          const chOldName = chantiers.find(c => c.id === oldRow.chantierId)?.name || 'Chantier';
+          diffFields('Boulonnage', p, `Chantier ${chantiers.find(c => c.id === newRow.chantierId)?.name || 'Chantier'}`, oldRow, newRow, [['type', 'Type'], ['plannedBolts', 'Boulons'], ['hasGrillage', 'Grillage'], ['grillageQuantity', 'Quantité grillage', ' m²'], ['sondageName', 'Sondage'], ['plannedMeters', 'Mètres prévus', ' m'], ['anchorHoles', "Trous d'ancrage"], ['anchorBar', "Barre d'ancrage"], ['anchorLengthM', "Longueur d'ancrage", ' m'], ['madObject', 'Objet'], ['hours', 'Heures', ' h'], ['petards', 'Pétards'], ['annexRemark', 'Remarque']]);
           const chNewName = chantiers.find(c => c.id === newRow.chantierId)?.name || 'Chantier';
 
-          if (oldRow.chantierId !== newRow.chantierId) {
-            diffs.push({
-              type: 'Boulonnage',
-              post: p,
-              desc: `Ligne ${i + 1} : Chantier modifié ${chOldName} ➔ ${chNewName}`
-            });
-          }
           if (oldRow.minerMatricule?.trim().toUpperCase() !== newRow.minerMatricule?.trim().toUpperCase()) {
             diffs.push({
               type: 'Boulonnage',
@@ -2385,62 +2707,6 @@ export const Planning: React.FC = () => {
     return diffs;
   };
 
-  const saveModalBoulonnage = () => {
-    if (!activeBoulonnageModal) return;
-    const { post, minageRowIndex, chantierId } = activeBoulonnageModal;
-    
-    // Get miner and assistant info from the corresponding minage row
-    const minageRow = minageRowsByPost[post]?.[minageRowIndex];
-    const minerMatricule = minageRow?.minerMatricule || '';
-    const minerName = minageRow?.minerName || '';
-    const assistantMatricule = minageRow?.assistantMatricule || '';
-    const assistantName = minageRow?.assistantName || '';
-    const sectorGroup = minageRow?.sectorGroup || 'Autres / Non classés';
-
-    setBoulonnageRowsByPost(prev => {
-      const currentList = [...(prev[post] || [])];
-      const bIdx = currentList.findIndex(r => r.chantierId === chantierId);
-      
-      if (modalBoulonnageEnabled) {
-        const updatedRow: ExcelBoulonnage = {
-          chantierId,
-          minerMatricule,
-          minerName,
-          assistantMatricule,
-          assistantName,
-          type: modalBoulonnageType,
-          plannedBolts: modalPlannedBolts,
-          realBolts: 0,
-          hasGrillage: modalHasGrillage,
-          grillageQuantity: modalHasGrillage ? modalGrillageQty : 0,
-          sectorGroup
-        };
-
-        if (bIdx !== -1) {
-          currentList[bIdx] = updatedRow;
-        } else {
-          currentList.push(updatedRow);
-        }
-      } else {
-        // Disabled or cleared
-        if (bIdx !== -1) {
-          // Reset bolts to 0 to disable it
-          currentList[bIdx] = {
-            ...currentList[bIdx],
-            plannedBolts: 0,
-            realBolts: 0,
-            hasGrillage: false,
-            grillageQuantity: 0,
-            type: 'Boulonnage'
-          };
-        }
-      }
-      return { ...prev, [post]: currentList };
-    });
-
-    // Mark unsaved local changes to trigger local draft sync
-    setActiveBoulonnageModal(null);
-  };
 
   const getPlanningValidationReport = () => {
     const warnings: string[] = [];
@@ -2477,6 +2743,7 @@ export const Planning: React.FC = () => {
       });
 
       // MINAGE
+      const minageNo = displayLineNumbers(minageRowsByPost[p] || []);
       (minageRowsByPost[p] || []).forEach((row, idx) => {
         if (isVoleeRow(row)) return; // ne pas compter les sous-volées
         const hasTeam = !!(row.minerMatricule?.trim() || row.assistantMatricule?.trim());
@@ -2488,49 +2755,47 @@ export const Planning: React.FC = () => {
           summary.totalAmorces += Number(row.amorces) || 0;
           checkMatricule(row.minerMatricule, `minage ${p}`);
           checkMatricule(row.assistantMatricule, `minage ${p}`);
-        } else if (!row.chantierId && hasTeam) {
-          warnings.push(`${p} — Minage, ligne ${idx + 1} : agent affecté mais aucun chantier sélectionné`);
+        } else if (!row.chantierId && (row.minerMatricule?.trim() || row.assistantMatricule?.trim())) {
+          warnings.push(`${p} — Minage, ligne ${minageNo.get(idx) ?? idx + 1} : agent affecté mais aucun chantier sélectionné`);
         } else if (row.chantierId && !hasTeam) {
-          warnings.push(`${p} — Minage, ligne ${idx + 1} : chantier sélectionné mais aucun mineur ni aide-mineur affecté`);
+          warnings.push(`${p} — Minage, ligne ${minageNo.get(idx) ?? idx + 1} : chantier sélectionné mais aucun mineur ni aide-mineur affecté`);
         }
       });
 
       // DEBLAYAGE (comptage par équipe : un conducteur unique par poste)
       const postDrivers = new Set<string>();
+      const deblayageNo = displayLineNumbers(deblayageRowsByPost[p] || []);
       (deblayageRowsByPost[p] || []).forEach((row, idx) => {
         const hasDriver = !!(row.driverMatricule?.trim() || row.driverName?.trim());
         if (row.chantierId && hasDriver) {
           postDrivers.add(row.driverMatricule?.trim().toUpperCase() || row.driverName?.trim().toUpperCase());
           checkMatricule(row.driverMatricule, `déblayage ${p}`);
           if (!row.engineId && !row.engineCode) {
-            warnings.push(`${p} — Déblayage, ligne ${idx + 1} : conducteur affecté mais aucun engin choisi`);
+            warnings.push(`${p} — Déblayage, ligne ${deblayageNo.get(idx) ?? idx + 1} : conducteur affecté mais aucun engin choisi`);
           }
           if (!(Number(row.godets) > 0)) {
-            warnings.push(`${p} — Déblayage, ligne ${idx + 1} : conducteur affecté mais aucun godet prévu`);
+            warnings.push(`${p} — Déblayage, ligne ${deblayageNo.get(idx) ?? idx + 1} : conducteur affecté mais aucun godet prévu`);
           }
         } else if (!row.chantierId && hasDriver) {
-          warnings.push(`${p} — Déblayage, ligne ${idx + 1} : conducteur affecté mais aucun chantier sélectionné`);
+          warnings.push(`${p} — Déblayage, ligne ${deblayageNo.get(idx) ?? idx + 1} : conducteur affecté mais aucun chantier sélectionné`);
         } else if (row.chantierId && !hasDriver) {
-          warnings.push(`${p} — Déblayage, ligne ${idx + 1} : chantier sélectionné mais aucun conducteur affecté`);
+          warnings.push(`${p} — Déblayage, ligne ${deblayageNo.get(idx) ?? idx + 1} : chantier sélectionné mais aucun conducteur affecté`);
         }
       });
       summary.deblayage += postDrivers.size;
 
       // BOULONNAGE
+      const boulonnageNo = displayLineNumbers(boulonnageRowsByPost[p] || []);
       (boulonnageRowsByPost[p] || []).forEach((row, idx) => {
-        const hasTeam = !!(row.minerMatricule?.trim() || row.assistantMatricule?.trim());
-        if (row.chantierId && hasTeam) {
+        if (isFilledBoulonnage(row)) {
           summary.boulonnage++;
           checkMatricule(row.minerMatricule, `boulonnage ${p}`);
           checkMatricule(row.assistantMatricule, `boulonnage ${p}`);
-          if (!(Number(row.plannedBolts) > 0)) {
-            warnings.push(`${p} — Boulonnage, ligne ${idx + 1} : aucun boulon planifié`);
-          }
-          if (row.type === 'Soutenement' && !(Number(row.grillageQuantity) > 0)) {
-            warnings.push(`${p} — Soutènement, ligne ${idx + 1} : surface de grillage (m²) non renseignée`);
-          }
-        } else if (!row.chantierId && hasTeam) {
-          warnings.push(`${p} — Boulonnage / Soutènement, ligne ${idx + 1} : agent affecté mais aucun chantier sélectionné`);
+          annexPlanWarnings(row).forEach(w => warnings.push(`${p} — ${row.type || 'Travaux annexes'}, ligne ${boulonnageNo.get(idx) ?? idx + 1} : ${w}`));
+        } else if (!row.chantierId && (row.minerMatricule?.trim() || row.assistantMatricule?.trim())) {
+          warnings.push(`${p} — Travaux annexes, ligne ${boulonnageNo.get(idx) ?? idx + 1} : agent affecté mais aucun chantier sélectionné`);
+        } else if (row.chantierId) {
+          warnings.push(`${p} — Travaux annexes, ligne ${boulonnageNo.get(idx) ?? idx + 1} : chantier sélectionné mais aucun mineur ni aide-mineur affecté (ligne non enregistrée)`);
         }
       });
 
@@ -2540,8 +2805,9 @@ export const Planning: React.FC = () => {
         const nbEquipiers = [row.equipier1, row.equipier2, row.equipier3, row.equipier4].filter(e => !!(e && String(e).trim())).length;
         summary.wagonsObjectif += target;
         summary.wagonsPlanifies += plannedWagonsOfRow(row, defaultWagons);
-        if (row.treuilliste) {
-          summary.extraction++;
+        // un poste compte dès qu'une personne y est affectée (même règle que le compteur du haut, la gravure et Excel)
+        if ((row.treuilliste || '').trim() || nbEquipiers > 0) summary.extraction++;
+        if ((row.treuilliste || '').trim()) {
           if (nbEquipiers === 0) {
             warnings.push(`${p} — Extraction : treuilliste affecté mais aucun équipier. Les ${target} wagons de ce poste ne sont pas comptés tant qu'aucun équipier n'est affecté.`);
           }
@@ -2554,8 +2820,11 @@ export const Planning: React.FC = () => {
 
       // MAINTENANCE
       (maintenanceRowsByPost[p] || []).forEach((row, idx) => {
-        if (row.agentMatricule) {
-          summary.maintenance++;
+        if (!isFilledMaintenance(row)) return;
+        summary.maintenance++;
+        if (!(row.agentMatricule || '').trim()) {
+          warnings.push(`${p} — Maintenance, ligne ${idx + 1} : intervention sur ${row.engineCode || row.engineId} sans mécanicien affecté`);
+        } else {
           checkMatricule(row.agentMatricule, `maintenance ${p}`);
           if (!row.engineId && !row.engineCode) {
             warnings.push(`${p} — Maintenance, ligne ${idx + 1} : agent affecté (${row.roleLabel}) mais aucun engin sélectionné`);
@@ -2591,6 +2860,20 @@ export const Planning: React.FC = () => {
     }
     if (duplicatedFromDayData && !isEcartAccepted) {
       safeAlert(`Écarts non validés : vous avez dupliqué la planification d'hier (${frDate(yesterdayDateStr)}) mais vous n'avez pas encore validé les écarts.\n\nVérifiez l'analyse des écarts en bas de page, puis cliquez sur « Valider les écarts de planification J-1 » pour autoriser l'enregistrement.`, "Planification SMI", "info");
+      setSaveStatus('idle');
+      return;
+    }
+
+    // Type d'avancement OBLIGATOIRE sur chaque ligne de minage active (le chantier et le poste sont cités).
+    const missingType: string[] = [];
+    (['Poste 1', 'Poste 2', 'Poste 3'] as const).forEach(p => {
+      (minageRowsByPost[p] || []).forEach(row => {
+        if (isVoleeRow(row) || !isMinageRowActive(row) || row.advanceType) return;
+        missingType.push(`${p} — ${chantiers.find(c => c.id === row.chantierId)?.name || row.chantierId}`);
+      });
+    });
+    if (missingType.length > 0) {
+      safeAlert(`Type d'avancement manquant : choisissez-le sur chaque ligne de minage avant d'enregistrer.\n\n${missingType.join('\n')}`, "Planification SMI", "error");
       setSaveStatus('idle');
       return;
     }
@@ -2663,7 +2946,7 @@ export const Planning: React.FC = () => {
 
         const pMinage = pMinageObj.filter(r => r.chantierId && (r.minerMatricule?.trim() || r.assistantMatricule?.trim()));
         const pDeblayage = deblayageRowsByPost[p].filter(r => r.chantierId && (r.driverMatricule?.trim() || r.driverName?.trim() || r.engineId || (Number(r.godets) > 0)));
-        const pBoulonnage = (boulonnageRowsByPost[p] || []).filter(r => r.chantierId && (r.minerMatricule?.trim() || r.assistantMatricule?.trim() || (Number(r.plannedBolts) > 0 && r.minerName?.trim())));
+        const pBoulonnage = (boulonnageRowsByPost[p] || []).filter(isFilledBoulonnage);
         
         if (!newPostesObj[pk]) {
           newPostesObj[pk] = {
@@ -2680,14 +2963,17 @@ export const Planning: React.FC = () => {
           };
         }
 
+        // retire la clé React interne _rk avant l'enregistrement (elle ne doit pas partir en base)
+        const stripRk = (arr: any[]) => (arr || []).map(({ _rk, ...rest }: any) => rest);
         newPostesObj[pk] = {
           ...newPostesObj[pk],
           status: 'planifie',
-          minage: pMinage,
-          deblayage: pDeblayage,
-          boulonnage: pBoulonnage,
-          extraction: extractionRowsByPost[p] || [],
-          maintenance: (maintenanceRowsByPost[p] || []).filter(r => r.agentMatricule !== ''),
+          minage: stripRk(pMinage),
+          deblayage: stripRk(pDeblayage),
+          boulonnage: stripRk(pBoulonnage),
+          extraction: stripRk(extractionRowsByPost[p] || []),
+          // une ligne « engin + travaux » sans mécanicien encore désigné est gardée (comme à l'impression et dans Excel)
+          maintenance: stripRk((maintenanceRowsByPost[p] || []).filter(isFilledMaintenance)),
           sectorChiefs: sectorChiefs[p] || {},
           sectorBoutefeus: sectorBoutefeus[p] || {}
         };
@@ -2718,7 +3004,9 @@ export const Planning: React.FC = () => {
         lastModifiedAt: nowStr,
         validatedBy: validatedByVal,
         validatedByUid: validatedByUidVal,
-        validatedAt: validatedAtVal
+        validatedAt: validatedAtVal,
+        // mois de clôture de la fiche : la base refuse toute modification du terrain une fois ce mois clôturé
+        monthKey: planningMonthKey
       };
 
       // Collection « planning » (une ligne par activité) : les anciennes lignes de la date sont supprimées
@@ -2746,7 +3034,10 @@ export const Planning: React.FC = () => {
               minerName: row.minerName,
               assistantMatricule: row.assistantMatricule,
               assistantName: row.assistantName,
-              galleryType: row.gallerySize === 9 ? '9m2' : '12m2',
+              galleryType: row.gallerySize ? `${row.gallerySize}m2` : null,
+              section: row.gallerySize ?? null,
+              advanceType: row.advanceType || null,
+              barType: row.barType || null,
               plannedHoles: row.plannedHoles,
               sector: row.sectorGroup || '',
               explosives: {
@@ -2796,11 +3087,21 @@ export const Planning: React.FC = () => {
               minerName: row.minerName,
               assistantMatricule: row.assistantMatricule,
               assistantName: row.assistantName,
-              boulonnageType: row.type, // 'Boulonnage' or 'Soutenement'
+              boulonnageType: row.type, // type de travail annexe (officiel ou ajouté dans l'Administration)
               plannedBolts: row.plannedBolts,
               realBolts: row.realBolts || 0,
               hasGrillage: row.hasGrillage,
               grillageQuantity: row.grillageQuantity,
+              sondageId: row.sondageId ?? null,
+              sondageName: row.sondageName ?? null,
+              plannedMeters: row.plannedMeters ?? null,
+              anchorHoles: row.anchorHoles ?? null,
+              anchorBar: row.anchorBar ?? null,
+              anchorLengthM: row.anchorLengthM ?? null,
+              madObject: row.madObject || '',
+              hours: row.hours ?? null,
+              petards: row.petards ?? null,
+              annexRemark: row.annexRemark || '',
               sector: row.sectorGroup || ''
             });
           }
@@ -2808,7 +3109,7 @@ export const Planning: React.FC = () => {
 
         if (pDataObj?.extraction) {
           for (const row of pDataObj.extraction) {
-            if (row.treuilliste || row.equipier1) {
+            if ([row.treuilliste, row.equipier1, row.equipier2, row.equipier3, row.equipier4].some(m => (m || '').trim())) {
               addBatch.set(doc(planColl), {
                 date: selectedDate,
                 post: p,
@@ -2864,6 +3165,7 @@ export const Planning: React.FC = () => {
       } catch (draftErr) {
         console.warn("Error cleaning local draft:", draftErr);
       }
+      setDraftAvailable(null); // la fiche vient d'être gravée : la bannière « brouillon » n'a plus de sens
 
       // Le contenu actuel devient la référence « enregistré » : plus d'avertissement injustifié
       savedContentRef.current = buildContentSignature(
@@ -2893,6 +3195,10 @@ export const Planning: React.FC = () => {
 
   const validatePlanningWorkbook = async () => {
     if (loading || loadError) return;
+    if (isLockedByNiveau2) {
+      safeAlert("Cette fiche est verrouillée (validée depuis plus de 24 h). Une demande de réouverture est nécessaire.", "Planification SMI", "error");
+      return;
+    }
     if (isMonthClosedForPlanning) {
       safeAlert("Ce mois est clôturé. Aucune validation n'est permise.", "Planification SMI", "error");
       return;
@@ -3029,6 +3335,12 @@ export const Planning: React.FC = () => {
       ];
       await commitPlanOps(ops);
 
+      // anciennes demandes de déverrouillage de cette date : effacées aussi (sinon elles réapparaissent si la fiche est recréée)
+      try {
+        const reqSnap = await getDocs(collection(db, 'daily_planning_sheets', getDocId(activeSiteId, recordDate), 'modification_requests'));
+        if (!reqSnap.empty) { const b = writeBatch(db); reqSnap.docs.forEach(d => b.delete(d.ref)); await b.commit(); }
+      } catch (e) { console.warn('Demandes de déverrouillage non effacées :', e); }
+
       setIsDeleteModalOpen(false);
       setRecordToDelete(null);
 
@@ -3038,7 +3350,7 @@ export const Planning: React.FC = () => {
       // La fiche supprimée est celle qui est ouverte : on recharge, sinon la grille garderait l'état « déjà enregistrée »
       // et « Valider » recréerait une fiche vide.
       if (recordDate === selectedDate) {
-        loadPlanningWorkbook();
+        await loadPlanningWorkbook();
       }
 
       notify({ type: 'success', title: 'Planification supprimée', message: `La planification du ${frDate(recordDate)} a été supprimée définitivement.` });
@@ -3128,14 +3440,20 @@ export const Planning: React.FC = () => {
       ...(extractionRowsByPost['Poste 1'] || []),
       ...(extractionRowsByPost['Poste 2'] || []),
       ...(extractionRowsByPost['Poste 3'] || [])
-    ].filter(r => r.treuilliste).length,
+    ].filter(r => [r.treuilliste, r.equipier1, r.equipier2, r.equipier3, r.equipier4].some(m => (m || '').trim())).length,
 
     maintenance: [
       ...(maintenanceRowsByPost['Poste 1'] || []),
       ...(maintenanceRowsByPost['Poste 2'] || []),
       ...(maintenanceRowsByPost['Poste 3'] || [])
-    ].filter(r => r.agentMatricule).length,
+    ].filter(isFilledMaintenance).length,
   };
+
+  // L'horloge n'est utile que si la fiche est validée ou qu'un déverrouillage est approuvé.
+  const clockNeeded = (validationInfo?.status === 'valide' && !!validationInfo?.validatedAt) || modRequests.some(r => r.status === 'approved');
+  clockNeededRef.current = clockNeeded;
+  // Dès que l'horloge redevient utile, on la remet à l'heure tout de suite (jamais un verrou calculé sur une heure périmée).
+  useEffect(() => { if (clockNeeded) setCurrentTime(serverNow()); }, [clockNeeded, validationInfo]);
 
   // Evaluate Niveau 2 lock status
   const isLockedByNiveau2 = (() => {
@@ -3358,12 +3676,20 @@ export const Planning: React.FC = () => {
                 <span className="text-[10px] font-black uppercase text-minage tracking-wider flex items-center gap-1">
                   <CalendarDays className="w-3.5 h-3.5" /> Plan théorique du :
                 </span>
-                <input 
-                  type="date"
-                  value={selectedDate}
-                  onChange={e => requestDateChange(e.target.value)}
-                  className="bg-white hover:bg-amber-50/30 text-slate-950 font-extrabold text-[12px] uppercase border border-amber-200 rounded-lg px-2.5 py-1 outline-none focus:ring-1 focus:ring-[#b8860b]/30 cursor-pointer transition-colors"
-                />
+                {/* Date toujours affichée en jj/mm/aaaa (le champ natif suivrait la langue du navigateur) ;
+                    le sélecteur natif reste dessous, invisible, pour choisir la date. */}
+                <label className="relative inline-flex items-center gap-1.5 bg-white hover:bg-amber-50/30 text-slate-950 font-extrabold text-[12px] border border-amber-200 rounded-lg px-2.5 py-1 cursor-pointer transition-colors focus-within:ring-1 focus-within:ring-[#b8860b]/30">
+                  <span className="font-mono">{frDate(selectedDate)}</span>
+                  <CalendarDays className="w-3.5 h-3.5 text-minage" />
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={e => { if (e.target.value) requestDateChange(e.target.value); }}
+                    onClick={e => { try { (e.currentTarget as any).showPicker?.(); } catch { /* navigateur sans showPicker */ } }}
+                    aria-label="Date du planning"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
+                </label>
                 <span className="text-[10px] font-bold text-amber-900/80 tracking-normal">
                   prépare le registre du <strong className="font-black text-amber-950">{frDate(planningProductionDate)}</strong>
                 </span>
@@ -3393,7 +3719,7 @@ export const Planning: React.FC = () => {
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
                   }`}
                 >
-                  <span className="inline-flex items-center justify-center gap-1.5"><BookOpen className="w-3.5 h-3.5" /> Cahiers ({planningsHistory.length})</span>
+                  <span className="inline-flex items-center justify-center gap-1.5"><BookOpen className="w-3.5 h-3.5" /> Cahiers{historyWanted ? ` (${planningsHistory.length})` : ''}</span>
                 </button>
               </div>
 
@@ -3425,6 +3751,15 @@ export const Planning: React.FC = () => {
                     employees={employees}
                   />
                   <button
+                    type="button"
+                    onClick={generatePrintSheet}
+                    disabled={generatingPrint || loading}
+                    className="bg-white hover:bg-amber-50/50 text-slate-800 hover:text-minage border border-slate-200 hover:border-amber-200 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase transition-all flex items-center gap-1 shadow-xs font-sans cursor-pointer disabled:opacity-50"
+                    title="Fiche A4 des 3 postes, prête à imprimer (PDF)"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-minage" /> {generatingPrint ? 'Préparation…' : 'Fiche A4 (PDF)'}
+                  </button>
+                  <button
                     onClick={triggerDuplicatePreviousDay}
                     disabled={isLockedByNiveau2 || isMonthClosedForPlanning || loading || !!loadError}
                     className={`border px-3 py-1.5 rounded-lg text-[9px] font-black uppercase transition-all flex items-center gap-1 shadow-xs font-sans ${isLockedByNiveau2 || isMonthClosedForPlanning ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60' : 'bg-amber-50 hover:bg-amber-100/70 text-amber-800 border-amber-200/80 cursor-pointer'}`}
@@ -3448,10 +3783,10 @@ export const Planning: React.FC = () => {
                         ? 'bg-slate-200 text-slate-400 border border-slate-200 cursor-not-allowed opacity-60' 
                         : 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] hover:from-[#a07409] hover:to-[#e5bf4e] text-slate-950 cursor-pointer border border-minage/30'
                     }`}
-                    title="Enregistrer durablement ce document"
+                    title="Graver le planning : enregistrement officiel de la fiche"
                   >
                     <Save className="w-3.5 h-3.5" /> 
-                    {saveStatus === 'saving' ? '...' : saveStatus === 'saved' ? 'Enregistré !' : 'Graver'}
+                    {saveStatus === 'saving' ? '...' : saveStatus === 'saved' ? 'Enregistré !' : 'Graver le planning'}
                   </button>
                   {isPlanningSavedInDb && (!validationInfo || validationInfo.status !== 'valide') && !isMonthClosedForPlanning && (
                     <button
@@ -3597,7 +3932,7 @@ export const Planning: React.FC = () => {
                     },
                     { 
                       id: 'boulonnage', 
-                      label: '3 · Boulonnage et soutènement', 
+                      label: '3 · Travaux annexes', 
                       icon: ShieldCheck,
                       activeClass: 'border-amber-200 bg-amber-50/80 text-amber-700 shadow-[0_4px_12px_rgba(217,119,6,0.1)]', 
                       inactiveClass: 'text-slate-500 hover:text-amber-700 hover:bg-amber-50/40 hover:border-amber-100',
@@ -3665,6 +4000,7 @@ export const Planning: React.FC = () => {
 
                   return posts.map(p => {
                     const rowsForPost = minageRowsByPost[p] || [];
+                    const lineNo = displayLineNumbers(rowsForPost);
                     const SECTOR_ORDER = ['Imiter 1', 'Imiter 2', 'Imiter Est', 'Autres / Non classés'];
 
                     return (
@@ -3682,10 +4018,28 @@ export const Planning: React.FC = () => {
                             </span>
                           </h4>
                           <div className="w-16 h-[1.5px] bg-gradient-to-r from-transparent via-[#b8860b]/35 to-transparent mt-1.5" />
+                          {/* Total du poste, en un coup d'œil */}
+                          {(() => {
+                            const t = explosifsTotauxParPoste[p];
+                            if (!t || t.chantiers === 0) return <span className="mt-1.5 text-[10.5px] font-bold text-slate-400">Aucun chantier planifié</span>;
+                            return (
+                              <span className="mt-1.5 inline-flex flex-wrap items-center justify-center gap-x-2 text-[10.5px] font-bold text-slate-600 bg-amber-50/70 border border-amber-200 rounded-full px-3 py-0.5">
+                                <span>{t.chantiers} chantier{t.chantiers > 1 ? 's' : ''}</span>
+                                <span className="text-amber-300">·</span>
+                                <span className="font-mono font-black text-blue-700">{toFixedFr(t.meters, 1)} m</span>
+                                <span className="text-amber-300">·</span>
+                                <span className="font-mono font-black text-minage">{fmtKg(t.anfo)} kg ANFO</span>
+                                <span className="text-amber-300">·</span>
+                                <span className="font-mono font-black text-slate-700">{fmtTovexKg(t.tovex)} kg Tovex</span>
+                                <span className="text-amber-300">·</span>
+                                <span className="font-mono font-black text-slate-700">{t.amorces} amorce{t.amorces > 1 ? 's' : ''}</span>
+                              </span>
+                            );
+                          })()}
                           
                           {/* Option B: Max right Add Bolting Station Dropdown */}
                           <div className="relative sm:absolute right-0 sm:top-1/2 sm:-translate-y-1/2 flex items-center gap-2 mt-2 sm:mt-0">
-                            <span className="text-[9.5px] font-black text-slate-400 uppercase tracking-wider hidden md:inline-flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> Ajouter un boulonnage :</span>
+                            <span className="text-[9.5px] font-black text-slate-400 uppercase tracking-wider hidden md:inline-flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> Ajouter un travail annexe :</span>
                             <select
                               value=""
                               onChange={(e) => {
@@ -3710,8 +4064,9 @@ export const Planning: React.FC = () => {
                               <tr className="bg-[#0f172a] text-white border-b-2 border-minage select-none text-[9.5px] font-extrabold tracking-[0.08em] uppercase sticky top-0 z-10">
                                 <th className="p-3 border-r border-slate-700/40 text-center w-8 select-none bg-slate-900 text-minage-bright font-black sticky top-0 left-0 z-30">#</th>
                                 <th className="p-3 min-w-[124px] border-r border-slate-700/40 bg-slate-900 text-minage-bright font-black tracking-[0.08em] sticky top-0 left-8 z-30 border-l-2 border-l-[#b8860b] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">Chantier</th>
-                                <th className="p-3 min-w-[144px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Mineur (Matricule / Nom)</th>
-                                <th className="p-3 min-w-[144px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Aide-Mineur</th>
+                                <th className="p-3 min-w-[118px] border-r border-slate-700/40 text-amber-200 font-black tracking-[0.08em]">Type d'avancement</th>
+                                <th className="p-3 min-w-[144px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Mineur (matricule / nom)</th>
+                                <th className="p-3 min-w-[144px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Aide-mineur</th>
                                 <th className="p-3 border-r border-slate-700/40 w-20 text-center text-slate-300 font-semibold">Section</th>
                                 <th className="p-3 border-r border-slate-700/40 w-24 text-center text-slate-300 font-semibold">Type de barre</th>
                                 <th className="p-3 border-r border-slate-700/40 w-20 text-center text-amber-200 font-black">Métrage planifié</th>
@@ -3733,15 +4088,15 @@ export const Planning: React.FC = () => {
                                 return (
                                   <React.Fragment key={sec}>
                                     {/* Sector Header Badge Row */}
-                                    <tr className="bg-slate-50/80 border-y border-slate-200 select-none">
-                                      <td colSpan={11} className="py-2.5 px-3">
+                                    <tr className="bg-[#FFF8E1] border-t-[3px] border-b border-t-[#D9B45A] border-b-[#E8D9A8] select-none">
+                                      <td colSpan={12} className="py-2.5 px-3">
                                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                           <div className="flex flex-wrap items-center gap-2">
                                             {(() => {
                                               const style = getSectorBadgeStyles(sec);
                                               return (
                                                 <span className={`inline-flex items-center gap-2 px-3 py-1 text-[10px] font-extrabold uppercase rounded-lg ${style.bg}`}>
-                                                  <span className={`w-2 h-2 rounded-full ${style.dot} animate-pulse`} />
+                                                  <span className={`w-2 h-2 rounded-full ${style.dot}`} />
                                                   {sec === 'Autres / Non classés' ? 'Autres chantiers non classés' : sec}
                                                 </span>
                                               );
@@ -3756,7 +4111,7 @@ export const Planning: React.FC = () => {
                                               className="text-[9.5px] font-black text-white hover:bg-sky-600 bg-sterile border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider shadow-xs"
                                               title={`Ajouter un chantier de production à ${sec}`}
                                             >
-                                              + Ajouter Ligne
+                                              + Ajouter une ligne
                                             </button>
 
                                             {/* Sector Chief Selection */}
@@ -3767,6 +4122,7 @@ export const Planning: React.FC = () => {
                                                 </span>
                                                 <div className="w-56 text-black font-semibold text-[10.5px]">
                                                   <MatriculeAutocomplete
+                                                    onKeyDown={handleKeyDown}
                                                     value={sectorChiefs[p]?.[sec as 'Imiter 2' | 'Imiter 1' | 'Imiter Est'] || ''}
                                                     onChange={(matricule) => {
                                                       setSectorChiefs(prev => ({
@@ -3781,7 +4137,7 @@ export const Planning: React.FC = () => {
                                                     sector={sec !== 'Autres / Non classés' ? sec : undefined}
                                                     fonctions={['CHEF']}
                                                     post={p}
-                                                    placeholder="Saisir Matricule Chef..."
+                                                    placeholder="Matricule du chef…"
                                                   />
                                                 </div>
                                               </div>
@@ -3797,6 +4153,7 @@ export const Planning: React.FC = () => {
                                                 </span>
                                                 <div className="w-56 text-black font-semibold text-[10.5px]">
                                                   <MatriculeAutocomplete
+                                                    onKeyDown={handleKeyDown}
                                                     value={sectorBoutefeus[p]?.[sec as 'Imiter 2' | 'Imiter 1' | 'Imiter Est'] || ''}
                                                     onChange={(matricule) => {
                                                       setSectorBoutefeus(prev => ({
@@ -3810,7 +4167,7 @@ export const Planning: React.FC = () => {
                                                     employees={employees}
                                                     fonctions={['BOUTEFEU']}
                                                     post={p}
-                                                    placeholder={p === 'Poste 3' ? 'Boutefeu (si exigé)...' : 'Saisir Boutefeu...'}
+                                                    placeholder={p === 'Poste 3' ? 'Boutefeu (si exigé)…' : 'Matricule du boutefeu…'}
                                                   />
                                                 </div>
                                               </div>
@@ -3822,7 +4179,8 @@ export const Planning: React.FC = () => {
 
                                     {/* Group matching rows */}
                                     {sectorRowsWithIdx.map(({ row, idx: flatIdx }, sIdx) => {
-                                      const options = chantiers.filter(c => sec === 'Autres / Non classés' || isSectorMatching(c.sector, sec));
+                                      // Minage : seulement les chantiers qui ont au moins un type d'avancement (pas les chantiers de travaux annexes seuls)
+                                      const options = chantiers.filter(c => (sec === 'Autres / Non classés' || isSectorMatching(c.sector, sec)) && chantierAdvanceTypes(c).length > 0);
                                       const hasChantier = options.some(o => o.id === row.chantierId);
                                       const fallbackChantier = row.chantierId && !hasChantier ? (chantiersById.get(row.chantierId) || null) : null;
 
@@ -3843,12 +4201,12 @@ export const Planning: React.FC = () => {
 
                                       return (
                                         <tr 
-                                          key={flatIdx}
-                                          className="border-b border-slate-200 hover:bg-slate-50 focus-within:bg-amber-50/40 transition-colors"
+                                          key={(row as any)._rk || flatIdx}
+                                          className="border-b border-slate-300 even:bg-slate-50/70 hover:bg-amber-50/50 focus-within:bg-amber-50/70"
                                         >
                                           {/* Line Index & Delete Action */}
-                                          <td className="p-1 px-1.5 border-r border-slate-200 text-center text-[10.5px] text-slate-500 font-mono w-8 select-none relative group bg-slate-50 sticky left-0 z-20">
-                                            <span className="group-hover:opacity-0 transition-opacity">{flatIdx + 1}</span>
+                                          <td className="p-1 px-1.5 border-r border-slate-300 text-center text-[10.5px] text-slate-500 font-mono w-8 select-none relative group bg-slate-50 sticky left-0 z-20">
+                                            <span className="group-hover:opacity-0 transition-opacity">{lineNo.get(flatIdx) ?? flatIdx + 1}</span>
                                             {isMinageRowRemovable(p, flatIdx) && (
                                               <button
                                                 type="button"
@@ -3860,7 +4218,7 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Chantier dropdown selection */}
-                                          <td className="p-1 border-r border-slate-200 min-w-[124px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 sticky left-8 z-20 bg-white shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
+                                          <td className="p-1 border-r border-slate-300 min-w-[124px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 sticky left-8 z-20 bg-white shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
                                             <select
                                               value={row.chantierId}
                                               onChange={e => updateMinageCell(p, flatIdx, 'chantierId', e.target.value)}
@@ -3879,9 +4237,31 @@ export const Planning: React.FC = () => {
                                             </select>
                                           </td>
 
+                                          {/* Type d'avancement : types du chantier ; un seul → rempli automatiquement */}
+                                          <td className={`p-1 border-r border-slate-300 min-w-[118px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset ${row.chantierId && !row.advanceType ? 'bg-red-50' : ''}`}>
+                                            {(() => {
+                                              const ch = chantiersById.get(row.chantierId);
+                                              const types = ch ? chantierAdvanceTypes(ch) : [];
+                                              const list = row.advanceType && !types.includes(row.advanceType as AdvanceType) ? [row.advanceType as AdvanceType, ...types] : types;
+                                              return (
+                                                <select
+                                                  value={row.advanceType || ''}
+                                                  disabled={!row.chantierId}
+                                                  onChange={e => updateMinageCell(p, flatIdx, 'advanceType', e.target.value)}
+                                                  onKeyDown={handleKeyDown}
+                                                  className={`w-full bg-transparent border-0 font-bold p-0.5 text-[11px] outline-none ${row.chantierId && !row.advanceType ? 'text-red-700' : 'text-slate-800'}`}
+                                                  title={row.chantierId && !row.advanceType ? "Type d'avancement à choisir" : undefined}
+                                                >
+                                                  <option value="">{row.chantierId ? 'À choisir' : '—'}</option>
+                                                  {list.map(t => <option key={t} value={t}>{t}</option>)}
+                                                </select>
+                                              );
+                                            })()}
+                                          </td>
+
                                           {/* Mineur */}
                                           {!isChild && (
-                                            <td rowSpan={rowSpan} className="p-0.5 border-r border-slate-200 min-w-[180px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 align-middle">
+                                            <td rowSpan={rowSpan} className="p-0.5 border-r border-slate-300 min-w-[180px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 align-middle">
                                               <MatriculeAutocomplete
                                                 value={row.minerMatricule}
                                                 onChange={(matricule) => updateMinageCell(p, flatIdx, 'minerMatricule', matricule)}
@@ -3898,7 +4278,7 @@ export const Planning: React.FC = () => {
 
                                           {/* Aide-Mineur */}
                                           {!isChild && (
-                                            <td rowSpan={rowSpan} className="p-0.5 border-r border-slate-200 min-w-[180px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 align-middle">
+                                            <td rowSpan={rowSpan} className="p-0.5 border-r border-slate-300 min-w-[180px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 align-middle">
                                               <MatriculeAutocomplete
                                                 value={row.assistantMatricule}
                                                 onChange={(matricule) => updateMinageCell(p, flatIdx, 'assistantMatricule', matricule)}
@@ -3913,46 +4293,57 @@ export const Planning: React.FC = () => {
                                           )}
 
                                           {/* Section */}
-                                          <td className="p-1 border-r border-slate-200 w-20 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                          <td className="p-1 border-r border-slate-300 w-20 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                             <select
-                                              value={row.gallerySize}
-                                              onChange={e => updateMinageCell(p, flatIdx, 'gallerySize', Number(e.target.value))}
+                                              value={row.gallerySize === null || row.gallerySize === undefined ? '' : String(row.gallerySize)}
+                                              onChange={e => updateMinageCell(p, flatIdx, 'gallerySize', e.target.value === '' ? null : Number(e.target.value))}
                                               onKeyDown={handleKeyDown}
                                               className="w-full bg-transparent border-none text-center outline-none font-bold text-slate-800 text-[11px]"
                                             >
-                                              <option value={9}>9 m²</option>
-                                              <option value={12}>12 m²</option>
+                                              <option value="">—</option>
+                                              <option value="4">4 m²</option>
+                                              <option value="9">9 m²</option>
+                                              <option value="12">12 m²</option>
                                             </select>
                                           </td>
 
                                           {/* Type Barre */}
                                           {!isChild && (
-                                            <td rowSpan={rowSpan} className="p-1 border-r border-slate-200 w-24 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 align-middle">
-                                              <select
-                                                value={row.barType || '1.8m'}
-                                                onChange={e => updateMinageCell(p, flatIdx, 'barType', e.target.value)}
-                                                className="w-full bg-transparent border-none text-center outline-none font-bold text-slate-800 text-[11px]"
-                                              >
-                                                <option value="1.8m">1,8 m</option>
-                                                <option value="2.4m">2,4 m</option>
-                                              </select>
+                                            <td rowSpan={rowSpan} className="p-1 border-r border-slate-300 w-24 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 align-middle">
+                                              {(() => {
+                                                // Barres du type (Administration) ; une barre déjà enregistrée hors liste reste affichée.
+                                                const bars: BarType[] = row.advanceType ? [...allowedBars(row.advanceType as AdvanceType)] : [...ALL_BARS];
+                                                const cur = parseBar(row.barType);
+                                                if (cur && !bars.includes(cur)) bars.push(cur);
+                                                return (
+                                                  <select onKeyDown={handleKeyDown}
+                                                    value={cur || ''}
+                                                    onChange={e => updateMinageCell(p, flatIdx, 'barType', e.target.value)}
+                                                    className="w-full bg-transparent border-none text-center outline-none font-bold text-slate-800 text-[11px]"
+                                                  >
+                                                    {!cur && <option value="">—</option>}
+                                                    {bars.map(b => <option key={b} value={b}>{barLabelOf(b)}</option>)}
+                                                  </select>
+                                                );
+                                              })()}
                                             </td>
                                           )}
 
                                           {/* Mètres prévus */}
                                           {!isChild && (
-                                            <td rowSpan={rowSpan} className="p-1 border-r border-slate-200 w-20 text-center font-mono font-extrabold text-blue-600 bg-slate-50/80 select-none align-middle animate-fade-in">
-                                              {toFixedFr(row.meterage, 1)} m
+                                            <td rowSpan={rowSpan} className="p-1 border-r border-slate-300 w-20 text-center font-mono font-extrabold text-blue-600 bg-slate-50/80 select-none align-middle animate-fade-in">
+                                              {row.chantierId ? `${toFixedFr(row.meterage, 1)} m` : <span className="text-slate-400 font-bold">—</span>}
                                             </td>
                                           )}
 
                                               {/* Trous prévus */}
-                                              <td className="p-1 border-r border-slate-200 w-16 text-center relative group/trous focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                              <td className="p-1 border-r border-slate-300 w-16 text-center relative group/trous focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                                 {row.explosivesManualOverride ? (
                                                   <div className="flex items-center justify-center gap-1">
                                                     <input
                                                       type="number"
-                                                      value={row.plannedHoles}
+                                                      min={0}
+                                                      value={row.plannedHoles ?? ''}
                                                       onChange={e => updateMinageCell(p, flatIdx, 'plannedHoles', Number(e.target.value))}
                                                       onKeyDown={handleKeyDown}
                                                       className="w-full bg-transparent text-center font-mono font-bold text-[11px] outline-none border-none py-0.5 text-red-600"
@@ -3983,11 +4374,13 @@ export const Planning: React.FC = () => {
                                                   </div>
                                                   <p className="font-semibold leading-relaxed text-slate-200">
                                                     {(() => {
-                                                      // Source unique de vérité : explosifsCalc.ts (aucun nombre de trous écrit en dur ici)
-                                                      const isNine = row.gallerySize === 9;
-                                                      const gd = getExplosifsData(isNine ? '9m2' : '12m2', '1.8');
+                                                      // Théorique de l'Administration : type d'avancement × section × barre
+                                                      const secM2 = parseSection(row.gallerySize);
+                                                      const bar = parseBar(row.barType);
+                                                      const t = row.advanceType && secM2 && bar ? theoreticalExplosives(row.advanceType as AdvanceType, secM2, bar) : null;
+                                                      if (!t) return <>Pas d'explosifs théoriques pour cette ligne (type d'avancement, section ou barre non renseigné, ou combinaison non réglée dans l'Administration).</>;
                                                       return (
-                                                        <>Le gabarit de foration théorique pour <strong className="text-white">{isNine ? '9m²' : '12m²'}</strong> est de <strong className="text-white font-black">{gd.totalHoles} trous</strong>, dont {gd.emptyHoles} vide{gd.emptyHoles > 1 ? 's' : ''} (non chargé{gd.emptyHoles > 1 ? 's' : ''}) : seuls <strong className="text-sterile font-black">{gd.loadedHoles} trous sont chargés</strong> (ce qui explique pourquoi <strong className="text-white font-black">{gd.loadedHoles}</strong> s'affiche pour le chargement et les amorces).</>
+                                                        <>Théorique par volée pour <strong className="text-white">{row.advanceType}, {secM2} m², barre {barLabelOf(bar!)}</strong> : <strong className="text-white font-black">{t.trous} trous</strong>, <strong className="text-sterile font-black">{t.amorces} amorces</strong>, {toFixedFr(t.tovexKg, 1)} kg de Tovex et {toFixedFr(t.anfoKg, 1)} kg d'ANFO (réglables dans l'Administration).</>
                                                       );
                                                     })()}
                                                   </p>
@@ -3996,12 +4389,13 @@ export const Planning: React.FC = () => {
                                               </td>
 
                                               {/* ANFO */}
-                                              <td className="p-1 border-r border-slate-200 w-16 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                              <td className="p-1 border-r border-slate-300 w-16 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                                 {row.explosivesManualOverride ? (
                                                   <div className="flex items-center justify-center gap-1">
                                                     <input
                                                       type="number"
-                                                      value={row.anfo}
+                                                      min={0}
+                                                      value={row.anfo ?? ''}
                                                       onChange={e => updateMinageCell(p, flatIdx, 'anfo', Number(e.target.value))}
                                                       onKeyDown={handleKeyDown}
                                                       className="w-full bg-transparent text-center font-mono font-bold text-[11px] outline-none border-none py-0.5 text-red-600"
@@ -4021,20 +4415,20 @@ export const Planning: React.FC = () => {
                                                     className="cursor-pointer font-bold text-[11px] text-center select-none py-1 hover:bg-sky-50 w-full text-slate-800"
                                                     title="Double-clic pour modifier manuellement"
                                                   >
-                                                    {fmtKg(row.anfo)}
+                                                    {row.anfo === null || row.anfo === undefined ? '' : fmtKg(row.anfo)}
                                                   </div>
                                                 )}
                                               </td>
 
                                               {/* Tovex */}
-                                              <td className="p-1 border-r border-slate-200 w-16 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                              <td className="p-1 border-r border-slate-300 w-16 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                                 {row.explosivesManualOverride ? (
                                                   <div className="flex items-center justify-center gap-1">
                                                     <input
                                                       type="number"
                                                       step="0.1"
                                                       min={0}
-                                                      value={row.tovex}
+                                                      value={row.tovex ?? ''}
                                                       onChange={e => updateMinageCell(p, flatIdx, 'tovex', Number(e.target.value))}
                                                       onKeyDown={handleKeyDown}
                                                       className="w-full bg-transparent text-center font-mono font-bold text-[11px] outline-none border-none py-0.5 text-red-600"
@@ -4054,18 +4448,19 @@ export const Planning: React.FC = () => {
                                                     className="cursor-pointer font-bold text-[11px] text-center select-none py-1 hover:bg-sky-50 w-full text-slate-800"
                                                     title="Double-clic pour modifier manuellement"
                                                   >
-                                                    {fmtTovexKg(row.tovex)}
+                                                    {row.tovex === null || row.tovex === undefined ? '' : fmtTovexKg(row.tovex)}
                                                   </div>
                                                 )}
                                               </td>
 
                                               {/* Amorces */}
-                                              <td className="p-1 border-r border-slate-200 w-16 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                              <td className="p-1 border-r border-slate-300 w-16 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                                 {row.explosivesManualOverride ? (
                                                   <div className="flex items-center justify-center gap-1">
                                                     <input
                                                       type="number"
-                                                      value={row.amorces}
+                                                      min={0}
+                                                      value={row.amorces ?? ''}
                                                       onChange={e => updateMinageCell(p, flatIdx, 'amorces', Number(e.target.value))}
                                                       onKeyDown={handleKeyDown}
                                                       className="w-full bg-transparent text-center font-mono font-bold text-[11px] outline-none border-none py-0.5 text-red-600"
@@ -4110,7 +4505,7 @@ export const Planning: React.FC = () => {
                           </div>
                           <div className="flex flex-col sm:flex-row items-stretch rounded-xl border border-slate-200 overflow-hidden bg-white">
                             {/* ANFO — dominant */}
-                            <div className="flex-[1.4] px-4 py-3 border-b sm:border-b-0 sm:border-r border-slate-200 flex flex-col justify-center bg-amber-50/40">
+                            <div className="flex-[1.4] px-4 py-3 border-b sm:border-b-0 sm:border-r border-slate-300 flex flex-col justify-center bg-amber-50/40">
                               <span className="text-[8.5px] font-black uppercase text-slate-400 tracking-[0.1em]">ANFO</span>
                               <span className="stat-num text-xl font-black text-minage leading-tight mt-0.5">
                                 {fmtKg(explosifsTotauxParPoste[p]?.anfo || 0)}<span className="text-xs text-slate-400 font-bold"> kg</span>
@@ -4123,7 +4518,7 @@ export const Planning: React.FC = () => {
                                 <span className="stat-num text-sm font-black text-slate-800">{fmtTovexKg(explosifsTotauxParPoste[p]?.tovex || 0)}<span className="text-[10px] text-slate-400 font-bold"> kg</span></span>
                               </div>
                               <div className="flex items-baseline justify-between border-t border-slate-100 pt-1.5">
-                                <span className="text-[9px] font-bold uppercase text-slate-500 tracking-wider">Amorces / Déto</span>
+                                <span className="text-[9px] font-bold uppercase text-slate-500 tracking-wider">Amorces / Détonateurs</span>
                                 <span className="stat-num text-sm font-black text-slate-800">{(explosifsTotauxParPoste[p]?.amorces || 0)}<span className="text-[10px] text-slate-400 font-bold"> u.</span></span>
                               </div>
                             </div>
@@ -4151,6 +4546,7 @@ export const Planning: React.FC = () => {
 
                   return posts.map(p => {
                     const rowsForPost = deblayageRowsByPost[p] || [];
+                    const lineNo = displayLineNumbers(rowsForPost);
                     const SECTOR_ORDER = ['Imiter 1', 'Imiter 2', 'Imiter Est', 'Autres / Non classés'];
 
                     return (
@@ -4176,11 +4572,11 @@ export const Planning: React.FC = () => {
                               <tr className="bg-[#0f172a] text-white border-b-2 border-minage select-none text-[9.5px] font-extrabold tracking-[0.08em] uppercase sticky top-0 z-10">
                                 <th className="p-3 border-r border-slate-700/40 text-center w-8 select-none bg-slate-900 text-minage-bright font-black sticky top-0 left-0 z-30">#</th>
                                 <th className="p-3 min-w-[124px] border-r border-slate-700/40 bg-slate-900 text-minage-bright font-black tracking-[0.08em] sticky top-0 left-8 z-30 border-l-2 border-l-[#b8860b] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">Chantier de nettoyage</th>
-                                <th className="p-3 min-w-[160px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Conducteur engin (Matricule / Nom)</th>
+                                <th className="p-3 min-w-[160px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Conducteur d'engin (matricule / nom)</th>
                                 <th className="p-3 border-r border-slate-700/40 min-w-[140px] text-slate-300 font-semibold tracking-[0.08em]">Machine / Engin</th>
                                 <th className="p-3 border-r border-slate-700/40 w-20 text-center text-slate-300 font-semibold">Godets planifiés</th>
                                 <th className="p-3 border-r border-slate-700/40 w-24 text-center text-amber-200 font-black">Volume estimé <span className="normal-case">(m³)</span></th>
-                                <th className="p-3 text-center w-24 text-slate-300 font-semibold">Heures travail</th>
+                                <th className="p-3 text-center w-24 text-slate-300 font-semibold">Heures de travail</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -4194,7 +4590,7 @@ export const Planning: React.FC = () => {
                                 return (
                                   <React.Fragment key={sec}>
                                     {/* Group Sector Header */}
-                                    <tr className="bg-slate-50/80 border-y border-slate-200 select-none">
+                                    <tr className="bg-[#FFF8E1] border-t-[3px] border-b border-t-[#D9B45A] border-b-[#E8D9A8] select-none">
                                       <td colSpan={7} className="py-2 px-3">
                                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                                           <div className="flex flex-wrap items-center gap-2">
@@ -4202,7 +4598,7 @@ export const Planning: React.FC = () => {
                                               const style = getSectorBadgeStyles(sec);
                                               return (
                                                 <span className={`inline-flex items-center gap-2 px-3 py-1 text-[10px] font-extrabold uppercase rounded-lg ${style.bg}`}>
-                                                  <span className={`w-2 h-2 rounded-full ${style.dot} animate-pulse`} />
+                                                  <span className={`w-2 h-2 rounded-full ${style.dot}`} />
                                                   {sec === 'Autres / Non classés' ? 'Autres chantiers non classés' : sec}
                                                 </span>
                                               );
@@ -4217,7 +4613,7 @@ export const Planning: React.FC = () => {
                                               className="text-[9px] font-black text-white hover:bg-sky-600 bg-sterile border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider"
                                               title={`Ajouter un chantier de nettoyage à ${sec}`}
                                             >
-                                              + Ajouter Ligne
+                                              + Ajouter une ligne
                                             </button>
 
                                             <button
@@ -4261,12 +4657,12 @@ export const Planning: React.FC = () => {
 
                                       return (
                                         <tr 
-                                          key={flatIdx}
-                                          className="border-b border-slate-200 hover:bg-slate-50 focus-within:bg-amber-50/40 transition-colors"
+                                          key={(row as any)._rk || flatIdx}
+                                          className="border-b border-slate-300 even:bg-slate-50/70 hover:bg-amber-50/50 focus-within:bg-amber-50/70"
                                         >
                                           {/* Line Index & Trash */}
-                                          <td className="p-1 px-1.5 border-r border-slate-200 text-center text-[10.5px] text-slate-500 font-mono w-8 select-none relative group bg-slate-50 sticky left-0 z-20">
-                                            <span className="group-hover:opacity-0 transition-opacity">{flatIdx + 1}</span>
+                                          <td className="p-1 px-1.5 border-r border-slate-300 text-center text-[10.5px] text-slate-500 font-mono w-8 select-none relative group bg-slate-50 sticky left-0 z-20">
+                                            <span className="group-hover:opacity-0 transition-opacity">{lineNo.get(flatIdx) ?? flatIdx + 1}</span>
                                             {isDeblayageRowRemovable(p, flatIdx) && (
                                               <button
                                                 type="button"
@@ -4278,7 +4674,7 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Chantier dropdown selection */}
-                                          <td className="p-1 border-r border-slate-200 min-w-[124px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 sticky left-8 z-20 bg-white shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
+                                          <td className="p-1 border-r border-slate-300 min-w-[124px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40 sticky left-8 z-20 bg-white shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
                                             {row.chantierId?.startsWith('stock_') ? (
                                               <div className="flex items-center gap-1.5 w-full">
                                                 <button
@@ -4293,6 +4689,7 @@ export const Planning: React.FC = () => {
                                                   type="text"
                                                   value={row.chantierId.replace('stock_', '')}
                                                   onChange={e => updateDeblayageCell(p, flatIdx, 'chantierId', 'stock_' + e.target.value)}
+                                                  onKeyDown={handleKeyDown}
                                                   className="w-full bg-transparent font-extrabold p-0.5 text-[11px] uppercase outline-none text-amber-900 border-none"
                                                   placeholder="Nom du stock..."
                                                 />
@@ -4343,7 +4740,7 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Driver */}
-                                          <td className="p-0.5 border-r border-slate-200 min-w-[160px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                          <td className="p-0.5 border-r border-slate-300 min-w-[160px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                             <MatriculeAutocomplete
                                               value={row.driverMatricule}
                                               onChange={(matricule) => updateDeblayageCell(p, flatIdx, 'driverMatricule', matricule)}
@@ -4357,7 +4754,7 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Engine */}
-                                          <td className="p-1 border-r border-slate-200 min-w-[140px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                          <td className="p-1 border-r border-slate-300 min-w-[140px] focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                             <select
                                               value={row.engineId}
                                               onChange={e => updateDeblayageCell(p, flatIdx, 'engineId', e.target.value)}
@@ -4374,7 +4771,7 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Godets */}
-                                          <td className="p-1 border-r border-slate-200 w-20 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                          <td className="p-1 border-r border-slate-300 w-20 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                             <input
                                               type="number"
                                               min={0}
@@ -4391,12 +4788,12 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Volume estimated */}
-                                          <td className="p-1 border-r border-slate-200 w-24 text-center font-mono font-extrabold text-blue-600 bg-slate-50/80 select-none">
+                                          <td className="p-1 border-r border-slate-300 w-24 text-center font-mono font-extrabold text-blue-600 bg-slate-50/80 select-none">
                                             {toFixedFr(row.volumeEstimated, 1)} m³
                                           </td>
 
                                           {/* Hours worked */}
-                                          <td className="p-1 border-r border-slate-200 w-24 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
+                                          <td className="p-1 border-r border-slate-300 w-24 text-center focus-within:ring-2 focus-within:ring-sterile/50 focus-within:ring-inset focus-within:bg-sky-50/40">
                                             <input
                                               type="number"
                                               min={0}
@@ -4508,7 +4905,7 @@ export const Planning: React.FC = () => {
                                   <label className="block text-[9.5px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
                                     Treuilliste Prévu
                                   </label>
-                                  <MatriculeAutocomplete
+                                  <MatriculeAutocomplete onKeyDown={handleKeyDown}
                                     value={row.treuilliste || ''}
                                     onChange={(matricule) => updateExtractionCell(p, idx, 'treuilliste', matricule)}
                                     employees={employees}
@@ -4527,7 +4924,7 @@ export const Planning: React.FC = () => {
                                     <label className="block text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
                                       Équipier Prévu 1
                                     </label>
-                                    <MatriculeAutocomplete
+                                    <MatriculeAutocomplete onKeyDown={handleKeyDown}
                                       value={row.equipier1 || ''}
                                       onChange={(matricule) => updateExtractionCell(p, idx, 'equipier1', matricule)}
                                       employees={employees}
@@ -4544,7 +4941,7 @@ export const Planning: React.FC = () => {
                                     <label className="block text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
                                       Équipier Prévu 2
                                     </label>
-                                    <MatriculeAutocomplete
+                                    <MatriculeAutocomplete onKeyDown={handleKeyDown}
                                       value={row.equipier2 || ''}
                                       onChange={(matricule) => updateExtractionCell(p, idx, 'equipier2', matricule)}
                                       employees={employees}
@@ -4561,7 +4958,7 @@ export const Planning: React.FC = () => {
                                     <label className="block text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
                                       Équipier Prévu 3
                                     </label>
-                                    <MatriculeAutocomplete
+                                    <MatriculeAutocomplete onKeyDown={handleKeyDown}
                                       value={row.equipier3 || ''}
                                       onChange={(matricule) => updateExtractionCell(p, idx, 'equipier3', matricule)}
                                       employees={employees}
@@ -4578,7 +4975,7 @@ export const Planning: React.FC = () => {
                                     <label className="block text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
                                       Équipier Prévu 4
                                     </label>
-                                    <MatriculeAutocomplete
+                                    <MatriculeAutocomplete onKeyDown={handleKeyDown}
                                       value={row.equipier4 || ''}
                                       onChange={(matricule) => updateExtractionCell(p, idx, 'equipier4', matricule)}
                                       employees={employees}
@@ -4607,11 +5004,10 @@ export const Planning: React.FC = () => {
                                     <label className="block text-[9.5px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
                                       Heure Début Prévue
                                     </label>
-                                    <input
-                                      type="time"
+                                    <Time24Input onKeyDown={handleKeyDown}
                                       value={row.startTime || POST_HOURS[p].start}
-                                      onChange={e => updateExtractionCell(p, idx, 'startTime', e.target.value)}
-                                      className="w-full text-xs font-mono text-slate-800 font-bold outline-none bg-transparent"
+                                      onChange={v => updateExtractionCell(p, idx, 'startTime', v)}
+                                      label="Heure de début prévue"
                                     />
                                   </div>
 
@@ -4619,11 +5015,10 @@ export const Planning: React.FC = () => {
                                     <label className="block text-[9.5px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
                                       Heure Fin Prévue
                                     </label>
-                                    <input
-                                      type="time"
+                                    <Time24Input onKeyDown={handleKeyDown}
                                       value={row.endTime || POST_HOURS[p].end}
-                                      onChange={e => updateExtractionCell(p, idx, 'endTime', e.target.value)}
-                                      className="w-full text-xs font-mono text-slate-800 font-bold outline-none bg-transparent"
+                                      onChange={v => updateExtractionCell(p, idx, 'endTime', v)}
+                                      label="Heure de fin prévue"
                                     />
                                   </div>
                                 </div>
@@ -4710,12 +5105,12 @@ export const Planning: React.FC = () => {
                             <thead>
                               <tr className="bg-[#0f172a] text-white border-b-2 border-minage select-none text-[9.5px] font-extrabold tracking-wider uppercase">
                                 <th className="p-3 text-center w-8 bg-slate-900 border-r border-slate-700/40 text-minage-bright font-black sticky top-0 left-0 z-30">#</th>
-                                <th className="p-3 w-40 border-r border-slate-700/40 bg-slate-900 text-minage-bright font-black tracking-[0.08em] sticky top-0 left-8 z-30 border-l-2 border-l-[#b8860b] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">Rôle Fixe SMI</th>
-                                <th className="p-3 w-28 border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Matr. Spécialiste</th>
-                                <th className="p-3 w-44 border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Nom Spécialiste</th>
-                                <th className="p-3 w-52 border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Machine d'Intervention</th>
+                                <th className="p-3 w-40 border-r border-slate-700/40 bg-slate-900 text-minage-bright font-black tracking-[0.08em] sticky top-0 left-8 z-30 border-l-2 border-l-[#b8860b] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">Rôle fixe SMI</th>
+                                <th className="p-3 w-28 border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Matricule du spécialiste</th>
+                                <th className="p-3 w-44 border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Nom du spécialiste</th>
+                                <th className="p-3 w-52 border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Engin d'intervention</th>
                                 <th className="p-3 w-20 border-r border-slate-700/40 text-center text-slate-300 font-semibold">Heures</th>
-                                <th className="p-3 border-r border-slate-700/40 text-slate-300 font-semibold">Fiche d'Opérations techniques de maintenance planifiée</th>
+                                <th className="p-3 border-r border-slate-700/40 text-slate-300 font-semibold">Opérations de maintenance planifiées</th>
                                 <th className="p-3 text-center w-12 border-l border-slate-700/40 text-amber-200 font-black">Actions</th>
                               </tr>
                             </thead>
@@ -4724,11 +5119,11 @@ export const Planning: React.FC = () => {
                                 const expertValidName = getEmployeeName(row.agentMatricule);
 
                                 return (
-                                  <tr key={idx} className="border-b border-slate-200 hover:bg-slate-50 focus-within:bg-amber-50/40 transition-colors">
-                                    <td className="p-2 px-3 text-[10px] font-mono text-slate-400 text-center bg-slate-50 border-r border-slate-200 sticky left-0 z-20">{idx + 1}</td>
-                                    <td className="p-2 px-3 border-r border-slate-200 font-extrabold uppercase text-purple-700 bg-purple-50/90 text-[10.5px] sticky left-8 z-20 shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
+                                  <tr key={(row as any)._rk || idx} className="border-b border-slate-300 even:bg-slate-50/70 hover:bg-amber-50/50 focus-within:bg-amber-50/70">
+                                    <td className="p-2 px-3 text-[10px] font-mono text-slate-400 text-center bg-slate-50 border-r border-slate-300 sticky left-0 z-20">{idx + 1}</td>
+                                    <td className="p-2 px-3 border-r border-slate-300 font-extrabold uppercase text-purple-700 bg-purple-50/90 text-[10.5px] sticky left-8 z-20 shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
                                       {row.custom ? (
-                                        <select
+                                        <select onKeyDown={handleKeyDown}
                                           value={row.roleLabel}
                                           onChange={e => updateMaintenanceCell(p, idx, 'roleLabel', e.target.value)}
                                           className="w-full bg-transparent border-0 outline-none font-extrabold uppercase text-purple-700 text-[10.5px] cursor-pointer"
@@ -4742,8 +5137,8 @@ export const Planning: React.FC = () => {
                                         row.roleLabel
                                       )}
                                     </td>
-                                    <td className="p-2 px-2.5 border-r border-slate-200 min-w-[110px] focus-within:ring-2 focus-within:ring-purple-200 focus-within:bg-purple-50/10">
-                                      <MatriculeAutocomplete
+                                    <td className="p-2 px-2.5 border-r border-slate-300 min-w-[110px] focus-within:ring-2 focus-within:ring-purple-200 focus-within:bg-purple-50/10">
+                                      <MatriculeAutocomplete onKeyDown={handleKeyDown}
                                         value={row.agentMatricule}
                                         onChange={(matricule) => updateMaintenanceCell(p, idx, 'agentMatricule', matricule)}
                                         employees={employees}
@@ -4758,11 +5153,11 @@ export const Planning: React.FC = () => {
                                         post={p}
                                       />
                                     </td>
-                                    <td className="p-2 px-3 border-r border-slate-200 text-[11px] font-extrabold text-slate-700 bg-slate-50/50">
+                                    <td className="p-2 px-3 border-r border-slate-300 text-[11px] font-extrabold text-slate-700 bg-slate-50/50">
                                       {expertValidName ? expertValidName.split(' (')[0] : (row.agentMatricule ? 'Matricule inconnu' : '—')}
                                     </td>
-                                    <td className="p-2 px-2.5 border-r border-slate-200 focus-within:ring-2 focus-within:ring-purple-200">
-                                      <select
+                                    <td className="p-2 px-2.5 border-r border-slate-300 focus-within:ring-2 focus-within:ring-purple-200">
+                                      <select onKeyDown={handleKeyDown}
                                         value={row.engineId}
                                         onChange={e => updateMaintenanceCell(p, idx, 'engineId', e.target.value)}
                                         className="w-full text-[11px] font-semibold border-0 outline-none bg-transparent p-0 text-slate-800"
@@ -4775,8 +5170,8 @@ export const Planning: React.FC = () => {
                                         ))}
                                       </select>
                                     </td>
-                                    <td className="p-2 px-2 text-center border-r border-slate-200 focus-within:ring-2 focus-within:ring-purple-200">
-                                      <input
+                                    <td className="p-2 px-2 text-center border-r border-slate-300 focus-within:ring-2 focus-within:ring-purple-200">
+                                      <input onKeyDown={handleKeyDown}
                                         type="number"
                                         min={0}
                                         step={0.5}
@@ -4785,8 +5180,8 @@ export const Planning: React.FC = () => {
                                         className="w-full text-[11px] font-mono text-center outline-none bg-transparent p-0 text-slate-800 font-bold"
                                       />
                                     </td>
-                                    <td className="p-2 px-3 border-r border-slate-200 focus-within:ring-2 focus-within:ring-purple-200">
-                                      <input
+                                    <td className="p-2 px-3 border-r border-slate-300 focus-within:ring-2 focus-within:ring-purple-200">
+                                      <input onKeyDown={handleKeyDown}
                                         type="text"
                                         placeholder="Visite périodique des 250h, graissage, vidange pont..."
                                         value={row.workDescription}
@@ -4818,7 +5213,7 @@ export const Planning: React.FC = () => {
                             onClick={() => addRowToMaintenance(p)}
                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[9px] font-black uppercase text-purple-600 bg-purple-50 hover:bg-purple-100/70 border border-purple-200/50 rounded-lg transition-all cursor-pointer shadow-xs"
                           >
-                            <span>+ Ajouter Ligne</span>
+                            <span>+ Ajouter une ligne</span>
                           </button>
                         </div>
                       </div>
@@ -4842,6 +5237,7 @@ export const Planning: React.FC = () => {
 
                   return posts.map(p => {
                     const rowsForPost = boulonnageRowsByPost[p] || [];
+                    const lineNo = displayLineNumbers(rowsForPost);
                     const SECTOR_ORDER = ['Imiter 1', 'Imiter 2', 'Imiter Est', 'Autres / Non classés'];
 
                     return (
@@ -4868,10 +5264,9 @@ export const Planning: React.FC = () => {
                                 <th className="p-3 text-center w-8 bg-slate-900 border-r border-slate-700/40 text-minage-bright font-black sticky top-0 left-0 z-30">#</th>
                                 <th className="p-3 min-w-[140px] border-r border-slate-700/40 bg-slate-900 text-minage-bright font-black tracking-[0.08em] sticky top-0 left-8 z-30 border-l-2 border-l-[#b8860b] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">Chantier</th>
                                 <th className="p-3 min-w-[180px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Mineur</th>
-                                <th className="p-3 min-w-[180px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Aide-Mineur</th>
-                                <th className="p-3 w-36 border-r border-slate-700/40 text-center text-slate-300 font-semibold">Type</th>
-                                <th className="p-3 w-28 border-r border-slate-700/40 text-center text-amber-200 font-black">Boulons Planifiés</th>
-                                <th className="p-3 w-32 border-r border-slate-700/40 text-center text-slate-300 font-semibold">Grillage <span className="normal-case">(m²)</span></th>
+                                <th className="p-3 min-w-[180px] border-r border-slate-700/40 text-slate-300 font-semibold tracking-[0.08em]">Aide-mineur</th>
+                                <th className="p-3 w-44 border-r border-slate-700/40 text-center text-slate-300 font-semibold">Type</th>
+                                <th className="p-3 min-w-[260px] border-r border-slate-700/40 text-center text-amber-200 font-black">Détail planifié</th>
                                 <th className="p-3 text-center w-12 border-l border-slate-700/40 text-amber-200 font-black">Actions</th>
                               </tr>
                             </thead>
@@ -4887,15 +5282,15 @@ export const Planning: React.FC = () => {
                                 return (
                                   <React.Fragment key={sec}>
                                     {/* Sector Header Badge Row */}
-                                    <tr className="bg-slate-50/80 border-y border-slate-200 select-none">
-                                      <td colSpan={8} className="py-2.5 px-3">
+                                    <tr className="bg-[#FFF8E1] border-t-[3px] border-b border-t-[#D9B45A] border-b-[#E8D9A8] select-none">
+                                      <td colSpan={7} className="py-2.5 px-3">
                                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                           <div className="flex flex-wrap items-center gap-2">
                                             {(() => {
                                               const style = getSectorBadgeStyles(sec);
                                               return (
                                                 <span className={`inline-flex items-center gap-2 px-3 py-1 text-[10px] font-extrabold uppercase rounded-lg ${style.bg}`}>
-                                                  <span className={`w-2 h-2 rounded-full ${style.dot} animate-pulse`} />
+                                                  <span className={`w-2 h-2 rounded-full ${style.dot}`} />
                                                   {sec === 'Autres / Non classés' ? 'Autres chantiers non classés' : sec}
                                                 </span>
                                               );
@@ -4907,9 +5302,9 @@ export const Planning: React.FC = () => {
                                               type="button"
                                               onClick={() => addRowToBoulonnageSector(p, sec)}
                                               className="text-[9.5px] font-black text-white hover:bg-amber-600 bg-amber-500 border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider shadow-xs"
-                                              title={`Ajouter un chantier de boulonnage à ${sec}`}
+                                              title={`Ajouter un travail annexe à ${sec}`}
                                             >
-                                              + Ajouter Ligne
+                                              + Ajouter une ligne
                                             </button>
                                           </div>
                                         </div>
@@ -4919,8 +5314,8 @@ export const Planning: React.FC = () => {
                                     {/* Group matching rows or placeholder */}
                                     {sectorRowsWithIdx.length === 0 ? (
                                       <tr className="border-b border-slate-200 bg-slate-50/20">
-                                        <td colSpan={8} className="py-3 px-3 text-center text-slate-400 italic text-[10.5px]">
-                                          Aucune opération de boulonnage planifiée pour ce secteur.{' '}
+                                        <td colSpan={7} className="py-3 px-3 text-center text-slate-400 italic text-[10.5px]">
+                                          Aucun travail annexe planifié pour ce secteur.{' '}
                                           <button
                                             type="button"
                                             onClick={() => addRowToBoulonnageSector(p, sec)}
@@ -4938,12 +5333,12 @@ export const Planning: React.FC = () => {
 
                                       return (
                                         <tr 
-                                          key={flatIdx}
-                                          className="border-b border-slate-200 hover:bg-slate-50 focus-within:bg-amber-50/40 transition-colors"
+                                          key={(row as any)._rk || flatIdx}
+                                          className="border-b border-slate-300 even:bg-slate-50/70 hover:bg-amber-50/50 focus-within:bg-amber-50/70"
                                         >
                                           {/* Line Index & Delete Action */}
-                                          <td className="p-1 px-1.5 border-r border-slate-200 text-center text-[10.5px] text-slate-500 font-mono w-8 select-none relative group bg-slate-50 sticky left-0 z-20">
-                                            <span className="group-hover:opacity-0 transition-opacity">{flatIdx + 1}</span>
+                                          <td className="p-1 px-1.5 border-r border-slate-300 text-center text-[10.5px] text-slate-500 font-mono w-8 select-none relative group bg-slate-50 sticky left-0 z-20">
+                                            <span className="group-hover:opacity-0 transition-opacity">{lineNo.get(flatIdx) ?? flatIdx + 1}</span>
                                             {isBoulonnageRowRemovable(p, flatIdx) && (
                                               <button
                                                 type="button"
@@ -4955,8 +5350,8 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Chantier dropdown selection */}
-                                          <td className="p-1 border-r border-slate-200 min-w-[124px] focus-within:ring-2 focus-within:ring-amber-300 focus-within:ring-inset focus-within:bg-amber-50/10 sticky left-8 z-20 bg-white shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
-                                            <select
+                                          <td className="p-1 border-r border-slate-300 min-w-[124px] focus-within:ring-2 focus-within:ring-amber-300 focus-within:ring-inset focus-within:bg-amber-50/10 sticky left-8 z-20 bg-white shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
+                                            <select onKeyDown={handleKeyDown}
                                               value={row.chantierId}
                                               onChange={e => updateBoulonnageCell(p, flatIdx, 'chantierId', e.target.value)}
                                               className="w-full bg-transparent border-0 font-extrabold p-0.5 text-[11px] uppercase outline-none text-slate-800 font-sans"
@@ -4974,8 +5369,8 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Mineur */}
-                                          <td className="p-0.5 border-r border-slate-200 min-w-[180px] focus-within:ring-2 focus-within:ring-amber-300 focus-within:ring-inset focus-within:bg-amber-50/10 align-middle">
-                                            <MatriculeAutocomplete
+                                          <td className="p-0.5 border-r border-slate-300 min-w-[180px] focus-within:ring-2 focus-within:ring-amber-300 focus-within:ring-inset focus-within:bg-amber-50/10 align-middle">
+                                            <MatriculeAutocomplete onKeyDown={handleKeyDown}
                                               value={row.minerMatricule}
                                               onChange={(matricule) => updateBoulonnageCell(p, flatIdx, 'minerMatricule', matricule)}
                                               employees={employees}
@@ -4988,8 +5383,8 @@ export const Planning: React.FC = () => {
                                           </td>
 
                                           {/* Aide-Mineur */}
-                                          <td className="p-0.5 border-r border-slate-200 min-w-[180px] focus-within:ring-2 focus-within:ring-amber-300 focus-within:ring-inset focus-within:bg-amber-50/10 align-middle">
-                                            <MatriculeAutocomplete
+                                          <td className="p-0.5 border-r border-slate-300 min-w-[180px] focus-within:ring-2 focus-within:ring-amber-300 focus-within:ring-inset focus-within:bg-amber-50/10 align-middle">
+                                            <MatriculeAutocomplete onKeyDown={handleKeyDown}
                                               value={row.assistantMatricule}
                                               onChange={(matricule) => updateBoulonnageCell(p, flatIdx, 'assistantMatricule', matricule)}
                                               employees={employees}
@@ -5000,52 +5395,29 @@ export const Planning: React.FC = () => {
                                             />
                                           </td>
 
-                                          {/* Type selection: Boulonnage or Soutenement */}
-                                          <td className="p-1 border-r border-slate-200 text-center focus-within:ring-2 focus-within:ring-amber-300">
-                                            <select
+                                          {/* Type de travail annexe : 6 types officiels + types ajoutés dans l'Administration */}
+                                          <td className="p-1 border-r border-slate-300 text-center focus-within:ring-2 focus-within:ring-amber-300">
+                                            <select onKeyDown={handleKeyDown}
                                               value={row.type}
                                               onChange={e => updateBoulonnageCell(p, flatIdx, 'type', e.target.value)}
-                                              className="w-full text-[11px] font-extrabold uppercase border-0 outline-none bg-transparent text-amber-800 text-center font-sans"
+                                              className="w-full text-[11px] font-extrabold border-0 outline-none bg-transparent text-amber-800 text-center font-sans"
                                             >
-                                              <option value="Boulonnage" className="text-slate-800">Boulonnage</option>
-                                              <option value="Soutenement" className="text-slate-800">Soutènement</option>
+                                              {(annexTypeList.includes(row.type) ? annexTypeList : [row.type, ...annexTypeList]).map(t => (
+                                                <option key={t} value={t} className="text-slate-800">{t}</option>
+                                              ))}
                                             </select>
                                           </td>
 
-                                          {/* Planned Bolts */}
-                                          <td className="p-1 border-r border-slate-200 text-center font-mono focus-within:ring-2 focus-within:ring-amber-300">
-                                            <input
-                                              type="number"
-                                              value={row.plannedBolts}
-                                              onChange={e => updateBoulonnageCell(p, flatIdx, 'plannedBolts', Number(e.target.value))}
-                                              className="w-full text-center text-[11px] font-black bg-transparent border-0 outline-none text-slate-800 font-mono"
-                                              min={0}
+                                          {/* Détail : champs propres au type */}
+                                          <td className="p-1.5 border-r border-slate-300 bg-slate-50/40">
+                                            <AnnexDetailCell
+                                              row={row}
+                                              sondages={(chantiersById.get(row.chantierId)?.sondages || []) as ChantierSondage[]}
+                                              sondageStatusOf={sondageStatusOf}
+                                              onField={(f, v) => updateBoulonnageCell(p, flatIdx, f as keyof ExcelBoulonnage, v)}
+                                              onKeyDown={handleKeyDown}
                                             />
                                           </td>
-
-                                          {/* Grillage : surface en m² (Soutènement uniquement) */}
-                                          <td className="p-1.5 border-r border-slate-200 text-center text-[10.5px] font-extrabold text-slate-700 bg-slate-50/50 font-mono">
-                                            {row.type === 'Soutenement' ? (
-                                              <span className="text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100 flex items-center justify-center gap-1 font-sans text-[10px]">
-                                                <Grid3X3 className="w-3 h-3 shrink-0" />
-                                                <input
-                                                  type="number"
-                                                  min={0}
-                                                  step={1}
-                                                  inputMode="numeric"
-                                                  value={row.grillageQuantity === 0 ? '' : row.grillageQuantity}
-                                                  placeholder="0"
-                                                  onChange={e => updateBoulonnageCell(p, flatIdx, 'grillageQuantity', Number(e.target.value))}
-                                                  className="w-14 text-center text-[11px] font-black bg-white border border-emerald-200 rounded outline-none text-emerald-900 font-mono"
-                                                />
-                                                m²
-                                              </span>
-                                            ) : (
-                                              <span className="text-slate-400">Aucun</span>
-                                            )}
-                                          </td>
-
-                                          
 
                                           {/* Actions */}
                                           <td className="p-1 text-center bg-slate-50/30">
@@ -5054,7 +5426,7 @@ export const Planning: React.FC = () => {
                                                 type="button"
                                                 onClick={() => deleteBoulonnageRowAt(p, flatIdx)}
                                                 className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
-                                                title="Supprimer cette ligne de boulonnage"
+                                                title="Supprimer cette ligne de travaux annexes"
                                               >
                                                 <Trash2 className="w-3.5 h-3.5 mx-auto" />
                                               </button>
@@ -5094,28 +5466,39 @@ export const Planning: React.FC = () => {
               if (duplicates.length === 0) return null;
 
               return (
-                <div id="duplicate-warnings-banner" className="my-3 border border-amber-200 bg-amber-50/60 text-amber-950 p-4 rounded-xl shadow-none">
-                  <div className="flex items-center gap-2 pb-1.5 border-b border-amber-200 mb-2">
+                <div id="duplicate-warnings-banner" className="my-3 border border-amber-200 bg-amber-50/60 text-amber-950 px-4 py-2.5 rounded-xl shadow-none">
+                  <div className={`flex flex-wrap items-center gap-2 ${showDuplicateDetails ? 'pb-1.5 border-b border-amber-200 mb-2' : ''}`}>
                     <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-500 animate-none"></span>
                     <span className="text-[10px] font-black uppercase tracking-wider text-amber-800">
-                      <span className="inline-flex items-center gap-1.5"><Info className="w-3.5 h-3.5" /> Agent affecté plusieurs fois</span>
+                      <span className="inline-flex items-center gap-1.5"><Info className="w-3.5 h-3.5" /> {duplicates.length} agent{duplicates.length > 1 ? 's' : ''} affecté{duplicates.length > 1 ? 's' : ''} plusieurs fois</span>
                     </span>
+                    <span className="text-[10px] font-semibold text-amber-800/80">(souvent normal : chantiers voisins)</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowDuplicateDetails(v => !v)}
+                      aria-expanded={showDuplicateDetails}
+                      className="ml-auto text-[10px] font-black uppercase tracking-wider text-amber-900 bg-white border border-amber-300 hover:border-amber-500 px-2.5 py-1 rounded-lg cursor-pointer"
+                    >
+                      {showDuplicateDetails ? 'Masquer' : 'Afficher'}
+                    </button>
                   </div>
+                  {showDuplicateDetails && (
                   <div className="max-h-32 overflow-y-auto pr-1 divide-y divide-amber-200/40">
                     {duplicates.map(([mat, occurrences]) => {
                       const firstOcc = occurrences[0];
                       return (
                         <div key={mat} className="py-1.5 text-[9.5px] font-medium text-amber-900 leading-relaxed">
-                          Le matricule <strong className="font-mono bg-amber-100 px-1 text-amber-950 border border-amber-200 rounded font-black">{mat}</strong> ({firstOcc.name}) est affecté plusieurs fois : {occurrences.map((occ, oIdx) => (
-                            <strong key={oIdx} className="text-amber-950">
-                              {oIdx > 0 ? ' et ' : ''}
-                              {occ.sheet} ({occ.location})
-                            </strong>
-                          ))}. Vérifiez si c'est intentionnel.
+                          Le matricule <strong className="font-mono bg-amber-100 px-1 text-amber-950 border border-amber-200 rounded font-black">{mat}</strong> {(() => { const nm = String(firstOcc.name || getEmployeeName(mat) || '').replace(/\s*\(([^()]+)\)\s*$/, (_m: string, f: string) => `, ${f.toLowerCase().replace(/_/g, ' ')}`).trim(); return nm ? `(${nm})` : ''; })()} est affecté plusieurs fois : {occurrences.map((occ, oIdx) => (
+                            <React.Fragment key={oIdx}>
+                              {oIdx > 0 ? (oIdx === occurrences.length - 1 ? ' et ' : ', ') : ''}
+                              <strong className="text-amber-950">{occ.sheet} — {occ.location}</strong>
+                            </React.Fragment>
+                          ))}. Vérifiez si c'est voulu.
                         </div>
                       );
                     })}
                   </div>
+                  )}
                 </div>
               );
             })()}
@@ -5348,8 +5731,8 @@ export const Planning: React.FC = () => {
           <div className="p-[1.5px] bg-gradient-to-r from-[#ffd700] via-[#f59e0b] to-[#b8860b] rounded-2xl shadow-lg mt-6">
             <div className="bg-white p-4 flex flex-col md:flex-row items-center justify-between gap-4 rounded-2xl">
               <div className="flex flex-wrap items-center gap-6">
-                <div className="border-r border-slate-200 pr-6">
-                  <span className="text-slate-400 uppercase text-[8px] font-black tracking-wider block">Activités Planifiées</span>
+                <div className="border-r border-slate-300 pr-6">
+                  <span className="text-slate-400 uppercase text-[8px] font-black tracking-wider block">Activités planifiées</span>
                   <span className="text-[11px] font-medium text-slate-700 mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 select-none">
                     <span className="flex items-center gap-1.5">
                       <Hammer className="w-3.5 h-3.5 text-red-500" />
@@ -5372,8 +5755,8 @@ export const Planning: React.FC = () => {
                     </span>
                   </span>
                 </div>
-                <div className="border-r border-slate-200 pr-6">
-                  <span className="text-slate-400 uppercase text-[8px] font-black tracking-wider block">Objectif Avancement</span>
+                <div className="border-r border-slate-300 pr-6">
+                  <span className="text-slate-400 uppercase text-[8px] font-black tracking-wider block">Objectif d'avancement</span>
                   <span className="text-base font-black text-sterile mt-0.5 block">
                     {toFixedFr(totalMeterageEstime, 1)} m
                   </span>
@@ -5397,7 +5780,7 @@ export const Planning: React.FC = () => {
                   }`}
                 >
                   <Save className="w-4 h-4" />
-                  {saveStatus === 'saving' ? 'Enregistrement…' : saveStatus === 'saved' ? 'Enregistré' : 'Graver l\'ordonnancement complet'}
+                  {saveStatus === 'saving' ? 'Enregistrement…' : saveStatus === 'saved' ? 'Enregistré' : 'Graver le planning'}
                 </button>
                 {isPlanningSavedInDb && (!validationInfo || validationInfo.status !== 'valide') && !isMonthClosedForPlanning && (
                   <button
@@ -5426,7 +5809,7 @@ export const Planning: React.FC = () => {
                   : 'text-slate-500 hover:text-slate-900'
               }`}
             >
-              <BookOpen className="w-3.5 h-3.5" /> Registre des cahiers ({planningsHistory.length})
+              <BookOpen className="w-3.5 h-3.5" /> Cahiers en calendrier ({planningsHistory.length})
             </button>
             <button
               onClick={() => setActiveHistoryTab('deletions')}
@@ -5441,94 +5824,18 @@ export const Planning: React.FC = () => {
           </div>
 
           {activeHistoryTab === 'books' ? (
-            <div className="bg-white border border-slate-200 rounded-2xl shadow-md overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-700 border-b border-slate-200">
-                      {[
-                        'Fiche du', 
-                        'Prépare le registre du', 
-                        'Chantiers de tir', 
-                        'Avancement ciblé', 
-                        'Enregistrée par', 
-                        'État',
-                        'Consulter',
-                        ...(profile && ['admin', 'direction', 'responsible', 'secretary'].includes(profile.role) ? ['Actions'] : [])
-                      ].map(h => (
-                        <th key={h} className="px-5 py-3 text-[9px] font-extrabold uppercase tracking-wider">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-[11px]">
-                    {planningsHistory.map((record) => (
-                      <tr key={record.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="px-5 py-3 font-mono font-bold text-slate-800">{frDate(record.date)}</td>
-                        <td className="px-5 py-3 font-mono font-bold text-slate-500">{frDate(productionDateForPlanningId(record.date))}</td>
-                        <td className="px-5 py-3 text-red-600 font-extrabold">
-                          {(() => {
-                            const n = record.minageRows ? record.minageRows.filter((r: any) => !isVoleeRow(r)).length : 0;
-                            return `${n} chantier${n > 1 ? 's' : ''}`;
-                          })()}
-                        </td>
-                        <td className="px-5 py-3 font-extrabold text-blue-600">
-                          {toFixedFr(record.minageRows
-                            ? record.minageRows.filter((r: any) => !isVoleeRow(r)).reduce((acc: number, r: any) => acc + (Number(r.meterage) || 0), 0)
-                            : 0, 1)} m
-                        </td>
-                        <td className="px-5 py-3 text-slate-500 font-bold uppercase text-[10px]">
-                          {record.operator ? record.operator.split('@')[0] : 'SMI USER'}
-                        </td>
-                        <td className="px-5 py-3">
-                          <div className="flex flex-col gap-1">
-                            <div className="inline-flex items-center gap-1 w-max px-2 py-0.5 bg-green-50 border border-green-200 text-green-700 font-extrabold uppercase text-[8px] rounded">
-                              <CheckCircle className="w-3 h-3 text-green-600" /> {record.status === 'valide' ? 'Validée' : 'Enregistrée'}
-                            </div>
-                            {productionDates.has(productionDateForPlanningId(record.date)) ? (
-                              <div className="inline-flex items-center gap-1 w-max px-2 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-800 font-extrabold uppercase text-[8px] rounded">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                Registre scellé
-                              </div>
-                            ) : (
-                              <div className="inline-flex items-center gap-1 w-max px-2 py-0.5 bg-amber-50 border border-amber-200 text-amber-800 font-extrabold uppercase text-[8px] rounded">
-                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                                Registre non scellé
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-5 py-3">
-                          <button
-                            onClick={() => requestDateChange(record.date, () => setViewMode('sheet'))}
-                            className="bg-sky-50 hover:bg-sterile/20 text-sterile border border-sterile/30 px-2.5 py-1 rounded-lg text-[9px] font-extrabold uppercase transition-all flex items-center gap-1 cursor-pointer"
-                            title="Ouvrir cette fiche sur la grille"
-                          >
-                            <Eye className="w-3 h-3" /> Ouvrir la grille
-                          </button>
-                        </td>
-                        {profile && ['admin', 'direction', 'responsible', 'secretary'].includes(profile.role) && (
-                          <td className="px-5 py-3">
-                            <button
-                              onClick={() => handleDeleteHistoryRecord(record)}
-                              className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-2.5 py-1 rounded-lg text-[9px] font-extrabold uppercase transition-all flex items-center gap-1 cursor-pointer"
-                              title="Supprimer définitivement ce cahier"
-                            >
-                              <Trash2 className="w-3 h-3 text-red-500" /> Supprimer
-                            </button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                    {planningsHistory.length === 0 && (
-                      <tr>
-                        <td colSpan={profile && ['admin', 'direction', 'responsible', 'secretary'].includes(profile.role) ? 8 : 7} className="text-center p-16 italic text-slate-300 uppercase font-black text-[10px]">
-                          Aucun grand livre de planification enregistré.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+            <div className="space-y-2">
+              <React.Suspense fallback={<div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-[11px] font-bold text-slate-400">Chargement des cahiers…</div>}>
+                <PlanningCahiersCalendar
+                  records={planningsHistory}
+                  sealedRegisterDates={productionDates}
+                  today={format(new Date(serverNow()), 'yyyy-MM-dd')}
+                  canDelete={!!profile && ['admin', 'direction', 'responsible', 'secretary'].includes(profile.role)}
+                  onOpen={(d) => requestDateChange(d, () => setViewMode('sheet'))}
+                  onOpenRegister={(d) => { window.sessionStorage.setItem('goto-production-date', d); window.dispatchEvent(new CustomEvent('navigate-to-tab', { detail: { tab: 'production' } })); }}
+                  onDelete={handleDeleteHistoryRecord}
+                />
+              </React.Suspense>
               {historyDaysBack !== 'all' && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-100 bg-slate-50/60">
                   <span className="text-[10px] font-bold text-slate-500">
@@ -5687,8 +5994,8 @@ export const Planning: React.FC = () => {
                 <Copy className="w-8 h-8 text-white" />
               </div>
               <div>
-                <h3 className="font-extrabold uppercase tracking-wider text-[12px] text-white">DUPLICATION DE SÉCURITÉ J-1</h3>
-                <p className="text-[9px] text-sterile font-black uppercase tracking-widest">Ajustements Réels Exigés</p>
+                <h3 className="font-extrabold uppercase tracking-wider text-[12px] text-white">Duplication de la veille (J-1)</h3>
+                <p className="text-[9px] text-sterile font-black uppercase tracking-widest">Ajustements à faire sur le réel</p>
               </div>
             </div>
 
@@ -5702,7 +6009,7 @@ export const Planning: React.FC = () => {
               </div>
 
               <div className="space-y-2.5 text-[10px] text-slate-700 leading-relaxed font-medium">
-                <p className="uppercase text-[9px] font-black tracking-wider text-slate-400">Règles réglementaires SMI :</p>
+                <p className="uppercase text-[9px] font-black tracking-wider text-slate-400">Règles SMI :</p>
                 <div className="flex items-start gap-2">
                   <span className="text-sky-500 font-bold">1.</span>
                   <p>
@@ -5762,7 +6069,7 @@ export const Planning: React.FC = () => {
                 <AlertCircle className="w-8 h-8 text-white animate-pulse" />
               </div>
               <div>
-                <h3 className="font-extrabold uppercase tracking-wider text-[12px] text-white">Demande de Déverrouillage Exceptionnel</h3>
+                <h3 className="font-extrabold uppercase tracking-wider text-[12px] text-white">Demande de déverrouillage exceptionnel</h3>
                 <p className="text-[9px] text-red-200 font-bold uppercase tracking-widest">Planification {frDate(selectedDate)}</p>
               </div>
             </div>
@@ -5828,7 +6135,7 @@ export const Planning: React.FC = () => {
                 <ClipboardList className="w-8 h-8 text-white" />
               </div>
               <div>
-                <h3 className="font-extrabold uppercase tracking-wider text-[12px] text-white">RAPPORT DE PRÉ-ENREGISTREMENT</h3>
+                <h3 className="font-extrabold uppercase tracking-wider text-[12px] text-white">Contrôle avant gravure</h3>
                 <p className="text-[9px] text-amber-200 font-black uppercase tracking-widest">
                   Fiche du {frDate(selectedDate)} — validation des totaux et de la cohérence
                 </p>
@@ -5887,7 +6194,7 @@ export const Planning: React.FC = () => {
                   <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl text-center">
                     <p className="text-[8px] font-black uppercase text-slate-500 tracking-wider">Extraction</p>
                     <p className="stat-num text-lg font-black text-slate-800 mt-1">{preSaveReport.summary.extraction}</p>
-                    <p className="text-[8px] font-bold text-slate-400 uppercase">Treuilliste(s)</p>
+                    <p className="text-[8px] font-bold text-slate-400 uppercase">Poste(s) avec équipe</p>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl text-center">
                     <p className="text-[8px] font-black uppercase text-slate-500 tracking-wider">Maintenance</p>
@@ -5901,25 +6208,25 @@ export const Planning: React.FC = () => {
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
                 <h4 className="text-[10px] font-black uppercase text-slate-500 tracking-wider flex items-center gap-1.5"><Wrench className="w-3.5 h-3.5" /> Estimation des explosifs et de l'avancement</h4>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                  <div className="border-r border-slate-200 pr-2">
-                    <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Métrage Avancement</p>
+                  <div className="border-r border-slate-300 pr-2">
+                    <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Métrage d'avancement</p>
                     <p className="stat-num text-md font-black text-slate-800 mt-1">+{toFixedFr(preSaveReport.summary.totalMeterageEstime, 1)} m</p>
                     <p className="text-[7.5px] text-slate-400 font-bold uppercase">Cumulé sur les tirs</p>
                   </div>
-                  <div className="border-r border-slate-200 pr-2">
+                  <div className="border-r border-slate-300 pr-2">
                     <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Explosif ANFO</p>
                     <p className="stat-num text-md font-black text-amber-700 mt-1">{fmtKg(preSaveReport.summary.totalAnfo)} kg</p>
-                    <p className="text-[7.5px] text-slate-400 font-bold uppercase">ANFO Estimé</p>
+                    <p className="text-[7.5px] text-slate-400 font-bold uppercase">ANFO estimé</p>
                   </div>
-                  <div className="border-r border-slate-200 pr-2">
+                  <div className="border-r border-slate-300 pr-2">
                     <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Explosif Tovex</p>
                     <p className="stat-num text-md font-black text-indigo-700 mt-1">{fmtTovexKg(preSaveReport.summary.totalTovex)} kg</p>
-                    <p className="text-[7.5px] text-slate-400 font-bold uppercase">Tovex Estimé</p>
+                    <p className="text-[7.5px] text-slate-400 font-bold uppercase">Tovex estimé</p>
                   </div>
                   <div>
                     <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Amorces / Détonateurs</p>
                     <p className="stat-num text-md font-black text-sky-700 mt-1">{preSaveReport.summary.totalAmorces} u.</p>
-                    <p className="text-[7.5px] text-slate-400 font-bold uppercase">Détonateurs Estimés</p>
+                    <p className="text-[7.5px] text-slate-400 font-bold uppercase">Détonateurs estimés</p>
                   </div>
                 </div>
               </div>
@@ -5934,14 +6241,14 @@ export const Planning: React.FC = () => {
                   <h4 className="text-[10px] font-black uppercase text-slate-500 tracking-wider mb-3 flex items-center gap-1.5"><Train className="w-3.5 h-3.5" /> Extraction — wagons des 3 postes</h4>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Wagons Planifiés</p>
+                      <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Wagons planifiés</p>
                       <p className={`stat-num text-2xl font-black mt-1 ${
                         preSaveReport.summary.wagonsPlanifies >= preSaveReport.summary.wagonsObjectif ? 'text-emerald-700' : 'text-amber-700'
                       }`}>{preSaveReport.summary.wagonsPlanifies}</p>
                       <p className="text-[7.5px] text-slate-400 font-bold uppercase">Postes avec équipe complète</p>
                     </div>
                     <div>
-                      <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Objectif Wagons</p>
+                      <p className="text-[8px] font-black uppercase text-slate-400 tracking-wider">Objectif wagons</p>
                       <p className="stat-num text-2xl font-black text-slate-800 mt-1">{preSaveReport.summary.wagonsObjectif}</p>
                       <p className="text-[7.5px] text-slate-400 font-bold uppercase">Cible cumulée des 3 postes</p>
                     </div>
@@ -5980,7 +6287,7 @@ export const Planning: React.FC = () => {
                 onClick={() => confirmSave(false)}
                 className="px-5 py-2 bg-gradient-to-r from-amber-600 to-[#b8860b] text-white font-extrabold uppercase rounded-lg text-[9px] tracking-wider transition-all cursor-pointer shadow-md flex items-center justify-center gap-1.5 hover:shadow-lg active:translate-y-px"
               >
-                <Save className="w-3.5 h-3.5" /> Graver durablement
+                <Save className="w-3.5 h-3.5" /> Graver le planning
               </button>
             </div>
           </div>
@@ -5996,200 +6303,6 @@ export const Planning: React.FC = () => {
 
 
 
-      {/* SOUTÈNEMENT / BOULONNAGE CONFIGURATION MODAL */}
-      {activeBoulonnageModal && (
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in font-sans">
-          <div className="bg-white rounded-3xl border border-amber-300 shadow-2xl max-w-lg w-full overflow-hidden transform transition-all">
-            
-            {/* Elegant Header */}
-            <div className="bg-gradient-to-r from-amber-600 to-[#b8860b] p-5 text-white flex items-center gap-3.5 select-none">
-              <div className="bg-white/15 p-2.5 rounded-2xl border border-white/20 shrink-0">
-                <Hammer className="w-6 h-6 text-amber-200 animate-pulse" />
-              </div>
-              <div>
-                <span className="font-extrabold text-[9px] uppercase tracking-widest text-amber-200 block mb-0.5">Configuration du Soutènement</span>
-                <h3 className="font-black text-sm uppercase tracking-wider text-white">Chantier : {activeBoulonnageModal.chantierName}</h3>
-                <p className="text-[9.5px] text-amber-100 font-bold uppercase mt-1">
-                  En synchronisation avec le {activeBoulonnageModal.post}
-                </p>
-              </div>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 space-y-5">
-              {/* Enabled Toggle Switch */}
-              <div className="bg-amber-500/5 border border-amber-200/50 p-4 rounded-2xl flex items-center justify-between">
-                <div>
-                  <h4 className="text-[11px] font-black uppercase text-amber-950">Planifier un soutènement ?</h4>
-                  <p className="text-[9.5px] text-amber-700/80 font-semibold mt-0.5">Cochez pour activer le boulonnage ou soutènement sur ce chantier</p>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={modalBoulonnageEnabled}
-                    onChange={(e) => setModalBoulonnageEnabled(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
-                </label>
-              </div>
-
-              {modalBoulonnageEnabled && (
-                <div className="space-y-4 animate-fade-in">
-                  
-                  {/* Type Selection */}
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-extrabold uppercase text-slate-500 tracking-wider">Type de travail</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalBoulonnageType('Boulonnage');
-                          setModalHasGrillage(false);
-                          setModalGrillageQty(0);
-                        }}
-                        className={`py-2.5 rounded-xl text-[10.5px] font-black uppercase tracking-wider border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                          modalBoulonnageType === 'Boulonnage'
-                            ? 'bg-amber-500/10 text-amber-600 border-amber-400 shadow-xs'
-                            : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        <Bolt className="w-3.5 h-3.5" /> Boulonnage standard
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalBoulonnageType('Soutenement');
-                          setModalHasGrillage(true);
-                        }}
-                        className={`py-2.5 rounded-xl text-[10.5px] font-black uppercase tracking-wider border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                          modalBoulonnageType === 'Soutenement'
-                            ? 'bg-indigo-600 bg-opacity-10 text-indigo-700 border-indigo-400 shadow-xs'
-                            : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" /> Soutènement lourd
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Planned Bolts input & presets */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-extrabold uppercase text-slate-500 tracking-wider">Nombre de boulons planifiés</label>
-                      <span className="font-mono font-bold text-amber-600 text-[11px]">{modalPlannedBolts} unités</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="range"
-                        min="5"
-                        max="60"
-                        step="5"
-                        value={modalPlannedBolts}
-                        onChange={(e) => setModalPlannedBolts(Number(e.target.value))}
-                        className="flex-1 accent-amber-500"
-                      />
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        inputMode="numeric"
-                        value={modalPlannedBolts}
-                        onChange={(e) => setModalPlannedBolts(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                        className="w-16 text-center font-mono font-bold text-xs bg-slate-50 border border-slate-200 rounded-lg py-1 text-slate-800"
-                      />
-                    </div>
-                    {/* Quick Presets */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {[15, 20, 25, 30, 40].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setModalPlannedBolts(preset)}
-                          className={`px-2.5 py-1 rounded-md text-[9.5px] font-black transition-all cursor-pointer ${
-                            modalPlannedBolts === preset
-                              ? 'bg-amber-500 text-white font-extrabold shadow-xs'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                          }`}
-                        >
-                          {preset} boulons
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Steel Mesh (Grillage) Toggle */}
-                  <div className="space-y-3 pt-1 border-t border-slate-100">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="text-[10.5px] font-bold text-slate-800">Grillage de protection requis ?</h4>
-                        <p className="text-[9px] text-slate-500">Ajouter du grillage d'acier galvanisé pour consolider la voûte</p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={modalHasGrillage}
-                        onChange={(e) => {
-                          setModalHasGrillage(e.target.checked);
-                        }}
-                        className="w-4 h-4 text-amber-600 border-slate-300 rounded focus:ring-amber-500 cursor-pointer"
-                      />
-                    </div>
-
-                    {modalHasGrillage && (
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-4 animate-fade-in">
-                        <span className="text-[10px] font-semibold text-slate-600">Surface de grillage (m²)</span>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="1"
-                            inputMode="numeric"
-                            value={modalGrillageQty === 0 ? '' : modalGrillageQty}
-                            placeholder="0"
-                            onChange={(e) => setModalGrillageQty(Math.max(0, Math.round(Number(e.target.value) || 0)))}
-                            className="w-20 text-center font-mono font-bold text-xs bg-white border border-slate-300 rounded-lg py-1 text-slate-800 focus:ring-1 focus:ring-amber-500 focus:outline-none"
-                          />
-                          <span className="text-[10px] font-black text-slate-500">m²</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  
-
-                </div>
-              )}
-
-              {!modalBoulonnageEnabled && (
-                <div className="bg-slate-50 p-6 rounded-2xl text-center select-none border border-dashed border-slate-200">
-                  <ShieldCheck className="w-7 h-7 mx-auto mb-2 text-slate-400" />
-                  <p className="text-[11px] text-slate-500 font-bold uppercase tracking-wide">Aucun soutènement planifié</p>
-                  <p className="text-[9.5px] text-slate-400 font-semibold mt-1">Le chantier sera exploité uniquement en forage et minage standard sans renforcement.</p>
-                </div>
-              )}
-            </div>
-
-            {/* Modal Actions Footer */}
-            <div className="bg-slate-50 border-t border-slate-100 px-6 py-4 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setActiveBoulonnageModal(null)}
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-extrabold uppercase rounded-lg text-[9px] tracking-wider transition-all cursor-pointer"
-              >
-                Annuler
-              </button>
-              <button
-                type="button"
-                onClick={saveModalBoulonnage}
-                className="px-5 py-2 bg-gradient-to-r from-amber-600 to-[#b8860b] text-white font-extrabold uppercase rounded-lg text-[9px] tracking-wider transition-all cursor-pointer shadow-md hover:shadow-lg active:translate-y-px"
-              >
-                Enregistrer & Planifier
-              </button>
-            </div>
-
-          </div>
-        </div>
-      )}
     </div>
     </MobilisedMatriculesContext.Provider>
   );

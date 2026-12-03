@@ -2,6 +2,17 @@ import React, { useState, useEffect, useRef, createContext, useContext } from 'r
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, User, ChevronDown } from 'lucide-react';
 
+// Libellés au pluriel pour l'en-tête « Autres … (recherche globale) ».
+const FONCTION_PLURIEL: Record<string, string> = {
+  MINEUR: 'mineurs',
+  AIDE_MINEUR: 'aides-mineurs',
+  BOUTEFEU: 'boutefeux',
+  CHEF: 'chefs',
+  CONDUCTEUR_ENGIN: "conducteurs d'engin",
+  OUVRIER: 'ouvriers',
+  TREUILLISTE: 'treuillistes',
+};
+
 // Matricules déjà planifiés ailleurs dans la feuille en cours (fourni par la page Planning).
 // Dans les suggestions, ces personnes passent en DERNIER : les profils pas encore affectés sont proposés en premier.
 export const MobilisedMatriculesContext = createContext<Set<string> | null>(null);
@@ -27,7 +38,7 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
   fonctions,
   alternativeFonctions,
   post,
-  placeholder = "Saisir r...",
+  placeholder = "Matricule ou nom…",
   onKeyDown,
   disabled = false
 }) => {
@@ -178,6 +189,14 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
     !groupAlt0.some(x => x.id === emp.id)
   ) : [];
 
+  // 5. Groupe E : tous les AUTRES agents actifs dont le nom correspond, quelle que soit leur fonction
+  //    (un chef ou un boutefeu fait parfois le travail d'un mineur) — toujours proposés EN DERNIER, jamais bloqués.
+  const groupE = query.length >= 2 ? employees.filter(emp =>
+    isActive(emp) &&
+    matchesText(emp) &&
+    !matchesAllowedFonctions(emp)
+  ) : [];
+
   // Déjà planifié ailleurs (hors cette cellule) ? Ces profils passent en dernier dans chaque groupe.
   const isUsedElsewhere = (emp: any) =>
     !!mobilised && mobilised.has((emp.matricule || '').toUpperCase().trim()) &&
@@ -190,11 +209,24 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
 
   // Determine if typed matricule is invalid/absent or inactive
   const hasTypedSomething = typed.trim().length > 0;
+  const [rejectedMsg, setRejectedMsg] = useState<string | null>(null);
+  const rejectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (rejectTimerRef.current) clearTimeout(rejectTimerRef.current); }, []);
+  const rejectUnknown = (raw: string) => {
+    const t = (raw || '').trim().toUpperCase();
+    setTyped(valueRef.current || '');          // retour à la dernière valeur valide
+    setRejectedMsg(`« ${t} » refusé : matricule inconnu ou inactif`);
+    if (rejectTimerRef.current) clearTimeout(rejectTimerRef.current);
+    rejectTimerRef.current = setTimeout(() => setRejectedMsg(null), 4000);
+  };
   const isInvalid = hasTypedSomething && (!exactEmp || exactEmp.status !== 'actif');
   const isValidAndActive = hasTypedSomething && exactEmp && exactEmp.status === 'actif';
 
   // Selection handler
   const handleSelect = (emp: any) => {
+    // refs mises à jour TOUT DE SUITE : Tab/Entrée déplace le focus avant le re-rendu, et le blur doit déjà voir le choix
+    typedRef.current = emp.matricule;
+    valueRef.current = emp.matricule;
     setTyped(emp.matricule);
     onChange(emp.matricule, emp);
     setIsOpen(false);
@@ -213,7 +245,7 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
   const hasPrimarySuggestions = groupA.length > 0;
   const hasOtherRolesGlobal = groupB.length > 0 || groupC.length > 0;
   const hasAlternativeSuggestions = groupAlt.length > 0;
-  const hasSecondarySuggestions = hasOtherRolesGlobal || groupD.length > 0 || hasAlternativeSuggestions;
+  const hasSecondarySuggestions = hasOtherRolesGlobal || groupD.length > 0 || hasAlternativeSuggestions || groupE.length > 0;
 
   // Index global (dans suggestionsList) du 1er élément de chaque groupe, pour la navigation clavier.
   // Ordre identique à suggestionsList() : [groupA, groupB, groupC, groupAlt, groupD].
@@ -224,6 +256,7 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
   const offsetBC = countA;                 // [groupB, groupC] affichés ensemble (slice 10)
   const offsetAlt = countA + countBC;
   const offsetD = offsetAlt + countAlt;
+  const offsetE = offsetD + Math.min(groupD.length, 10);
   const hlClass = (globalIdx: number, base: string) =>
     highlightIndex === globalIdx ? `${base} ring-2 ring-inset ring-[#b8860b] bg-amber-50` : base;
 
@@ -273,11 +306,12 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
             }
 
             if (e.key === 'Enter' || e.key === 'Tab') {
+              const isTab = e.key === 'Tab';
               // Si un élément est surligné au clavier, on le sélectionne en priorité.
+              // Tab garde son déplacement natif vers la case suivante (pas de preventDefault, pas de nav Excel).
               if (isOpen && highlightIndex >= 0 && highlightIndex < list.length) {
-                e.preventDefault();
                 handleSelect(list[highlightIndex]);
-                if (onKeyDown) onKeyDown(e);
+                if (!isTab) { e.preventDefault(); if (onKeyDown) onKeyDown(e); }
                 return;
               }
               const activeEmps = (employees || []).filter(e => e.status === 'actif');
@@ -294,13 +328,19 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
               } else if (typed.trim() === '') {
                 onChange('', null);
                 setIsOpen(false);
-              } else if (list.length > 0) {
+              } else if (e.key === 'Enter' && list.length > 0) {
+                // seule la touche Entrée (ou le clic) choisit le 1er nom proposé ; Tab passe à la case suivante sans choisir
                 e.preventDefault();
                 handleSelect(list[0]);
+              } else if (isTab) {
+                setIsOpen(false);
               } else {
-                setTyped(value || '');
+                // matricule inconnu : REFUSÉ par la plateforme ; la case reprend sa valeur d'avant et un message l'explique
+                rejectUnknown(typed);
                 setIsOpen(false);
               }
+              // Tab : laisser le navigateur passer à la case suivante ; ne pas déclencher la nav clavier Excel
+              if (isTab) return;
             }
             if (onKeyDown) onKeyDown(e);
           }}
@@ -324,7 +364,9 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
             if (!disabled) setIsOpen(true);
           }}
           onBlur={() => {
-            setTimeout(() => {
+            // traité tout de suite (plus de délai de 250 ms) : les propositions se choisissent au « mousedown » sans
+            // quitter la case, et un délai pouvait écrire dans la ligne du dessous si une ligne était supprimée entre-temps
+            (() => {
               setIsOpen(false);
               const activeEmps = (employees || []).filter(e => e.status === 'actif');
               const q = typedRef.current.trim().toUpperCase();
@@ -341,11 +383,12 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
               } else {
                 if (q === '') {
                   if (current !== '') onChangeRef.current('', null);
-                } else {
-                  setTyped(valueRef.current || '');
+                } else if (q !== current) {
+                  // matricule inconnu ou inactif : REFUSÉ, jamais enregistré dans la planification
+                  rejectUnknown(typedRef.current);
                 }
               }
-            }, 250);
+            })();
           }}
           className="w-full font-mono text-[11px] font-bold text-slate-800 bg-transparent outline-none uppercase placeholder-slate-400 py-0.5 disabled:text-gray-400 disabled:cursor-not-allowed"
         />
@@ -362,7 +405,12 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
         </div>
       </div>
 
-      {isInvalid && (
+      {rejectedMsg && (
+        <span role="alert" className="text-[8.5px] text-red-700 bg-red-50 border border-red-200 rounded px-1 py-0.5 font-extrabold mt-0.5 block">
+          {rejectedMsg}
+        </span>
+      )}
+      {isInvalid && !rejectedMsg && (
         <span className="text-[8.5px] text-red-600 font-extrabold tracking-tight mt-0.5 block pl-0.5">
           <AlertCircle className="w-3 h-3 inline-block align-[-2px] mr-0.5" /> Matricule non reconnu ou inactif
         </span>
@@ -415,7 +463,7 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
           {hasOtherRolesGlobal && (
             <div>
               <div className="bg-slate-100/90 px-2 py-1 text-[8.5px] font-black text-slate-600 uppercase tracking-wider border-b border-slate-100">
-                <span>Autres {fonctions ? fonctions.join('/') : 'profils'} (Recherche globale)</span>
+                <span>Autres {fonctions ? fonctions.map(f => FONCTION_PLURIEL[f] ?? f.toLowerCase()).join(' / ') : 'profils'} (recherche globale)</span>
               </div>
               {unusedFirst([...groupB, ...groupC]).slice(0, 10).map((emp, i) => (
                 <button
@@ -513,6 +561,39 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
               ))}
             </div>
           )}
+          {/* AUTRES AGENTS, toutes fonctions (chef, boutefeu…) : en dernier */}
+          {groupE.length > 0 && (
+            <div>
+              <div className="bg-slate-50 px-2 py-1 text-[8.5px] font-black text-slate-500 uppercase tracking-wider border-b border-slate-100">
+                <span>Autres agents (toutes fonctions)</span>
+              </div>
+              {groupE.slice(0, 8).map((emp, i) => (
+                <button
+                  key={`all-${emp.id}`}
+                  type="button"
+                  data-sugg-index={offsetE + i}
+                  onMouseEnter={() => setHighlightIndex(offsetE + i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handleSelect(emp);
+                  }}
+                  className={hlClass(offsetE + i, "w-full text-left px-2.5 py-1.5 hover:bg-slate-50 transition-colors flex items-center justify-between text-[11px] group")}
+                >
+                  <div className="truncate pr-2 opacity-80 group-hover:opacity-100">
+                    <div className="font-bold text-slate-600 group-hover:text-slate-800 uppercase truncate">
+                      {emp.nom} {emp.prenom}
+                    </div>
+                    <div className="text-[9px] text-slate-400 font-medium">
+                      {emp.fonction} • {emp.sector || 'Sans secteur'}{isUsedElsewhere(emp) && <span className="ml-1.5 text-[8px] font-black text-amber-700 bg-amber-100 border border-amber-200 px-1 rounded uppercase">déjà planifié</span>}
+                    </div>
+                  </div>
+                  <span className="font-mono text-[9.5px] font-black bg-slate-50 group-hover:bg-slate-200 text-slate-500 px-1.5 py-0.5 rounded shrink-0">
+                    {emp.matricule}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>,
         document.body
       )}
@@ -527,6 +608,7 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
       ...unusedFirst([...groupB, ...groupC]).slice(0, 10),
       ...groupAlt.slice(0, 6),
       ...groupD.slice(0, 10),
+      ...groupE.slice(0, 8),
     ];
   }
 };

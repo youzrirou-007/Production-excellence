@@ -1,6 +1,6 @@
 import React from 'react';
 import { Bell, Mail, Check, X, Clock, Users, ShieldAlert, Loader2 } from 'lucide-react';
-import { collection, collectionGroup, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, collectionGroup, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { actorFromAuth } from '../lib/auditTrail';
@@ -87,8 +87,10 @@ export const HeaderNotifications: React.FC<{
   // Demandes génériques : le décideur voit tout, le terrain ne voit que les siennes.
   React.useEffect(() => {
     if (!user || !role || role === 'pending') { setApprovalReqs([]); return; }
+    // Décideur : les 100 demandes les plus récentes seulement (la liste ne grossit plus avec les années ; le tri
+    // sur un seul champ n'a besoin d'aucun index composite). Terrain : uniquement SES demandes (peu nombreuses).
     const q = isDecider
-      ? query(collection(db, 'approval_requests'))
+      ? query(collection(db, 'approval_requests'), orderBy('requestedAt', 'desc'), limit(100))
       : query(collection(db, 'approval_requests'), where('requestedByUid', '==', uid));
     const unsub = onSnapshot(q, (snap) => {
       setApprovalReqs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as ApprovalRequest)));
@@ -382,7 +384,7 @@ export const HeaderNotifications: React.FC<{
               <Users className="w-5 h-5 text-sky-600 shrink-0" />
               <span className="text-[11px] font-black uppercase text-sky-900">
                 {pendingAccounts} compte{pendingAccounts > 1 ? 's' : ''} en attente d'activation
-                <span className="block text-[10px] font-semibold normal-case text-sky-700">Choisir le rôle dans Configuration</span>
+                <span className="block text-[10px] font-semibold normal-case text-sky-700">Choisir le rôle dans Administration › Comptes &amp; accès</span>
               </span>
             </button>
           )}

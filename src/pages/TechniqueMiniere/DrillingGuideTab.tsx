@@ -237,6 +237,12 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
 
   // Stem (Tige) selection
   const [tige, setTige] = useState<'1.8m' | '2.4m'>('1.8m');
+
+  // Guide 3D réaliste par défaut (public/guide-forage-3d) ; le guide 2D reste accessible par son bouton
+  const [guideMode, setGuideMode] = useState<'2d' | '3d'>('3d');
+  const frame3dRef = useRef<HTMLIFrameElement>(null);
+  const guide3dHash = `${({ '12m2': 'g12m2', '12m2_intl': 'g12i', '9m2': 'g9m2', '9m2_intl': 'g9i' } as Record<string, string>)[gabarit] ?? 'g12m2'}-barre${tige === '2.4m' ? '24' : '18'}`;
+  const guide3dSrc = `${import.meta.env.BASE_URL}guide-forage-3d/index.html#${guide3dHash}`;
   const targetDepth = tige === '1.8m' ? 1.7 : 2.3;
 
   // Exact gallery geometry defining 2D profile coordinates & 3D projection parameters
@@ -1169,8 +1175,80 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
     };
   }, [targetDepth, calcTamping]);
 
+  if (guideMode === '3d') {
+    return (
+      <div className="space-y-4 text-slate-900" id="drilling-guide-tab">
+      {/* Choix du guide : 2D pédagogique / 3D réaliste (même carte, même barre) */}
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          onClick={() => setGuideMode('2d')}
+          aria-pressed={guideMode === '2d'}
+          className={`px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest border-2 transition-all cursor-pointer ${
+            guideMode === '2d'
+              ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 border-[#b8860b] shadow-md'
+              : 'bg-white text-slate-700 border-amber-300 hover:border-[#b8860b] hover:text-slate-950'
+          }`}
+        >
+          🎯 Guide 2D
+        </button>
+        <button
+          type="button"
+          onClick={() => setGuideMode('3d')}
+          aria-pressed={guideMode === '3d'}
+          className={`px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest border-2 transition-all cursor-pointer ${
+            guideMode === '3d'
+              ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 border-[#b8860b] shadow-md'
+              : 'bg-white text-slate-700 border-amber-300 hover:border-[#b8860b] hover:text-slate-950'
+          }`}
+        >
+          🏔️ Guide 3D réaliste
+        </button>
+      </div>
+        <div className="relative rounded-3xl overflow-hidden border border-amber-300 shadow-xl bg-black" style={{ height: 'min(80vh, 860px)', minHeight: 520 }}>
+          <iframe
+            key={guide3dSrc}
+            ref={frame3dRef}
+            src={guide3dSrc}
+            title="Guide de forage 3D — HydroMines"
+            className="absolute inset-0 w-full h-full border-0"
+            allow="fullscreen; autoplay"
+            allowFullScreen
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 text-slate-900" id="drilling-guide-tab">
+      {/* Choix du guide : 2D pédagogique / 3D réaliste (même carte, même barre) */}
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          onClick={() => setGuideMode('2d')}
+          aria-pressed={guideMode === '2d'}
+          className={`px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest border-2 transition-all cursor-pointer ${
+            guideMode === '2d'
+              ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 border-[#b8860b] shadow-md'
+              : 'bg-white text-slate-700 border-amber-300 hover:border-[#b8860b] hover:text-slate-950'
+          }`}
+        >
+          🎯 Guide 2D
+        </button>
+        <button
+          type="button"
+          onClick={() => setGuideMode('3d')}
+          aria-pressed={guideMode === '3d'}
+          className={`px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest border-2 transition-all cursor-pointer ${
+            guideMode === '3d'
+              ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 border-[#b8860b] shadow-md'
+              : 'bg-white text-slate-700 border-amber-300 hover:border-[#b8860b] hover:text-slate-950'
+          }`}
+        >
+          🏔️ Guide 3D réaliste
+        </button>
+      </div>
       
       {/* EXPLANATORY HEADER BANNER WITH BANNER EXCELLENCE IMAGE */}
       <div className="p-6 md:p-8 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-6 text-white">

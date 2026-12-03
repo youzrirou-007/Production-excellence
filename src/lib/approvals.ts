@@ -3,8 +3,12 @@ import {
   collection,
   deleteField,
   doc,
+  getDocs,
+  query,
   runTransaction,
   serverTimestamp,
+  Timestamp,
+  where,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { serverIso, serverNow } from './serverClock';
@@ -94,6 +98,9 @@ export async function approvePlanningUnlock(req: PlanningUnlockRef, actor: Audit
       approvedAtTs: serverTimestamp(),
       reopenUntil: new Date(until).toISOString(),
     });
+    // la fiche porte aussi la fin de la fenêtre : c'est ce que la base vérifie pour accepter les modifications du terrain
+    const sheetRef = reqRef.parent.parent;
+    if (sheetRef) tx.set(sheetRef, { reopenUntilTs: Timestamp.fromMillis(until) }, { merge: true });
     tx.set(
       doc(collection(db, 'audit_logs')),
       buildAuditEntry(
@@ -149,6 +156,21 @@ export async function submitApprovalRequest(params: {
   const { type, targetId, targetLabel, reason, actor } = params;
   const motif = reason.trim();
   if (!motif) throw new Error('Le motif de la demande est obligatoire.');
+  // Pas de doublon : une demande identique encore en attente (envoyée par la même personne) bloque l'envoi.
+  try {
+    const dup = await getDocs(query(
+      collection(db, 'approval_requests'),
+      where('requestedByUid', '==', actor.uid),
+      where('targetId', '==', targetId),
+      where('status', '==', 'pending')
+    ));
+    if (dup.docs.some(d => d.get('type') === type)) {
+      throw new Error('Une demande identique est déjà en attente de décision de la Direction.');
+    }
+  } catch (err: any) {
+    if (String(err?.message || '').startsWith('Une demande identique')) throw err;
+    // lecture impossible (droits, réseau) : on n'empêche pas l'envoi
+  }
   await addDoc(collection(db, 'approval_requests'), {
     type,
     targetId,
@@ -188,11 +210,16 @@ export async function approveApprovalRequest(req: ApprovalRequest, actor: AuditA
     if (req.type === 'delete_failed_blast') {
       const targetRef = doc(db, 'failed_blasts', req.targetId);
       const targetSnap = await tx.get(targetRef);
+      const closuresSnapDel = await tx.get(doc(db, 'settings', 'closures'));
       if (!targetSnap.exists()) {
         tx.update(reqRef, { ...decisionBase, status: 'obsolete', note: 'Le tir raté n\'existe plus (déjà supprimé).' });
         return { outcome: 'obsolete' as const };
       }
       const snapshot = targetSnap.data();
+      const delDate = String(snapshot?.date || '').substring(0, 10);
+      if (delDate && closuresSnapDel.exists() && isDateInClosedMonth(delDate, closuresSnapDel.data())) {
+        throw new Error('Le mois de cette déclaration est clôturé : rouvrez d\'abord le mois, puis approuvez la demande.');
+      }
       tx.delete(targetRef);
       tx.update(reqRef, { ...decisionBase, status: 'approved', deletedSnapshot: snapshot });
       tx.set(

@@ -569,3 +569,567 @@ button.kpi-card { cursor: pointer; width: 100%; font: inherit; }
 .kpi-card--bad .kpi-card__icon { color: #B3261E; }
 
 @media (prefers-reduced-motion: reduce) { .kpi-card { transition: none; } }
+
+
+/* Reflet lumineux qui traverse un bouton pour attirer l'œil (boutons 2D / 3D du plan de tir) */
+.shine-btn { position: relative; overflow: hidden; isolation: isolate; }
+.shine-btn::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: -70%;
+  width: 40%;
+  height: 140%;
+  background: linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.85) 50%, rgba(255,255,255,0) 100%);
+  transform: skewX(-20deg);
+  pointer-events: none;
+  animation: shine-sweep 3.4s ease-in-out infinite;
+  animation-delay: var(--shine-delay, 0s);
+}
+@keyframes shine-sweep {
+  0%   { left: -70%; }
+  45%, 100% { left: 140%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shine-btn::after { animation: none; display: none; }
+}
+
+/* Bandeau défilant de la Vue d'ensemble (Espace DT) : boucle continue de GAUCHE vers la DROITE. */
+@keyframes dt-ticker-ltr {
+  from { transform: translateX(-50%); }
+  to   { transform: translateX(0); }
+}
+.dt-ticker-track {
+  animation: dt-ticker-ltr var(--dt-ticker-dur, 60s) linear infinite;
+  will-change: transform;
+}
+.dt-ticker-track:hover,
+.dt-ticker-track:focus-within,
+.dt-ticker-track:active {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dt-ticker-track { animation: none; }
+}
+
+/* Blocs repliables de la Vue d'ensemble (Espace DT) : même langage que les cartes KPI « soleil de droite ». */
+.dt-section {
+  border-radius: 16px;
+  box-shadow:
+    -9px 11px 22px -12px rgba(74,58,22,.30),
+    -2px 3px 7px -3px rgba(74,58,22,.16);
+}
+.dt-section .kpi-card.dt-section-head,
+.dt-section .kpi-card.dt-section-head:hover { box-shadow: none; }
+.dt-section-head { padding: 12px 16px; min-height: 66px; }
+.dt-section-head[aria-expanded="true"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.dt-section-head .kpi-card__icon { width: 40px; height: 40px; }
+.dt-section-head__title { margin: 0; font-size: 12px; letter-spacing: .1em; color: #0E2A38; }
+.dt-chevron {
+  flex: none; width: 32px; height: 32px; border-radius: 9999px;
+  display: grid; place-items: center;
+  background: #fff; border: 1.5px solid #E2C675; color: #7C6A3E;
+  box-shadow: -2px 3px 6px -3px rgba(74,58,22,.25), inset 0 0 0 2px rgba(255,248,224,.9);
+  transition: transform .25s ease;
+}
+.dt-chevron svg { width: 16px; height: 16px; }
+.dt-section-head[aria-expanded="true"] .dt-chevron { transform: rotate(180deg); }
+.dt-section-head:hover .dt-chevron { border-color: #D9B45A; }
+.dt-section-body {
+  background: #FFFEFA;
+  border: 1px solid #E8E4DA;
+  border-top: 1px solid #F0E6C4;
+  border-bottom-left-radius: 16px;
+  border-bottom-right-radius: 16px;
+  padding: 20px 22px;
+}
+@media (max-width: 640px) { .dt-section-body { padding: 14px; } }
+@media (prefers-reduced-motion: reduce) { .dt-chevron { transition: none; } }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   PUITS DE MINE de la Vue d'ensemble (Espace DT) — composant <MineShaft />
+   Coupe d'un bure : roche (bruit fractal éclairé), parements humides,
+   lumière du jour à l'orifice, guidage, câble, cage et puisard.
+   Visible à partir de 1024 px ; immobile si « réduire les animations ».
+   ═══════════════════════════════════════════════════════════════════════ */
+.dt-shaft-layout { position: relative; }
+@media (min-width: 1024px) { .dt-shaft-layout { padding-left: 104px; padding-bottom: 84px; } }
+.dt-shaft { position: absolute; left: 0; top: 0; bottom: 0; width: 84px; z-index: 1; pointer-events: none; }
+.dt-shaft__clip {
+  position: absolute; inset: 0; overflow: hidden; isolation: isolate;
+  border-radius: 18px 18px 22px 22px;
+  border: 1px solid #c9bb96;
+  background: #b7ab93;
+  box-shadow: -9px 11px 22px -12px rgba(74,58,22,.36), -2px 3px 7px -3px rgba(74,58,22,.18);
+}
+/* Texture de roche (bruit fractal éclairé + joints de stratification) : partagée par le puits et la galerie du poste */
+:root {
+  --dt-rock-texture:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='84' height='420'%3E%3Cfilter id='f' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='turbulence' baseFrequency='.014 .075' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .2 0 0 0 0 .17 0 0 0 0 .13 -6 0 0 0 .62'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='84' height='420'%3E%3Cfilter id='r' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.04 .026' numOctaves='5' seed='4' stitchTiles='stitch'/%3E%3CfeDiffuseLighting surfaceScale='5' diffuseConstant='1.15' lighting-color='%23d9cfbb'%3E%3CfeDistantLight azimuth='315' elevation='48'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23r)'/%3E%3C/svg%3E");
+}
+.dt-shaft__rock {
+  position: absolute; inset: 0;
+  background-image: var(--dt-rock-texture);
+  background-size: 84px 420px;
+}
+/* La roche est plus sombre là où l'eau l'imprègne, au contact des parements */
+.dt-shaft__rock::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent 0, transparent 9px, rgba(38,66,84,.34) 24px, transparent 24px, transparent 60px, rgba(38,66,84,.3) 60px, transparent 76px);
+}
+.dt-shaft__void {
+  position: absolute; top: 0; bottom: 0; left: 24px; width: 36px;
+  background: linear-gradient(180deg, #fff8df 0, #f3e3b3 70px, #c6c0a8 230px, #8b9aa1 520px, #557080 1100px, #36505f 2200px, #263d4b 100%);
+  box-shadow: inset 7px 0 9px -3px rgba(8,20,28,.62), inset -7px 0 9px -3px rgba(8,20,28,.52);
+}
+/* Parements humides : ruissellement (stries d'eau) + reflet qui descend */
+.dt-shaft__wet { position: absolute; top: 0; bottom: 0; width: 10px; overflow: hidden; background: linear-gradient(90deg, rgba(176,222,240,.5), rgba(176,222,240,.12) 55%, transparent); }
+.dt-shaft__wet--r { background: linear-gradient(270deg, rgba(176,222,240,.42), rgba(176,222,240,.1) 55%, transparent); }
+.dt-shaft__wet--l { left: 23px; }
+.dt-shaft__wet--r { left: 51px; }
+.dt-shaft__wet::before, .dt-shaft__wet::after {
+  content: ""; position: absolute; left: 0; right: 0; top: -420px; bottom: 0;
+  animation: dt-trickle 16s linear infinite; will-change: transform;
+}
+.dt-shaft__wet::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='420'%3E%3Cfilter id='w' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.5 .005' numOctaves='2' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .88 0 0 0 0 .96 0 0 0 0 1 9 0 0 0 -4.3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23w)'/%3E%3C/svg%3E");
+  background-size: 10px 420px; opacity: .95;
+}
+.dt-shaft__wet::after {
+  background: repeating-linear-gradient(180deg, transparent 0, transparent 290px, rgba(255,255,255,.78) 350px, transparent 420px);
+  animation-duration: 7s;
+}
+.dt-shaft__wet--r::before { animation-duration: 21s; opacity: .65; }
+.dt-shaft__wet--r::after { animation-duration: 9.5s; animation-delay: -3s; opacity: .7; }
+@keyframes dt-trickle { from { transform: translate3d(0,0,0); } to { transform: translate3d(0,420px,0); } }
+/* Profondeur : la lumière s'éteint en descendant (voile sur la roche seulement) */
+.dt-shaft__depth {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(40,58,70,0) 0, rgba(40,58,70,.06) 150px, rgba(40,58,70,.3) 600px, rgba(40,58,70,.48) 1400px, rgba(40,58,70,.58) 2600px, rgba(40,58,70,.64) 100%);
+}
+/* Lumière du jour à l'orifice : halo, faisceau oblique (soleil à droite), parement gauche éclairé, éclat sur la margelle */
+.dt-shaft__sun {
+  position: absolute; top: 0; left: 0; right: 0; height: 380px;
+  background:
+    radial-gradient(70px 56px at 68% 0, rgba(255,255,255,1), rgba(255,238,176,.7) 44%, rgba(255,238,176,0) 78%),
+    linear-gradient(200deg, rgba(255,228,146,.55) 0, rgba(255,228,146,.18) 36%, rgba(255,228,146,0) 60%);
+}
+.dt-shaft__sun::before {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(255,250,222,.95), rgba(255,238,176,.34) 55%, rgba(255,238,176,0) 96%);
+  clip-path: polygon(48% 0, 74% 0, 43% 100%, 29% 100%);
+  filter: blur(1.5px);
+}
+.dt-shaft__sun::after {
+  content: ""; position: absolute; left: 24px; top: 8px; width: 6px; height: 290px;
+  background: linear-gradient(180deg, rgba(255,253,238,1), rgba(255,238,176,.6) 50%, rgba(255,238,176,0));
+  filter: blur(.6px);
+}
+.dt-shaft__flare {
+  position: absolute; left: 44px; top: -12px; width: 40px; height: 40px; border-radius: 50%;
+  background:
+    linear-gradient(90deg, transparent 49%, rgba(255,255,255,.95) 50%, transparent 51%),
+    linear-gradient(0deg, transparent 49%, rgba(255,255,255,.8) 50%, transparent 51%),
+    radial-gradient(circle, #fff 0, rgba(255,244,200,.9) 14%, rgba(255,226,140,.35) 38%, transparent 68%);
+  -webkit-mask-image: radial-gradient(circle, #000 30%, transparent 70%);
+          mask-image: radial-gradient(circle, #000 30%, transparent 70%);
+  animation: dt-flare 5.5s ease-in-out infinite;
+}
+@keyframes dt-flare { 0%, 100% { opacity: .78; transform: scale(.94); } 50% { opacity: 1; transform: scale(1.06); } }
+.dt-shaft__glints i {
+  position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 6px 2px rgba(255,240,190,.95);
+  animation: dt-glint 3.4s ease-in-out infinite;
+}
+.dt-shaft__glints i:nth-child(2) { animation-delay: -1.1s; }
+.dt-shaft__glints i:nth-child(3) { animation-delay: -2.3s; }
+.dt-shaft__glints i:nth-child(4) { animation-delay: -.6s; }
+.dt-shaft__glints i:nth-child(5) { animation-delay: -1.8s; }
+@keyframes dt-glint { 0%, 100% { opacity: .15; transform: scale(.6); } 45% { opacity: 1; transform: scale(1.15); } }
+/* Guidage (deux guides + moises tous les 120 px) et margelle béton */
+.dt-shaft__guides {
+  position: absolute; top: 0; bottom: 0; left: 28px; width: 28px;
+  border-left: 1.5px solid rgba(52,64,72,.8); border-right: 1.5px solid rgba(52,64,72,.8);
+  background: repeating-linear-gradient(180deg, transparent 0, transparent 118px, rgba(52,64,72,.55) 118px, rgba(52,64,72,.55) 120px);
+}
+.dt-shaft__collar {
+  position: absolute; top: 0; left: 0; right: 0; height: 9px;
+  background: linear-gradient(90deg, #f3ecd8 0, #ddd2b6 22px, transparent 22px, transparent 62px, #efe6cd 62px, #fbf6e6 100%);
+  border-bottom: 1px solid rgba(120,106,74,.55);
+}
+/* Gouttes */
+.dt-shaft__drips i {
+  position: absolute; width: 2.5px; height: 9px; opacity: 0;
+  border-radius: 50% 50% 50% 50% / 25% 25% 75% 75%;
+  background: linear-gradient(180deg, rgba(255,255,255,0), rgba(214,238,255,.95));
+  animation: dt-drip 4.4s cubic-bezier(.55,0,.9,.45) infinite; will-change: transform, opacity;
+}
+@keyframes dt-drip {
+  0% { transform: translate3d(0,0,0) scaleY(.5); opacity: 0; }
+  10% { opacity: .95; }
+  82% { opacity: .9; }
+  100% { transform: translate3d(0,250px,0) scaleY(1.25); opacity: 0; }
+}
+/* Câble et cage */
+.dt-shaft__cable {
+  position: absolute; top: 0; left: 41px; width: 2px; height: 0;
+  background: repeating-linear-gradient(180deg, #27343d 0, #27343d 3px, #66757f 3px, #66757f 5px);
+  transition: height .45s cubic-bezier(.22,.8,.3,1);
+}
+.dt-shaft__cage {
+  position: absolute; left: 27px; top: -31px; width: 30px; height: 44px;
+  transition: transform .45s cubic-bezier(.22,.8,.3,1); will-change: transform;
+}
+.dt-shaft__cage svg { position: relative; display: block; filter: drop-shadow(0 2px 2px rgba(0,0,0,.45)); }
+.dt-shaft__halo {
+  position: absolute; left: 50%; top: 16px; width: 200px; height: 200px; margin: -100px 0 0 -100px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,226,150,.5) 0, rgba(255,222,140,.2) 36%, transparent 68%);
+}
+/* Puisard */
+.dt-shaft__sump {
+  position: absolute; left: 24px; width: 36px; bottom: 0; height: 46px;
+  background: linear-gradient(180deg, rgba(150,208,228,.9) 0, rgba(46,118,148,.94) 26%, #0c3447 100%);
+  border-top: 1.5px solid rgba(226,246,255,.92);
+  box-shadow: inset 6px 0 8px -3px rgba(0,0,0,.5), inset -6px 0 8px -3px rgba(0,0,0,.45);
+}
+.dt-shaft__sump i {
+  position: absolute; top: -2px; left: 8px; width: 6px; height: 2.5px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.85); opacity: 0;
+  animation: dt-ripple 3.6s ease-out infinite;
+}
+.dt-shaft__sump i:nth-child(2) { left: 21px; animation-delay: -1.3s; }
+.dt-shaft__sump i:nth-child(3) { left: 14px; animation-delay: -2.5s; }
+@keyframes dt-ripple { 0% { transform: scale(.4); opacity: .95; } 100% { transform: scale(3.6, 2); opacity: 0; } }
+/* Recettes */
+.dt-shaft__station { position: absolute; left: 0; width: 104px; height: 0; pointer-events: auto; cursor: pointer; }
+.dt-shaft__station::before { content: ""; position: absolute; left: 0; top: -14px; width: 104px; height: 28px; }
+.dt-shaft__plate {
+  position: absolute; left: 2px; top: -7px; width: 20px; height: 14px; border-radius: 3px;
+  font: 800 8px/13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-align: center;
+  color: #4a5a64; background: linear-gradient(180deg, #fbf7ea, #e4d9bc);
+  border: 1px solid #b3a273; box-shadow: 0 1px 2px rgba(0,0,0,.4);
+  transition: background .3s ease, box-shadow .3s ease, color .3s ease;
+}
+.dt-shaft__mouth {
+  position: absolute; left: 59px; top: -10px; width: 26px; height: 20px;
+  background: linear-gradient(90deg, #0d1920 0, #26363f 55%, #55636b 100%);
+  border-top: 1.5px solid rgba(20,28,34,.7); border-bottom: 2px solid #8d7a45;
+  border-radius: 0 3px 3px 0;
+  transition: background .35s ease;
+}
+.dt-shaft__lamp {
+  position: absolute; left: 63px; top: -8px; width: 4px; height: 4px; border-radius: 50%;
+  background: #7b8a93; transition: background .3s ease, box-shadow .3s ease;
+}
+.dt-shaft__beam {
+  position: absolute; left: 85px; top: -1px; width: 19px; height: 2px; border-radius: 1px;
+  background: linear-gradient(90deg, #a88a3a, #e2c675); opacity: .55;
+  transition: opacity .3s ease, box-shadow .3s ease;
+}
+.dt-shaft__beam::after {
+  content: ""; position: absolute; right: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%;
+  background: #fff; border: 1.5px solid #e2c675;
+}
+.dt-shaft__station:hover .dt-shaft__plate { border-color: #b8860b; color: #3a2a00; }
+.dt-shaft__station[data-lit] .dt-shaft__plate {
+  color: #3a2a00; background: linear-gradient(180deg, #ffe993, #e0b040); border-color: #b8860b;
+  box-shadow: 0 0 9px 1px rgba(255,205,80,.85), 0 1px 2px rgba(0,0,0,.4);
+}
+.dt-shaft__station[data-lit] .dt-shaft__mouth { background: linear-gradient(90deg, rgba(255,226,150,.95) 0, #c9a24a 55%, #7a6a45 100%); }
+.dt-shaft__station[data-lit] .dt-shaft__lamp { background: #fff6c9; box-shadow: 0 0 7px 2px rgba(255,226,140,.95); }
+.dt-shaft__station[data-lit] .dt-shaft__beam { opacity: 1; box-shadow: 0 0 6px rgba(226,198,117,.9); }
+.dt-shaft__station[data-tone="warn"] .dt-shaft__lamp { background: #f59e0b; box-shadow: 0 0 7px 2px rgba(245,158,11,.85); }
+.dt-shaft__station[data-tone="bad"] .dt-shaft__lamp { width: 5px; height: 5px; background: #ff3b5c; box-shadow: 0 0 9px 3px rgba(255,59,92,.9); animation: dt-beacon 1.8s ease-in-out infinite; }
+.dt-shaft__station[data-tone="bad"]:not([data-lit]) .dt-shaft__mouth { background: linear-gradient(90deg, #4a1220 0, #2b2f3a 60%, #55636b 100%); }
+@keyframes dt-beacon { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+/* Sans animation : l'eau, les reflets et la cage ne bougent plus d'eux-mêmes */
+.dt-shaft--still .dt-shaft__wet::before, .dt-shaft--still .dt-shaft__wet::after,
+.dt-shaft--still .dt-shaft__glints i, .dt-shaft--still .dt-shaft__sump i, .dt-shaft--still .dt-shaft__flare,
+.dt-shaft--still .dt-shaft__station .dt-shaft__lamp { animation: none; }
+.dt-shaft--still .dt-shaft__drips { display: none; }
+.dt-shaft--still .dt-shaft__glints i { opacity: .8; }
+.dt-shaft--still .dt-shaft__cage, .dt-shaft--still .dt-shaft__cable { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .dt-shaft__wet::before, .dt-shaft__wet::after, .dt-shaft__glints i, .dt-shaft__sump i, .dt-shaft__lamp, .dt-shaft__flare { animation: none !important; }
+  .dt-shaft__drips { display: none; }
+  .dt-shaft__cage, .dt-shaft__cable { transition: none; }
+}
+
+/* Santé des secteurs (Espace DT) : cartes-cadrans — composant <SectorDials /> */
+.dt-dial-card {
+  display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch;
+  width: 100%; font: inherit; cursor: pointer;
+  padding: 16px 18px 12px; border-radius: 16px;
+  background: #fff; border: 1px solid #E8E4DA;
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+.dt-dial-card:hover { border-color: #D9B45A; box-shadow: -6px 8px 18px -12px rgba(74,58,22,.3); }
+.dt-dial-card:focus-visible { outline: 2px solid #00A0E3; outline-offset: 2px; }
+.dt-dial-card--open { border-color: #D9B45A; box-shadow: 0 0 0 2px rgba(217,180,90,.45); }
+/* L'arc se dessine une fois, à l'ouverture du bloc */
+.dt-dial__arc { animation: dt-dial-draw .9s cubic-bezier(.22,.8,.3,1) both; }
+@keyframes dt-dial-draw { from { stroke-dasharray: 0 1000; } }
+@media (prefers-reduced-motion: reduce) { .dt-dial__arc { animation: none; } }
+.dt-dial__bure { transition: opacity .15s ease; }
+.dt-dial__bure:hover { opacity: .82; }
+
+/* Classements RH (Espace DT) : le podium — composant <RhPodium /> */
+.dt-podium {
+  position: relative; overflow: hidden; border-radius: 20px; border: 1px solid #E9D9A6; padding: 22px 16px 0;
+  background: radial-gradient(120% 90% at 50% 0%, #FFFEF8 0, #FFFAEA 55%, #FBF1D6 100%);
+}
+/* Gloire : rayons dorés derrière le premier */
+.dt-podium::before {
+  content: ""; position: absolute; left: 50%; top: -60px; width: 760px; height: 560px; transform: translateX(-50%);
+  background: repeating-conic-gradient(from 0deg at 50% 36%, rgba(255,208,96,.22) 0deg 5deg, transparent 5deg 15deg);
+  -webkit-mask-image: radial-gradient(closest-side at 50% 36%, #000 0, rgba(0,0,0,.45) 42%, transparent 80%);
+          mask-image: radial-gradient(closest-side at 50% 36%, #000 0, rgba(0,0,0,.45) 42%, transparent 80%);
+  pointer-events: none;
+}
+.dt-podium__stage { position: relative; display: flex; align-items: flex-end; justify-content: center; gap: 14px; }
+.dt-podium__col { flex: 1 1 0; max-width: 310px; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; text-align: center; }
+.dt-podium__who { padding: 0 6px 12px; animation: dt-podium-in .5s .5s both; }
+.dt-podium__glory { filter: drop-shadow(0 6px 14px rgba(184,134,11,.38)); }
+/* Lingots : face avant en métal, arête supérieure claire, reflet oblique, rang frappé dans le métal */
+.dt-podium__ingot {
+  position: relative; display: grid; place-items: center; overflow: hidden;
+  clip-path: polygon(5% 0, 95% 0, 100% 100%, 0 100%);
+  transform-origin: bottom; animation: dt-ingot-rise .7s cubic-bezier(.22,.8,.3,1) both;
+}
+.dt-podium__ingot::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 13px;
+  background: linear-gradient(180deg, rgba(255,255,255,.9), rgba(255,255,255,.28));
+}
+.dt-podium__ingot::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(112deg, transparent 28%, rgba(255,255,255,.5) 43%, transparent 57%);
+}
+.dt-podium__ingot span {
+  position: relative; font: 900 46px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: rgba(255,255,255,.72); text-shadow: 0 -1px 0 rgba(0,0,0,.2), 0 1px 0 rgba(255,255,255,.55);
+}
+.dt-podium__ingot--1 { height: 132px; background: linear-gradient(180deg, #F6DE92, #DDB958 50%, #B58E35); box-shadow: inset 0 -12px 18px -8px rgba(90,62,10,.4); animation-delay: .24s; }
+.dt-podium__ingot--2 { height: 94px; background: linear-gradient(180deg, #F1F4F7, #C5CDD6 50%, #98A4B0); box-shadow: inset 0 -12px 18px -8px rgba(40,52,64,.35); animation-delay: .12s; }
+.dt-podium__ingot--3 { height: 66px; background: linear-gradient(180deg, #F2CFAC, #CF9A6B 50%, #A8703F); box-shadow: inset 0 -12px 18px -8px rgba(80,44,14,.38); }
+.dt-podium__ingot--2 span, .dt-podium__ingot--3 span { font-size: 36px; }
+@keyframes dt-ingot-rise { from { transform: scaleY(0); } }
+@keyframes dt-podium-in { from { opacity: 0; transform: translateY(8px); } }
+/* Téléphone : les trois lauréats l'un sous l'autre, sans lingots */
+@media (max-width: 639px) {
+  .dt-podium { padding-bottom: 6px; }
+  .dt-podium__stage { flex-direction: column; align-items: stretch; gap: 0; }
+  .dt-podium__col { max-width: none; }
+  .dt-podium__col--1 { order: -1; }
+  .dt-podium__col + .dt-podium__col .dt-podium__who, .dt-podium__col--2 .dt-podium__who, .dt-podium__col--3 .dt-podium__who { border-top: 1px solid #EFE3BD; padding-top: 12px; }
+  .dt-podium__col--1 .dt-podium__who { border-top: 0; padding-top: 0; }
+  .dt-podium__ingot { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .dt-podium__ingot, .dt-podium__who { animation: none; } }
+/* Podium RH : une personne cliquable ouvre son Dossier RH */
+.dt-podium__who { display: block; width: 100%; font: inherit; color: inherit; background: none; border: 0; }
+.dt-podium__who--link { cursor: pointer; border-radius: 14px; transition: transform .2s ease; }
+.dt-podium__who--link:hover { transform: translateY(-3px); }
+.dt-podium__who--link:hover .dt-podium__name { text-decoration: underline; text-decoration-color: #b8860b; text-underline-offset: 3px; }
+.dt-podium__who--link:focus-visible { outline: 2px solid #00A0E3; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .dt-podium__who--link { transition: none; } .dt-podium__who--link:hover { transform: none; } }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   LA GALERIE du poste en cours (Espace DT) — composant <ShiftGallery />
+   Le dessin est fixe entre deux minutes ; seuls quelques effets posés par-dessus
+   bougent, animés par la carte graphique (transform / opacity uniquement).
+   ═══════════════════════════════════════════════════════════════════════ */
+.dt-gallery {
+  position: relative; overflow: hidden; border-radius: 18px;
+  border: 1px solid #c9bb96; background: #b7ab93;
+  box-shadow: -9px 11px 22px -12px rgba(74,58,22,.3), -2px 3px 7px -3px rgba(74,58,22,.16);
+}
+.dt-gallery-scroll__inner { min-width: 0; }
+@media (max-width: 767px) {
+  .dt-gallery-scroll { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; margin: 0 -4px; padding: 0 4px 14px; scrollbar-width: thin; }
+  .dt-gallery-scroll__inner { min-width: 660px; }
+}
+.dt-gallery__rock { position: absolute; inset: 0; background-image: var(--dt-rock-texture); background-size: 126px 630px; }
+.dt-gallery__miner { transition: transform 2s cubic-bezier(.3,.6,.3,1); }
+.dt-gallery__lit { transition: width 2s cubic-bezier(.3,.6,.3,1), x 2s cubic-bezier(.3,.6,.3,1); }
+/* marche d'arrivée : les jambes ne bougent que pendant ces deux secondes */
+.dt-miner__leg { transform-box: fill-box; transform-origin: 50% 0%; }
+.dt-miner--walking .dt-miner__leg--f { animation: dt-step .46s ease-in-out infinite alternate; }
+.dt-miner--walking .dt-miner__leg--b { animation: dt-step .46s ease-in-out infinite alternate-reverse; }
+@keyframes dt-step { from { transform: rotate(-14deg); } to { transform: rotate(14deg); } }
+.dt-gallery__fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+/* le ventilateur tourne toujours : l'air file dans la gaine */
+.dt-gallery__airflow { position: absolute; height: 2px; margin-top: -1px; overflow: hidden; opacity: .7; }
+.dt-gallery__airflow i {
+  position: absolute; top: 0; bottom: 0; left: -18px; right: 0;
+  background: repeating-linear-gradient(90deg, #8A6914 0, #8A6914 3px, transparent 3px, transparent 18px);
+  animation: dt-air 1s linear infinite; will-change: transform;
+}
+@keyframes dt-air { from { transform: translate3d(0,0,0); } to { transform: translate3d(18px,0,0); } }
+/* une goutte tombe du toit dans la flaque, puis une onde */
+.dt-gallery__dripline { position: absolute; width: 0; animation: dt-gdrip 5.2s cubic-bezier(.55,0,.9,.45) infinite; will-change: transform, opacity; }
+.dt-gallery__dripline::after {
+  content: ""; position: absolute; left: -1.25px; bottom: 0; width: 2.5px; height: 8px;
+  border-radius: 50% 50% 50% 50% / 25% 25% 75% 75%;
+  background: linear-gradient(180deg, rgba(255,255,255,0), rgba(214,238,255,.98));
+}
+@keyframes dt-gdrip {
+  0% { transform: translate3d(0,-100%,0); opacity: 0; }
+  6% { opacity: 1; }
+  34% { transform: translate3d(0,0,0); opacity: 1; }
+  36%, 100% { transform: translate3d(0,0,0); opacity: 0; }
+}
+.dt-gallery__ripple {
+  position: absolute; width: 12px; height: 4px; margin: -2px 0 0 -6px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.9); opacity: 0;
+  animation: dt-gripple 5.2s ease-out infinite; will-change: transform, opacity;
+}
+@keyframes dt-gripple { 0%, 34% { transform: scale(.4); opacity: 0; } 37% { opacity: .95; } 62%, 100% { transform: scale(4.4, 2.2); opacity: 0; } }
+/* poussière dans le faisceau de la lampe */
+.dt-gallery__dust { position: absolute; transition: left 2s cubic-bezier(.3,.6,.3,1); }
+.dt-gallery__dust i {
+  position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #FFFBE0; opacity: 0;
+  box-shadow: 0 0 4px 1px rgba(255,248,210,.8);
+  animation: dt-dust 6.5s ease-in-out infinite; will-change: transform, opacity;
+}
+@keyframes dt-dust { 0% { transform: translate3d(0,0,0); opacity: 0; } 30% { opacity: .9; } 100% { transform: translate3d(16px,-12px,0); opacity: 0; } }
+/* fumées de tir qui s'évacuent pendant l'heure de relève */
+.dt-gallery__smoke {
+  position: absolute; width: 30%; height: 42%; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255,255,255,.8), rgba(255,255,255,0));
+  animation: dt-smoke 12s linear infinite; will-change: transform, opacity;
+}
+@keyframes dt-smoke { 0% { transform: translate3d(18%,0,0); opacity: 0; } 20% { opacity: .85; } 100% { transform: translate3d(-110%,-8%,0); opacity: 0; } }
+.dt-gallery__railfill { background: linear-gradient(90deg, #E6C876, #B8860B); border-radius: 999px; transition: width 2s cubic-bezier(.3,.6,.3,1); }
+.dt-gallery__tirzone { background: repeating-linear-gradient(-55deg, #F5C518 0, #F5C518 4px, #3A3F45 4px, #3A3F45 8px); opacity: .55; }
+.dt-gallery__sign {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 88%;
+  background: rgba(255,253,246,.96); border: 1px solid #D9B45A; border-radius: 12px; padding: 10px 16px; text-align: center;
+  box-shadow: 0 6px 18px -8px rgba(74,58,22,.45);
+}
+/* hors de l'écran : tout s'arrête */
+.dt-gallery--paused .dt-gallery__fx *, .dt-gallery--paused .dt-gallery__fx *::after { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .dt-gallery__fx *, .dt-gallery__fx *::after, .dt-miner__leg { animation: none !important; }
+  .dt-gallery__dust i { opacity: .7; }
+  .dt-gallery__miner, .dt-gallery__lit, .dt-gallery__dust { transition: none; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   ONGLETS de l'Espace Direction Technique : le casque de mineur éclaire
+   l'onglet choisi (seulement l'onglet et son texte).
+   ═══════════════════════════════════════════════════════════════════════ */
+.dt-tab--on {
+  background: linear-gradient(180deg, #FFF3C9 0%, #FFFBEA 100%);
+  text-shadow: 0 0 10px rgba(255, 196, 40, .55);
+  box-shadow: 0 8px 18px -10px rgba(217, 180, 90, .9), inset 0 1px 0 #fff;
+}
+.dt-tab--on::before {
+  content: ""; position: absolute; left: 50%; top: -11px; width: 64%; height: 12px; transform: translateX(-50%);
+  background: linear-gradient(180deg, rgba(255, 226, 120, .85), rgba(255, 226, 120, .2));
+  clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%);
+  pointer-events: none; animation: dt-lamp-on .6s ease-out both;
+}
+.dt-tab__beam {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(110% 150% at 50% -35%, rgba(255, 222, 110, .9), rgba(255, 222, 110, .28) 48%, rgba(255, 222, 110, 0) 72%);
+  animation: dt-lamp-on .6s ease-out both;
+}
+.dt-lamp__bulb { filter: drop-shadow(0 0 3px #FFD45A); }
+@keyframes dt-lamp-on { 0% { opacity: 0; } 35% { opacity: .95; } 50% { opacity: .35; } 100% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dt-tab--on::before, .dt-tab__beam { animation: none; } }
+
+/* Curseurs du simulateur (Espace DT) : piste ivoire, poignée or */
+.dt-range { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 999px; background: #F0E2B6; outline: none; }
+.dt-range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #B8860B; border: 2px solid #FFFDF6; box-shadow: 0 1px 4px rgba(124,90,0,.4); }
+.dt-range::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #B8860B; border: 2px solid #FFFDF6; }
+.dt-range:focus-visible { box-shadow: 0 0 0 3px rgba(217,180,90,.45); }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   PAGES D'ANALYSE — cartes au langage de l'Espace DT (ivoire, or, ombre vers la gauche).
+   La bande bleu → rouge en haut des cartes devient un filet d'or.
+   ═══════════════════════════════════════════════════════════════════════ */
+.an-theme [class*="from-[#0ea5e9]"][class*="to-[#ef4444]"].absolute,
+.an-theme [class*="from-[#0ea5e9]"][class*="to-[#ef4444]"][class*="absolute"] {
+  height: 3px !important;
+  background: linear-gradient(90deg, rgba(217,180,90,0) 0%, #D9B45A 22%, #F1DB9A 50%, #D9B45A 78%, rgba(217,180,90,0) 100%) !important;
+}
+.an-theme .bg-white.rounded-3xl,
+.an-theme .bg-white.rounded-2xl.border {
+  background-color: #FFFEFA;
+  border-color: #E8E4DA;
+  box-shadow: -9px 11px 22px -12px rgba(74,58,22,.22), -2px 3px 7px -3px rgba(74,58,22,.10);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   MODE PRÉSENTATION — bouton « lingot d'or », scène ivoire, capsule de sortie.
+   ═══════════════════════════════════════════════════════════════════════ */
+.pres-btn {
+  position: relative; isolation: isolate; overflow: hidden;
+  flex: none; display: inline-flex; align-items: center; gap: 10px;
+  padding: 7px 16px 7px 7px; border-radius: 9999px; cursor: pointer;
+  color: #3F2F0C;
+  background: linear-gradient(135deg, #FFF8DF 0%, #F6E2A0 34%, #E3BC55 68%, #C99A2E 100%);
+  border: 1px solid #B8860B;
+  box-shadow:
+    0 10px 22px -12px rgba(124,90,0,.75),
+    0 2px 5px -2px rgba(124,90,0,.35),
+    inset 0 1px 0 rgba(255,255,255,.95),
+    inset 0 -2px 0 rgba(140,100,20,.25);
+  transition: transform .2s ease, box-shadow .2s ease, filter .2s ease;
+}
+.pres-btn::before { /* reflet lumineux qui traverse le lingot */
+  content: ''; position: absolute; top: -40%; left: -60%; width: 38%; height: 180%; z-index: -1;
+  background: linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,.95) 50%, rgba(255,255,255,0) 100%);
+  transform: skewX(-22deg);
+  animation: pres-shine 3.6s ease-in-out infinite;
+}
+.pres-btn::after { /* éclat fixe en haut à droite, comme le soleil des cartes */
+  content: ''; position: absolute; top: -10px; right: 10px; width: 46px; height: 26px; z-index: -1;
+  background: radial-gradient(closest-side, rgba(255,255,255,.9), rgba(255,255,255,0));
+  pointer-events: none;
+}
+.pres-btn:hover { transform: translateY(-1px); filter: saturate(1.08); box-shadow: 0 14px 26px -12px rgba(124,90,0,.85), 0 3px 7px -2px rgba(124,90,0,.4), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -2px 0 rgba(140,100,20,.25); }
+.pres-btn:active { transform: translateY(0); }
+.pres-btn:focus-visible { outline: 2px solid #00A0E3; outline-offset: 3px; }
+.pres-btn__icon {
+  width: 34px; height: 34px; border-radius: 9999px; display: grid; place-items: center;
+  background: #FFFDF6; color: #9C7A2B; border: 1.5px solid #D9B45A;
+  box-shadow: inset 0 0 0 3px rgba(255,248,224,.95), 0 3px 6px -3px rgba(74,58,22,.4);
+}
+.pres-btn__icon svg { width: 17px; height: 17px; }
+.pres-btn__text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
+.pres-btn__label { font-size: 11px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; }
+.pres-btn__hint { font-size: 9px; font-weight: 700; letter-spacing: .08em; color: rgba(63,47,12,.7); margin-top: 2px; }
+@keyframes pres-shine { 0% { left: -60%; } 55%, 100% { left: 135%; } }
+
+.pres-stage {
+  background:
+    radial-gradient(1200px 520px at 100% 0%, rgba(255,226,150,.28), rgba(255,226,150,0) 60%),
+    linear-gradient(180deg, #FFFDF7 0%, #FFFFFF 40%);
+  animation: pres-in .35s ease-out both;
+  /* Le contenu commence sous la barre de présentation (fixe en haut à droite), jamais dessous. */
+  padding-top: 4.75rem !important;
+}
+@keyframes pres-in { from { opacity: 0; transform: scale(.995); } to { opacity: 1; transform: none; } }
+
+.pres-bar {
+  position: fixed; top: 14px; right: 16px; z-index: 310;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px);
+  padding: 7px 7px 7px 14px; border-radius: 9999px;
+  background: rgba(255,253,246,.94); backdrop-filter: blur(8px);
+  border: 1px solid #E2C675;
+  box-shadow: 0 12px 26px -16px rgba(124,90,0,.6), inset 0 1px 0 #fff;
+}
+.pres-bar__live { width: 8px; height: 8px; border-radius: 9999px; background: #1E8E5A; box-shadow: 0 0 0 4px rgba(30,142,90,.15); flex: none; }
+.pres-bar__title { display: block; font-size: 11px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; color: #0E2A38; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pres-bar__sub { display: block; font-size: 10px; font-weight: 700; color: #7C6A3E; white-space: nowrap; }
+.pres-bar__exit {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 7px 12px; border-radius: 9999px; font-size: 10px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase;
+  color: #4A3A16; background: linear-gradient(135deg, #FFF6D8, #EBCB72); border: 1px solid #C9A242;
+}
+.pres-bar__exit:hover { filter: brightness(1.04); }
+.pres-bar__exit kbd { font: inherit; font-size: 8.5px; font-weight: 800; letter-spacing: .04em; padding: 1px 5px; border-radius: 6px; background: rgba(255,255,255,.75); border: 1px solid rgba(156,122,43,.45); color: #7C6A3E; }
+@media (max-width: 640px) { .pres-bar__sub { display: none; } }
+@media (prefers-reduced-motion: reduce) { .pres-btn::before { animation: none; display: none; } .pres-stage { animation: none; } }

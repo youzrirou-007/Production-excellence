@@ -1,4 +1,4 @@
-import { normalizeBarType, type YieldBarType } from './yieldClassification';
+import { barOfRow, isVolee, type BarType } from './operationTypes';
 import { plannedMeterageOf, productionDateForPlanningId, type AdvanceSettings } from './plannedMeterage';
 import { docDateOf } from './wagonsTarget';
 
@@ -122,8 +122,9 @@ const POSTE_KEYS_ALL = ['poste1', 'poste2', 'poste3'] as const;
 /**
  * Lecture UNIQUE d'une ligne de minage d'un registre scellé (mêmes règles que la page Chantiers) :
  * - une volée ratée (V.R) vaut 0 m et 0 volée ;
- * - une volée réalisée (métrage > 0) compte au moins 1 volée ;
- * - la barre vient du réel, puis de la ligne / du plan, puis du métrage (≥ 2,0 m → 2,4 m).
+ * - volées = `realRounds` tel qu'il est saisi (0 reste 0) ; s'il manque (ancienne ligne), 1 seulement pour une vraie
+ *   volée (ANFO ou Tovex) ; une ligne réalisée sans explosif garde ses mètres mais compte 0 volée ;
+ * - la barre vient du réel, puis du plan ; jamais devinée (`null` si non saisie).
  */
 export const rowReal = (row: any) => {
   const reel = row?.reel || row || {};
@@ -131,10 +132,13 @@ export const rowReal = (row: any) => {
   const isRatee = reel.volee_ratee === true;
   const rawMeters = Number(reel.realMeterage !== undefined ? reel.realMeterage : (row?.realMeterage || row?.meterage || 0)) || 0;
   const meters = isRatee ? 0 : rawMeters;
-  const rounds = (isRatee || rawMeters <= 0)
+  const rawRounds = reel.realRounds !== undefined && reel.realRounds !== null && reel.realRounds !== '' ? reel.realRounds : row?.realRounds;
+  const rounds = isRatee
     ? 0
-    : (Number(reel.realRounds !== undefined ? reel.realRounds : (row?.realRounds || row?.plannedRounds || 1)) || 1);
-  const bar: YieldBarType = normalizeBarType(reel.barType || row?.barType || plan.barType || (meters >= 2.0 ? '2.4m' : '1.8m'));
+    : (rawRounds !== undefined && rawRounds !== null && rawRounds !== ''
+      ? (Number(rawRounds) > 0 ? Number(rawRounds) : 0)
+      : (isVolee(reel) ? 1 : 0));
+  const bar: BarType | null = barOfRow(row);
   return {
     reel,
     plan,

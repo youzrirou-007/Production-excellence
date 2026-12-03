@@ -21,7 +21,9 @@ export async function applyDueRotation(uid: string, appliedBy: string): Promise<
   const pending = await getDocs(query(collection(db, 'rotations_history'), where('applied', '==', false)));
   let appliedWeeks = 0;
 
-  for (const snap of pending.docs) {
+  // du plus ancien lundi au plus récent : le dernier appliqué doit être le plus récent
+  const ordered = [...pending.docs].sort((a, b) => String(a.data()?.date || a.id).localeCompare(String(b.data()?.date || b.id)));
+  for (const snap of ordered) {
     const data: any = snap.data();
     const monday: string = data?.date || snap.id;
     if (!monday || monday > today) continue; // pas encore lundi

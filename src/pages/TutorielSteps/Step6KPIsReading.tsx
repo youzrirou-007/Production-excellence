@@ -2,7 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { HelpCircle, AlertTriangle, Table, ShieldCheck } from 'lucide-react';
 import { classifyYield, YIELD_LABELS } from '../../lib/yieldClassification';
-import { LOW_YIELD_EXPLANATION_MAX } from '../../lib/nonRealisation';
+import { lowYieldThreshold } from '../../lib/nonRealisation';
 
 interface Step6Props {
   step6RowClicked: boolean;
@@ -26,11 +26,11 @@ export const Step6KPIsReading: React.FC<Step6Props> = ({
     { id: 1, sector: 'Imiter 2', shift: 'Poste 1', bar: '1.8m' as const, planned: 1.7, real: 1.7, comment: 'Rien à signaler.' },
     { id: 2, sector: 'Imiter 1', shift: 'Poste 2', bar: '1.8m' as const, planned: 1.7, real: 1.6, comment: 'Légers culots en voûte.' },
     { id: 3, sector: 'Imiter 1', shift: 'Poste 1', bar: '1.8m' as const, planned: 1.7, real: 0.6, comment: 'Taillant cassé en fond de trou.' },
-    { id: 4, sector: 'Imiter Est', shift: 'Poste 1', bar: '2.4m' as const, planned: 2.3, real: 1.9, comment: 'Barre de 2,4 m : à expliquer.' }
+    { id: 4, sector: 'Imiter Est', shift: 'Poste 1', bar: '2.4m' as const, planned: 2.3, real: 1.9, comment: 'Barre de 2,4 m, rendement bas.' }
   ].map(r => ({
     ...r,
     level: classifyYield(r.real, r.bar),
-    toExplain: r.real <= LOW_YIELD_EXPLANATION_MAX[r.bar]
+    toExplain: r.real <= lowYieldThreshold(r.bar)
   }));
   const fr = (n: number) => n.toFixed(1).replace('.', ',') + ' m';
 
@@ -128,7 +128,7 @@ export const Step6KPIsReading: React.FC<Step6Props> = ({
             </h5>
             <p className="text-[11.5px] text-rose-800 leading-relaxed font-semibold">
               Exact : c'est la ligne anormale. Le planifié de forage était de <strong className="text-slate-900">1,7 m</strong>, mais l'avancement réel s'est arrêté à <strong className="text-rose-700 text-[13px]">0,6 m</strong>. 
-              Il s'agit d'une perte d'avancement de 1,1 m due à un taillant cassé. Marquez la ligne V.R dans le registre, puis indiquez la cause dans Explications. La ligne 4 (barre 2,4 m, 1,9 m) est « Acceptable » mais doit aussi être expliquée, car elle atteint le seuil de 1,9 m.
+              Il s'agit d'une perte d'avancement de 1,1 m due à un taillant cassé. Marquez la ligne V.R dans le registre, puis indiquez la cause dans Explications. La ligne 4 (barre 2,4 m, 1,9 m) {reportData[3].toExplain ? `doit aussi être expliquée : elle est au seuil « Faible » de la barre 2,4 m (${fr(lowYieldThreshold('2.4m'))} ou moins).` : `n'a pas à être expliquée : elle est au-dessus du seuil « Faible » de la barre 2,4 m (${fr(lowYieldThreshold('2.4m'))}).`}
             </p>
           </div>
         </motion.div>

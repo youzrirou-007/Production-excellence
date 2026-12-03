@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
-import { Plus, Search, Trash2, X, HardHat, Filter, Edit2, Check, Network, Briefcase, ChevronDown, Tractor, ClipboardList, Settings, Lock, Unlock, Eraser, AlertTriangle, Ruler, Zap, Bomb, Save, Mountain, Rocket, Clock, CheckCircle2, XCircle, Ban } from 'lucide-react';
-import { collection, query, onSnapshot, deleteDoc, doc, getDoc, getDocs, orderBy, updateDoc, setDoc, collectionGroup, deleteField } from 'firebase/firestore';
+import React, { useState, useEffect, useMemo, useDeferredValue, lazy, Suspense } from 'react';
+import { OperationRulesPanel } from '../components/admin/OperationRulesPanel';
+import { Plus, Search, Trash2, X, HardHat, Filter, Edit2, Check, Users, Briefcase, ChevronDown, Tractor, ClipboardList, Settings, Lock, Unlock, Eraser, AlertTriangle, Ruler, Zap, Bomb, Save, Clock, CheckCircle2, XCircle, Ban } from 'lucide-react';
+import { collection, query, onSnapshot, deleteDoc, doc, getDocs, orderBy, limit, updateDoc, setDoc, collectionGroup, deleteField } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { fmtNum } from '../lib/formatNumber';
 import { useAuth } from '../contexts/AuthContext';
-import { SMI_SEED } from '../config/siteSeed';
-import { approvePlanningUnlock, rejectPlanningUnlock, formatDateTimeFr } from '../lib/approvals';
+import { approvePlanningUnlock, rejectPlanningUnlock, formatDateTimeFr, approveApprovalRequest, rejectApprovalRequest, APPROVAL_TYPE_LABEL, type ApprovalRequest } from '../lib/approvals';
 import { actorFromAuth, writeAudit } from '../lib/auditTrail';
 import { serverIso, serverNow, serverTodayStr } from '../lib/serverClock';
 import { isFutureMonth, validateClosure } from '../lib/closureRules';
@@ -58,11 +57,23 @@ const SECTORS = [
   { id: 'Non assigné', label: 'Non assigné' }
 ];
 
-export const Admin: React.FC = () => {
+// Onglet « Comptes & accès » : l'ancienne page Configuration (validation des comptes, rôles, suspensions).
+const Configuration = lazy(() => import('./Configuration').then((m) => ({ default: m.Configuration })));
+
+/** Le matricule sert d'identifiant de document : pas de « / », pas de valeurs réservées. */
+const matriculeProblem = (m: string): string | null => {
+  if (!m) return 'Le matricule est obligatoire.';
+  if (/[\/\\]/.test(m)) return 'Le matricule ne peut pas contenir « / » ni « \\ ».';
+  if (m === '.' || m === '..' || m.length > 40) return 'Matricule invalide (40 caractères au plus).';
+  return null;
+};
+
+export type AdminSubTab = 'effectifs' | 'parametres' | 'demandes' | 'comptes';
+
+export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab }) => {
   const { user, profile } = useAuth();
 
-  // Accès par onglet : Effectifs et Hiérarchie = tous les rôles validés ; Demandes = Direction + Superadmin ;
-  // Paramètres = Superadmin seul (message d'accès refusé pour les autres).
+  // Accès par onglet : Effectifs et Paramètres = Superadmin seul ; Demandes et Comptes & accès = Direction + Superadmin.
   const isSuperAdmin = profile?.role === 'admin';
   const canSeeDemandes = profile?.role === 'admin' || profile?.role === 'direction';
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -70,44 +81,13 @@ export const Admin: React.FC = () => {
   const [selectedSectorFilter, setSelectedSectorFilter] = useState<string>('Tous');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('Tous');
   const [showAdd, setShowAdd] = useState(false);
-  const [smiSite, setSmiSite] = useState<any>(null);
-  const [loadingSmiSite, setLoadingSmiSite] = useState(true);
-
-  useEffect(() => {
-    const fetchSmiSite = async () => {
-      try {
-        const snap = await getDoc(doc(db, 'sites', 'SMI'));
-        if (snap.exists()) {
-          setSmiSite(snap.data());
-        } else {
-          setSmiSite(null);
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoadingSmiSite(false);
-      }
-    };
-    fetchSmiSite();
-  }, []);
-
-  const handleInitSmiSite = async () => {
-    try {
-      await setDoc(doc(db, 'sites', 'SMI'), SMI_SEED);
-      setSmiSite(SMI_SEED);
-      showCustomAlert('success', "Site HYDROMINES - SMI initialisé avec succès !");
-    } catch (err) {
-      console.error(err);
-      showCustomAlert('error', "Une erreur est survenue lors de l'initialisation.");
-    }
-  };
 
   type AdminConfirmRequest = {
     show: boolean;
     title: string;
     message: string;
     actionType: 'delete_employee' | 'close_month' | 'reopen_month';
-    payload?: { id?: string; name?: string; month?: string; closureDate?: string; closure?: any; };
+    payload?: { id?: string; name?: string; month?: string; closureDate?: string; closure?: any; archive?: boolean; count?: number; };
   };
 
   const runAdminConfirm = async (
@@ -116,7 +96,16 @@ export const Admin: React.FC = () => {
   ) => {
         if (actionType === 'delete_employee' && payload?.id) {
           try {
-            await deleteDoc(doc(db, 'personnel', payload.id));
+            if (payload.archive) {
+              // Le collaborateur figure dans des plannings / registres : sa fiche est conservée (Inactif) pour que son nom
+              // reste affiché dans tous les anciens rapports. Il n'est plus proposé en saisie.
+              await updateDoc(doc(db, 'personnel', payload.id), { status: 'inactif', retireLe: serverIso(), retirePar: user?.email || '' });
+              void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_RETRAIT', `Retrait du collaborateur ${payload.id} (${payload.name || ''}) : fiche conservée en Inactif, présent dans ${payload.count || 0} journée(s).`, { matricule: payload.id });
+              showCustomAlert('success', `${payload.name || payload.id} est retiré de l'effectif actif. Son nom reste visible dans les anciens rapports.`);
+            } else {
+              await deleteDoc(doc(db, 'personnel', payload.id));
+              void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_SUPPRESSION', `Suppression du collaborateur ${payload.id} (${payload.name || ''}), sans historique.`, { matricule: payload.id });
+            }
           } catch (err: any) {
             console.error("Error deleting employee: ", err);
             showCustomAlert('error', `Erreur lors de la suppression : ${err.message}`);
@@ -140,7 +129,7 @@ export const Admin: React.FC = () => {
               }
             }, { merge: true });
             await writeAudit(
-              actorFromAuth(user, null),
+              actorFromAuth(user, profile),
               'CLOTURE_MOIS',
               `Clôture du mois ${m} (date de clôture ${closureDate}).`,
               { month: m, closureDate }
@@ -155,7 +144,7 @@ export const Admin: React.FC = () => {
           try {
             await updateDoc(doc(db, 'settings', 'closures'), { [m]: deleteField() });
             await writeAudit(
-              actorFromAuth(user, null),
+              actorFromAuth(user, profile),
               'REOUVERTURE_MOIS',
               `Réouverture du mois ${m} (clôturé à l'origine par ${cls?.closedBy || '—'}).`,
               { month: m, originalClosedBy: cls?.closedBy || '', originalClosedAt: cls?.closedAt || '' }
@@ -173,7 +162,7 @@ export const Admin: React.FC = () => {
       title: req.title,
       message: req.message,
       tone: 'danger',
-      confirmLabel: req.actionType === 'delete_employee' ? 'Supprimer' : req.actionType === 'close_month' ? 'Clôturer le mois' : 'Rouvrir le mois',
+      confirmLabel: req.actionType === 'delete_employee' ? (req.payload?.archive ? 'Retirer (garder l\'historique)' : 'Supprimer') : req.actionType === 'close_month' ? 'Clôturer le mois' : 'Rouvrir le mois',
     }).then((ok) => { if (ok) void runAdminConfirm(req.actionType, req.payload); });
   };
 
@@ -186,7 +175,15 @@ export const Admin: React.FC = () => {
   };
 
   const [loading, setLoading] = useState(false);
-  const [activeAdminSubTab, setActiveAdminSubTab] = useState<'effectifs' | 'hierarchie' | 'parametres' | 'demandes'>('effectifs');
+  const [activeAdminSubTab, setActiveAdminSubTab] = useState<AdminSubTab>(
+    initialSubTab || (profile?.role === 'admin' ? 'effectifs' : 'comptes')
+  );
+  // Un lien externe (cloche : « compte en attente ») peut demander l'onglet Comptes & accès, même si la page est déjà ouverte.
+  useEffect(() => { if (initialSubTab) setActiveAdminSubTab(initialSubTab); }, [initialSubTab]);
+  // Onglet réellement affiché : la Direction n'a que « Comptes & accès » et « Demandes » (jamais Effectifs ni Paramètres).
+  const subTab: AdminSubTab = isSuperAdmin
+    ? activeAdminSubTab
+    : (activeAdminSubTab === 'demandes' ? 'demandes' : 'comptes');
 
   // Modification Requests State
   const [requests, setRequests] = useState<any[]>([]);
@@ -215,16 +212,45 @@ export const Admin: React.FC = () => {
     return () => unsub();
   }, []);
 
+  // Autres demandes à décider (suppression d'un tir raté, descellement d'un registre, réouverture d'un mois) : collection approval_requests.
+  const [approvalReqs, setApprovalReqs] = useState<ApprovalRequest[]>([]);
+  const [busyReqId, setBusyReqId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canSeeDemandes) return;
+    const q = query(collection(db, 'approval_requests'), orderBy('requestedAt', 'desc'), limit(100));
+    const unsub = onSnapshot(q, (snap) => setApprovalReqs(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) } as ApprovalRequest))), () => setApprovalReqs([]));
+    return () => unsub();
+  }, [canSeeDemandes]);
+  const pendingApprovals = approvalReqs.filter(r => r.status === 'pending');
+  const pendingTotal = requests.filter(r => r.status === 'pending').length + pendingApprovals.length;
+
+  const approveGenericRequest = async (req: ApprovalRequest) => {
+    if (busyReqId) return;
+    setBusyReqId(req.id);
+    try {
+      const res = await approveApprovalRequest(req, actorFromAuth(user, profile));
+      showCustomAlert('success', res.outcome === 'executed' ? 'Demande approuvée et exécutée.' : "Cette demande est devenue sans objet (élément déjà modifié). Rien n'a été supprimé.");
+    } catch (err: any) {
+      showCustomAlert('error', err?.message || "L'approbation a échoué. Rien n'a été modifié.");
+    } finally {
+      setBusyReqId(null);
+    }
+  };
+
   const approveRequest = async (req: any) => {
+    if (busyReqId) return;
+    setBusyReqId(req.id || req.refPath || 'planning');
     try {
       const until = await approvePlanningUnlock(
         { refPath: req.refPath, dateId: req.dateId, requestedBy: req.requestedBy, reason: req.reason },
-        actorFromAuth(user, null)
+        actorFromAuth(user, profile)
       );
       showCustomAlert('success', `Demande approuvée pour le ${req.dateId} ! L'édition est permise pendant 24 h, jusqu'au ${formatDateTimeFr(until)}.`);
     } catch (err: any) {
       console.error("Error approving request:", err);
       showCustomAlert('error', err?.message || "Une erreur est survenue lors de l'approbation.");
+    } finally {
+      setBusyReqId(null);
     }
   };
 
@@ -242,13 +268,19 @@ export const Admin: React.FC = () => {
       return;
     }
 
+    if (busyReqId) return;
+    setBusyReqId('reject');
     try {
       const req = rejectTargetRequest;
-      await rejectPlanningUnlock(
-        { refPath: req.refPath, dateId: req.dateId, requestedBy: req.requestedBy },
-        actorFromAuth(user, null),
-        reason
-      );
+      if (req.__generic) {
+        await rejectApprovalRequest(req.__generic as ApprovalRequest, actorFromAuth(user, profile), reason);
+      } else {
+        await rejectPlanningUnlock(
+          { refPath: req.refPath, dateId: req.dateId, requestedBy: req.requestedBy },
+          actorFromAuth(user, profile),
+          reason
+        );
+      }
 
       setIsRejectModalOpen(false);
       setRejectTargetRequest(null);
@@ -257,6 +289,8 @@ export const Admin: React.FC = () => {
     } catch (err: any) {
       console.error("Error rejecting request:", err);
       showCustomAlert('error', err?.message || "Une erreur est survenue lors du rejet.");
+    } finally {
+      setBusyReqId(null);
     }
   };
 
@@ -288,9 +322,19 @@ export const Admin: React.FC = () => {
   const [operationalSettings, setOperationalSettings] = useState<{
     advance_18m: number;
     advance_24m: number;
+    // Bandeau « À surveiller » de la page Chantiers
+    chantierAlertInactiveDays: number;
+    chantierAlertFailedCount: number;
+    chantierAlertFailedWindowDays: number;
+    // Rotation : signaler un agent resté plus de N semaines au même poste
+    rotationStuckWeeks: number;
   }>({
     advance_18m: 1.7,
     advance_24m: 2.3,
+    chantierAlertInactiveDays: 4,
+    chantierAlertFailedCount: 2,
+    chantierAlertFailedWindowDays: 7,
+    rotationStuckWeeks: 4,
   });
 
   // Réglages éditables (Superadmin) stockés dans settings/platform : seuils de rendement, tolérance explosifs, délai libre terrain.
@@ -312,6 +356,7 @@ export const Admin: React.FC = () => {
   const [newPumpLabel, setNewPumpLabel] = useState('');
   const [closures, setClosures] = useState<Record<string, any>>({});
   const [closureDateInputs, setClosureDateInputs] = useState<Record<string, string>>({});
+  const [closureYear, setClosureYear] = useState<string>(() => serverTodayStr().substring(0, 4));
 
   // Reject request modal states
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
@@ -380,6 +425,10 @@ export const Admin: React.FC = () => {
         setOperationalSettings({
           advance_18m: data.advance_18m ?? 1.7,
           advance_24m: data.advance_24m ?? 2.3,
+          chantierAlertInactiveDays: data.chantierAlertInactiveDays ?? 4,
+          chantierAlertFailedCount: data.chantierAlertFailedCount ?? 2,
+          chantierAlertFailedWindowDays: data.chantierAlertFailedWindowDays ?? 7,
+          rotationStuckWeeks: data.rotationStuckWeeks ?? 4,
         });
       }
     }, (err) => {
@@ -445,6 +494,16 @@ export const Admin: React.FC = () => {
   }, []);
 
   // Dedicated deduplication and workforce cleanup routine
+  const confirmCleanDuplicates = async () => {
+    const ok = await confirmDialog({
+      title: 'Nettoyer les doublons',
+      message: `Les fiches qui partagent le même matricule seront regroupées : la fiche la plus complète est conservée, les champs manquants y sont repris des autres, puis les doublons sont supprimés.\n\nCette action est irréversible. Continuer ?`,
+      tone: 'danger',
+      confirmLabel: 'Nettoyer',
+    });
+    if (ok) void runDeduplicationAndCleanup(false);
+  };
+
   const runDeduplicationAndCleanup = async (isAuto = false) => {
     setCleaningDuplicates(true);
     try {
@@ -480,6 +539,20 @@ export const Admin: React.FC = () => {
           docList.find(d => d.id === key) ||
           docList.reduce((best, d) => (countFilledFields(d.data) > countFilledFields(best.data) ? d : best), docList[0]);
 
+        // Les champs vides de la fiche conservée sont complétés avec ceux des doublons avant leur suppression.
+        const mergedFill: any = {};
+        for (const duplicate of docList) {
+          if (duplicate.id === keepDoc.id) continue;
+          for (const [k, v] of Object.entries(duplicate.data || {})) {
+            const keepVal = (keepDoc.data as any)?.[k];
+            const empty = keepVal === undefined || keepVal === null || String(keepVal).trim() === '' || keepVal === 'Non assigné';
+            if (empty && v !== undefined && v !== null && String(v).trim() !== '' && v !== 'Non assigné' && mergedFill[k] === undefined) mergedFill[k] = v;
+          }
+        }
+        if (Object.keys(mergedFill).length > 0) {
+          try { await updateDoc(keepDoc.ref, mergedFill); Object.assign(keepDoc.data, mergedFill); } catch (err) { console.error('Fusion des champs impossible:', keepDoc.id, err); }
+        }
+
         // Delete all extra duplicate documents
         for (const duplicate of docList) {
           if (duplicate.id !== keepDoc.id) {
@@ -512,6 +585,7 @@ export const Admin: React.FC = () => {
       }
 
       const msg = `${deletedCount} doublons supprimés avec succès, ${updatedCount} affectations harmonisées.`;
+      if (deletedCount > 0 || updatedCount > 0) void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_NETTOYAGE_DOUBLONS', msg);
       if (!isAuto || deletedCount > 0) {
         showCustomAlert("success", `Nettoyage terminé : ${msg}`);
       }
@@ -549,6 +623,8 @@ export const Admin: React.FC = () => {
     if (!formData.matricule || !formData.nom) return;
 
     const cleanMat = formData.matricule.trim().toUpperCase();
+    const matProblem = matriculeProblem(cleanMat);
+    if (matProblem) { showCustomAlert('warning', matProblem); return; }
     const existing = employees.find(emp => (emp.matricule || '').trim().toUpperCase() === cleanMat);
     if (existing) {
       showCustomAlert("warning", `Le matricule ${cleanMat} est déjà attribué à ${existing.nom} ${existing.prenom}.`);
@@ -579,6 +655,7 @@ export const Admin: React.FC = () => {
         currentPost: 'Poste 1',
         rotationGroup: 'default'
       });
+      void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_AJOUT', `Ajout du collaborateur ${cleanMat} (${formData.nom.trim().toUpperCase()} ${formData.prenom.trim()}).`, { matricule: cleanMat });
       showCustomAlert("success", `Collaborateur ${cleanMat} ajouté avec succès.`);
     } catch (err: any) {
       console.error("Error adding employee: ", err);
@@ -617,6 +694,8 @@ export const Admin: React.FC = () => {
     // would end up with id !== matricule and break deduplication / uniqueness checks.
     const matriculeChanged = newMat !== id;
     if (matriculeChanged) {
+      const matProblem = matriculeProblem(newMat);
+      if (matProblem) { showCustomAlert('warning', matProblem); return; }
       const collision = employees.find(emp => emp.id !== id && (emp.matricule || '').trim().toUpperCase() === newMat);
       if (collision) {
         showCustomAlert('warning', `Le matricule ${newMat} est déjà attribué à ${collision.nom} ${collision.prenom}.`);
@@ -643,6 +722,8 @@ export const Admin: React.FC = () => {
       } else {
         await updateDoc(doc(db, 'personnel', id), payload);
       }
+      void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_MODIFICATION',
+        `Modification du collaborateur ${id}${matriculeChanged ? ` (nouveau matricule ${newMat})` : ''} : ${newNom} ${payload.prenom}, ${payload.fonction}, ${payload.sector}, ${payload.status}.`, { matricule: newMat });
       setEditingId(null);
     } catch (err: any) {
       console.error("Error updating employee: ", err);
@@ -661,13 +742,25 @@ export const Admin: React.FC = () => {
     }
   };
 
-  const deleteEmployee = (id: string, name: string) => {
+  const deleteEmployee = async (id: string, name: string) => {
+    // Cherche le matricule dans les registres et plannings : s'il y figure, la fiche est conservée (Inactif).
+    let count = 0;
+    try {
+      const needle = `"${(id || '').toUpperCase()}"`;
+      const [prod, plan] = await Promise.all([getDocs(collection(db, 'production')), getDocs(collection(db, 'daily_planning_sheets'))]);
+      [...prod.docs, ...plan.docs].forEach(d => { if (JSON.stringify(d.data()).toUpperCase().includes(needle)) count++; });
+    } catch {
+      showCustomAlert('error', "Impossible de vérifier l'historique de ce collaborateur. Réessayez avant de le retirer.");
+      return;
+    }
     setAdminConfirm({
       show: true,
-      title: 'Supprimer un collaborateur',
-      message: `Voulez-vous vraiment supprimer "${name}" de l'effectif ?\n\nCette action est irréversible.`,
+      title: count > 0 ? 'Retirer un collaborateur (historique conservé)' : 'Supprimer un collaborateur',
+      message: count > 0
+        ? `"${name}" apparaît dans ${count} journée(s) de planning ou de registre.\n\nSa fiche sera conservée avec le statut Inactif : son nom et son prénom restent affichés dans tous les anciens rapports, et il n'est plus proposé en saisie.`
+        : `"${name}" n'apparaît dans aucun planning ni registre.\n\nVoulez-vous vraiment le supprimer de l'effectif ? Cette action est irréversible.`,
       actionType: 'delete_employee',
-      payload: { id, name }
+      payload: { id, name, archive: count > 0, count }
     });
   };
 
@@ -750,10 +843,10 @@ export const Admin: React.FC = () => {
     const s2 = m2 || '';
     const n1 = parseInt(s1, 10);
     const n2 = parseInt(s2, 10);
-    if (!isNaN(n1) && !isNaN(n2)) {
+    if (!isNaN(n1) && !isNaN(n2) && n1 !== n2) {
       return n1 - n2;
     }
-    return s1.localeCompare(s2);
+    return s1.localeCompare(s2, 'fr', { numeric: true });
   };
 
   // La recherche est « différée » : la frappe reste fluide, la liste se recalcule juste après (et seulement si les données changent).
@@ -791,35 +884,6 @@ export const Admin: React.FC = () => {
     return compareMatricule(a.matricule, b.matricule);
   }), [employees, deferredSearch, selectedSectorFilter, selectedRoleFilter]);
 
-  // Hierarchy variables computed based on live personnel data
-  const topResponsables = employees.filter(e => e.fonction === 'RESPONSABLE_CHANTIER');
-  
-  const supportStaff = employees.filter(e => 
-    e.fonction === 'SECRETAIRE_CHANTIER' || 
-    e.fonction === 'MAGASINIER' || 
-    e.fonction === 'MECANICIEN'
-  );
-
-  const bottomTechStaff = employees.filter(e => 
-    e.fonction === 'CHAUDRONNIER' || 
-    e.fonction === 'ELECTRICIEN' || 
-    e.fonction === 'OUVRIER' || 
-    e.fonction === 'POMPISTE'
-  );
-
-  const getSecteurChefs = (sectorId: string) => employees.filter(e => e.fonction === 'CHEF' && e.sector === sectorId);
-  const getSecteurStaff = (sectorId: string) => employees.filter(e => 
-    e.sector === sectorId && 
-    e.fonction !== 'CHEF' && 
-    e.fonction !== 'RESPONSABLE_CHANTIER' &&
-    e.fonction !== 'SECRETAIRE_CHANTIER' &&
-    e.fonction !== 'MAGASINIER' &&
-    e.fonction !== 'MECANICIEN' &&
-    e.fonction !== 'CHAUDRONNIER' &&
-    e.fonction !== 'ELECTRICIEN' &&
-    e.fonction !== 'OUVRIER' &&
-    e.fonction !== 'POMPISTE'
-  );
 
   return (
     <div className="space-y-6">
@@ -859,59 +923,65 @@ export const Admin: React.FC = () => {
           <div className="flex flex-col items-center justify-center gap-4 w-full mx-auto">
             {/* Main Tab Controls styled as premium pills */}
             <div className="flex flex-wrap gap-1 p-1 bg-slate-100/95 backdrop-blur-md rounded-xl border border-slate-200 shadow-xs max-w-full justify-center">
+              {isSuperAdmin && (
               <button
                 onClick={() => setActiveAdminSubTab('effectifs')}
                 className={`px-3 py-1.5 font-black text-[10px] uppercase tracking-wider transition-all rounded-lg cursor-pointer ${
-                  activeAdminSubTab === 'effectifs' 
+                  subTab === 'effectifs' 
                     ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm' 
                     : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
                 }`}
               >
                 <ClipboardList className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Effectif
               </button>
-              <button
-                onClick={() => setActiveAdminSubTab('hierarchie')}
-                className={`px-3 py-1.5 font-black text-[10px] uppercase tracking-wider transition-all rounded-lg cursor-pointer ${
-                  activeAdminSubTab === 'hierarchie' 
-                    ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm' 
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-                }`}
-              >
-                <Network className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Hiérarchie
-              </button>
+              )}
+              {isSuperAdmin && (
               <button
                 onClick={() => setActiveAdminSubTab('parametres')}
                 className={`px-3 py-1.5 font-black text-[10px] uppercase tracking-wider transition-all rounded-lg cursor-pointer ${
-                  activeAdminSubTab === 'parametres' 
+                  subTab === 'parametres' 
                     ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm' 
                     : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
                 }`}
               >
                 <Settings className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Paramètres
               </button>
+              )}
+              <button
+                onClick={() => setActiveAdminSubTab('comptes')}
+                className={`px-3 py-1.5 font-black text-[10px] uppercase tracking-wider transition-all rounded-lg cursor-pointer relative flex items-center gap-1.5 ${
+                  subTab === 'comptes'
+                    ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Comptes &amp; accès
+              </button>
               {canSeeDemandes && (
                 <button
                   onClick={() => setActiveAdminSubTab('demandes')}
                   className={`px-3 py-1.5 font-black text-[10px] uppercase tracking-wider transition-all rounded-lg relative flex items-center gap-1.5 cursor-pointer ${
-                    activeAdminSubTab === 'demandes'
+                    subTab === 'demandes'
                       ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
                   }`}
                 >
                   <Lock className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Demandes
-                  {requests.filter(r => r.status === 'pending').length > 0 && (
+                  {pendingTotal > 0 && (
                     <span className="bg-red-600 text-white font-extrabold text-[8px] rounded-full px-1.5 py-0.5 animate-bounce">
-                      {requests.filter(r => r.status === 'pending').length}
+                      {pendingTotal}
                     </span>
                   )}
                 </button>
               )}
             </div>
 
+            {isSuperAdmin && (
+            <>
             {/* Seed and Add buttons container */}
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button 
-                onClick={() => runDeduplicationAndCleanup(false)}
+                onClick={confirmCleanDuplicates}
                 disabled={cleaningDuplicates}
                 title="Supprimer les doublons et harmoniser l'effectif"
                 className="px-3.5 py-2.5 rounded-xl text-amber-900 font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 border border-amber-300 shadow-xs cursor-pointer bg-amber-50 hover:bg-amber-100 transition-colors disabled:opacity-50"
@@ -925,11 +995,13 @@ export const Admin: React.FC = () => {
                 <Plus className="w-4 h-4 text-slate-950" /> Ajouter Effectif
               </button>
             </div>
+            </>
+            )}
           </div>
         </div>
       </div>
 
-      {activeAdminSubTab === 'effectifs' ? (
+      {subTab === 'effectifs' ? (
         <>
           {/* DUPLICATE WARNING BANNER */}
           {duplicateMatricules.length > 0 && (
@@ -948,7 +1020,7 @@ export const Admin: React.FC = () => {
                 </div>
               </div>
               <button
-                onClick={() => runDeduplicationAndCleanup(false)}
+                onClick={confirmCleanDuplicates}
                 disabled={cleaningDuplicates}
                 className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-black uppercase tracking-wider rounded-lg shadow-sm shrink-0 flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
@@ -1224,319 +1296,7 @@ export const Admin: React.FC = () => {
             </div>
           </div>
         </>
-      ) : activeAdminSubTab === 'hierarchie' ? (
-        /* HIERARCHY TREE DIAGRAM - SCIENTIFICALLY POLISHED & ACCURATE */
-        <div className="bg-slate-50 border border-slate-200 p-8 shadow-sm rounded-none min-h-[700px] flex flex-col items-center gap-12 overflow-x-auto relative">
-          <div className="absolute right-4 top-4 bg-white/70 backdrop-blur border border-slate-200 px-3 py-1.5 text-[9px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 block" /> Actif
-            <span className="w-2.5 h-2.5 rounded-full bg-slate-300 block ml-2" /> Hors-Shift
-          </div>
-
-          {/* LEVEL 1: EXECUTIVE / SUPERVISION (RESPONSABLE_CHANTIER) */}
-          <div className="flex flex-col items-center max-w-lg w-full text-center">
-            <span className="text-[9px] font-black uppercase tracking-[0.25em] text-[#8B0000] mb-2">Direction Suprême du Chantier</span>
-            <div className="bg-white border-2 border-slate-900 p-4 shadow-md class-header relative group transition-all hover:scale-[1.01] w-full max-w-sm">
-              <div className="absolute top-0 left-0 w-full h-1 bg-[#8B0000]" />
-              <div className="flex items-center justify-center gap-2 mb-2">
-                <Briefcase className="w-4 h-4 text-[#8B0000]" />
-                <h4 className="font-black text-[10.5px] uppercase tracking-wide text-slate-900">Responsable de Chantiers (S.M.I)</h4>
-              </div>
-              <div className="space-y-1.5 pt-1 border-t border-slate-100 max-h-40 overflow-y-auto">
-                {topResponsables.length > 0 ? (
-                  topResponsables.map(r => (
-                    <div key={r.id} className="flex items-center justify-between px-2 py-1 hover:bg-slate-50">
-                      <div className="text-left">
-                        <span className="font-mono text-[9px] font-black text-[#8B0000] mr-1.5">[{r.matricule}]</span>
-                        <span className="text-slate-900 font-bold uppercase text-[10px]">{r.nom} {r.prenom}</span>
-                      </div>
-                      <span className={`w-1.5 h-1.5 rounded-full ${r.status === 'actif' ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-[10px] text-slate-400 italic font-medium py-1">Aucun Responsable assigné</p>
-                )}
-              </div>
-            </div>
-            {/* Visual connector branch line */}
-            <div className="w-0.5 h-8 bg-slate-300 mt-2 relative">
-              <ChevronDown className="w-3.5 h-3.5 text-slate-300 absolute -bottom-3 -left-1.5" />
-            </div>
-          </div>
-
-          {/* LEVEL 2: COMPARTMENT GRID - SYMMETRICAL BRANCHES (FOND PRODUCTION VS PARC SERVICES) */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-10 w-full max-w-7xl pt-4 relative">
-            
-            {/* COLUMN A: PRODUCTION TIERS (SECTEURS FOND DETAILED WITH SUB-LEVELS) */}
-            <div className="border border-slate-200 bg-white p-6 shadow-sm flex flex-col items-center">
-              <div className="text-center pb-4 mb-4 border-b border-slate-100 w-full">
-                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#00BFFF]">Production</span>
-                <h3 className="font-black text-xs uppercase text-slate-900 mt-1">Secteurs d'exploitation</h3>
-              </div>
-
-              {/* THREE MAIN GEOGRAPHICAL SECTOR COLUMNS */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full">
-                
-                {/* SECTOR 1: IMITER 1 */}
-                <div className="bg-slate-50/70 border border-slate-200 p-3 flex flex-col items-center">
-                  <div className="text-center font-black text-[9.5px] uppercase text-[#00BFFF] tracking-wider mb-2">Imiter 1</div>
-                  
-                  {/* CHEF DE POSTE CARD */}
-                  <div className="bg-white border border-slate-300 p-2.5 shadow-xs w-full text-center">
-                    <div className="text-[8px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Chef de Poste</div>
-                    {getSecteurChefs('Imiter 1').length > 0 ? (
-                      getSecteurChefs('Imiter 1').map(c => (
-                        <div key={c.id} className="text-[9.5px] font-black text-slate-900 uppercase">
-                          {c.nom} <span className="font-mono text-[#8B0000] text-[8px]">[{c.matricule}]</span>
-                        </div>
-                      ))
-                    ) : (
-                      <span className="text-[8.5px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 uppercase block">Poste Vacant</span>
-                    )}
-                  </div>
-
-                  {/* Connect arrow */}
-                  <div className="w-0.5 h-4 bg-slate-300 my-1.5" />
-
-                  {/* UNDERNEATH: MINEURS & AIDE MINEURS ATTACHED */}
-                  <div className="w-full space-y-1">
-                    <div className="text-[7.5px] font-bold text-center text-slate-400 uppercase tracking-wide mb-1">Brigade Mineurs</div>
-                    {getSecteurStaff('Imiter 1').length > 0 ? (
-                      getSecteurStaff('Imiter 1').map(s => (
-                        <div key={s.id} className="bg-white border border-slate-200 px-2 py-1 text-[9px] flex items-center justify-between">
-                          <div className="truncate">
-                            <span className="font-mono text-[#8B0000] text-[8px] font-bold mr-1">[{s.matricule}]</span>
-                            <span className="text-slate-800 font-bold uppercase truncate">{s.nom} {s.prenom[0]}.</span>
-                          </div>
-                          <span className="text-[7px] font-black uppercase text-slate-400 bg-slate-100 px-1 py-0.5">{getRoleLabel(s.fonction).split(' ')[0]}</span>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="text-[8px] text-slate-400 italic text-center py-1">Équipe vide</p>
-                    )}
-                  </div>
-                </div>
-
-                {/* SECTOR 2: IMITER 2 */}
-                <div className="bg-slate-50/70 border border-slate-200 p-3 flex flex-col items-center">
-                  <div className="text-center font-black text-[9.5px] uppercase text-[#00BFFF] tracking-wider mb-2">Imiter 2</div>
-                  
-                  {/* CHEF DE POSTE CARD */}
-                  <div className="bg-white border border-slate-300 p-2.5 shadow-xs w-full text-center">
-                    <div className="text-[8px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Chef de Poste</div>
-                    {getSecteurChefs('Imiter 2').length > 0 ? (
-                      getSecteurChefs('Imiter 2').map(c => (
-                        <div key={c.id} className="text-[9.5px] font-black text-slate-900 uppercase">
-                          {c.nom} <span className="font-mono text-[#8B0000] text-[8px]">[{c.matricule}]</span>
-                        </div>
-                      ))
-                    ) : (
-                      <span className="text-[8.5px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 uppercase block">Poste Vacant</span>
-                    )}
-                  </div>
-
-                  {/* Connect arrow */}
-                  <div className="w-0.5 h-4 bg-slate-300 my-1.5" />
-
-                  {/* UNDERNEATH: MINEURS & AIDE MINEURS ATTACHED */}
-                  <div className="w-full space-y-1">
-                    <div className="text-[7.5px] font-bold text-center text-slate-400 uppercase tracking-wide mb-1">Brigade Mineurs</div>
-                    {getSecteurStaff('Imiter 2').length > 0 ? (
-                      getSecteurStaff('Imiter 2').map(s => (
-                        <div key={s.id} className="bg-white border border-slate-200 px-2 py-1 text-[9px] flex items-center justify-between">
-                          <div className="truncate mb-0.2">
-                            <span className="font-mono text-[#8B0000] text-[8px] font-bold mr-1">[{s.matricule}]</span>
-                            <span className="text-slate-800 font-bold uppercase truncate">{s.nom} {s.prenom[0]}.</span>
-                          </div>
-                          <span className="text-[7px] font-black uppercase text-slate-400 bg-slate-100 px-1 py-0.5">{getRoleLabel(s.fonction).split(' ')[0]}</span>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="text-[8px] text-slate-400 italic text-center py-1">Équipe vide</p>
-                    )}
-                  </div>
-                </div>
-
-                {/* SECTOR 3: IMITER EST WITH TREUILLISTES */}
-                <div className="bg-slate-50/70 border border-slate-200 p-3 flex flex-col items-center">
-                  <div className="text-center font-black text-[9.5px] uppercase text-[#00BFFF] tracking-wider mb-2">Imiter Est</div>
-                  
-                  {/* CHEF DE POSTE CARD */}
-                  <div className="bg-white border border-slate-300 p-2.5 shadow-xs w-full text-center">
-                    <div className="text-[8px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Chef de Poste</div>
-                    {getSecteurChefs('Imiter Est').length > 0 ? (
-                      getSecteurChefs('Imiter Est').map(c => (
-                        <div key={c.id} className="text-[9.5px] font-black text-slate-900 uppercase">
-                          {c.nom} <span className="font-mono text-[#8B0000] text-[8px]">[{c.matricule}]</span>
-                        </div>
-                      ))
-                    ) : (
-                      <span className="text-[8.5px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 uppercase block">Poste Vacant</span>
-                    )}
-                  </div>
-
-                  {/* Connect arrow */}
-                  <div className="w-0.5 h-4 bg-slate-300 my-1.5" />
-
-                  {/* UNDERNEATH: MINEURS, AIDES, ET TREUILLISTES SPÉCIFIQUEMENT */}
-                  <div className="w-full space-y-1">
-                    <div className="text-[7.5px] font-bold text-center text-slate-400 uppercase tracking-wide mb-1 italic">Mineurs & Treuillistes</div>
-                    {getSecteurStaff('Imiter Est').length > 0 ? (
-                      getSecteurStaff('Imiter Est').map(s => (
-                        <div key={s.id} className="bg-white border border-slate-200 px-2 py-1 text-[9px] flex flex-col gap-0.5">
-                          <div className="flex items-center justify-between">
-                            <div className="truncate">
-                              <span className="font-mono text-[#8B0000] text-[8px] font-bold mr-1">[{s.matricule}]</span>
-                              <span className="text-slate-800 font-bold uppercase truncate">{s.nom} {s.prenom[0]}.</span>
-                            </div>
-                            <span className={`w-1.5 h-1.5 rounded-full ${s.status === 'actif' ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-                          </div>
-                          {/* Role tag highlighting Treuillistes for absolute clarity */}
-                          <div className="flex items-center justify-between">
-                            <span className={`text-[7.5px] font-bold uppercase px-1 py-0.5 ${
-                              s.fonction === 'TREUILLISTE' 
-                                ? 'bg-indigo-50 border border-indigo-200 text-indigo-700 font-black' 
-                                : 'bg-slate-100 text-slate-500'
-                            }`}>
-                              {getRoleLabel(s.fonction)}
-                            </span>
-                            <span className="text-[6.5px] text-slate-400 capitalize">{s.status}</span>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="text-[8px] text-slate-400 italic text-center py-1">Équipe vide</p>
-                    )}
-                  </div>
-                </div>
-
-              </div>
-            </div>
-
-            {/* COLUMN B: SUPPORT TIERS & PARC LOGISTIQUE (SECRETAIRE, MAGASINIER, MECANICIENS + BOTTOM BRIGADES) */}
-            <div className="border border-slate-200 bg-white p-6 shadow-sm flex flex-col items-center">
-              <div className="text-center pb-4 mb-4 border-b border-slate-100 w-full">
-                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#8B0000]">Logistique & ateliers</span>
-                <h3 className="font-black text-xs uppercase text-slate-900 mt-1">Administration, parc & brigades techniques</h3>
-              </div>
-
-              {/* LEVEL 2.1 SUPPORT DIRECTORS (SECRETAIRES, MAGASINIERS, MECANICIENS DANS LA MEME CATEGORIE) */}
-              <div className="w-full bg-slate-50 border border-slate-200 p-4 rounded-none space-y-3">
-                <div className="text-center">
-                  <span className="text-[8.5px] font-black uppercase text-slate-500 tracking-[0.15em] block">
-                    Gérance administrative & Mécaniques (Même Niveau)
-                  </span>
-                </div>
-                
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {/* Category: Secrétaires */}
-                  <div className="bg-white border border-slate-200 p-2 text-center shadow-xs">
-                    <span className="text-[7.5px] font-black uppercase text-slate-400 block mb-1">Secrétariat</span>
-                    <div className="space-y-1 max-h-24 overflow-y-auto">
-                      {supportStaff.filter(e => e.fonction === 'SECRETAIRE_CHANTIER').length > 0 ? (
-                        supportStaff.filter(e => e.fonction === 'SECRETAIRE_CHANTIER').map(s => (
-                          <div key={s.id} className="text-[9.5px] font-extrabold text-slate-800 uppercase text-left truncate">
-                            {s.nom} <span className="text-[7.5px] font-mono text-[#8B0000]">[{s.matricule}]</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="text-[8.5px] text-slate-400 italic">Aucun secrétaire</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Category: Magasiniers */}
-                  <div className="bg-white border border-slate-200 p-2 text-center shadow-xs">
-                    <span className="text-[7.5px] font-black uppercase text-slate-400 block mb-1">Magasiniers</span>
-                    <div className="space-y-1 max-h-24 overflow-y-auto">
-                      {supportStaff.filter(e => e.fonction === 'MAGASINIER').length > 0 ? (
-                        supportStaff.filter(e => e.fonction === 'MAGASINIER').map(s => (
-                          <div key={s.id} className="text-[9.5px] font-extrabold text-slate-800 uppercase text-left truncate">
-                            {s.nom} <span className="text-[7.5px] font-mono text-[#8B0000]">[{s.matricule}]</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="text-[8.5px] text-slate-400 italic">Aucun magasinier</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Category: Mécaniciens (Parc) */}
-                  <div className="bg-white border border-slate-200 p-2 text-center shadow-xs">
-                    <span className="text-[7.5px] font-black uppercase text-slate-400 block mb-1">Mécanique Parc</span>
-                    <div className="space-y-1 max-h-24 overflow-y-auto">
-                      {supportStaff.filter(e => e.fonction === 'MECANICIEN').length > 0 ? (
-                        supportStaff.filter(e => e.fonction === 'MECANICIEN').map(s => (
-                          <div key={s.id} className="text-[9.5px] font-extrabold text-[#8B0000] uppercase text-left truncate">
-                            {s.nom} <span className="text-[7.5px] font-mono text-slate-400">[{s.matricule}]</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="text-[8.5px] text-slate-400 italic">Aucun mécanicien</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Vertical link line to the bottom units */}
-              <div className="w-0.5 h-6 bg-slate-300 my-2" />
-
-              {/* LEVEL 2.2 ATELIERS DE CHAUDRONNERIE, ELEC, ET AUTRES OUVRIERS (EN BAS DU PARC) */}
-              <div className="w-full bg-[#141414] text-white p-4">
-                <div className="text-center mb-2.5">
-                  <span className="text-[8.5px] font-black uppercase text-[#00BFFF] tracking-[0.2em] block">
-                    Ateliers de Maintenance & Services du Parc (Échelons Bas)
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {/* Chaudronniers & Électriciens */}
-                  <div className="bg-white/10 p-2.5">
-                    <span className="text-[7px] font-black uppercase text-slate-300 tracking-wider block mb-1 border-b border-white/5 pb-1">Technique d'Atelier</span>
-                    <div className="space-y-1 max-h-28 overflow-y-auto text-[8.5px]">
-                      {bottomTechStaff.filter(e => e.fonction === 'CHAUDRONNIER' || e.fonction === 'ELECTRICIEN').length > 0 ? (
-                        bottomTechStaff.filter(e => e.fonction === 'CHAUDRONNIER' || e.fonction === 'ELECTRICIEN').map(b => (
-                          <div key={b.id} className="flex justify-between items-center text-white font-extrabold">
-                            <span className="uppercase truncate">{b.nom}</span>
-                            <span className="font-mono text-slate-400 uppercase text-[7.5px] px-1 bg-white/5">({getRoleLabel(b.fonction).split(' ')[0]})</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="text-[8px] text-slate-500 italic">Aucun électricien / chaudronnier</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Ouvriers et Pompistes */}
-                  <div className="bg-white/10 p-2.5">
-                    <span className="text-[7px] font-black uppercase text-slate-300 tracking-wider block mb-1 border-b border-white/5 pb-1">Ouvriers & Pompes</span>
-                    <div className="space-y-1 max-h-28 overflow-y-auto text-[8.5px]">
-                      {bottomTechStaff.filter(e => e.fonction === 'OUVRIER' || e.fonction === 'POMPISTE').length > 0 ? (
-                        bottomTechStaff.filter(e => e.fonction === 'OUVRIER' || e.fonction === 'POMPISTE').map(b => (
-                          <div key={b.id} className="flex justify-between items-center text-white" style={{fontWeight: 900}}>
-                            <span className="uppercase truncate">{b.nom}</span>
-                            <span className="font-mono text-slate-400 text-[7px] bg-white/5 px-1 truncate">({getRoleLabel(b.fonction).split(' ')[0]})</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="text-[8px] text-slate-500 italic">Aucun ouvrier / pompiste</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-              </div>
-
-            </div>
-
-          </div>
-          
-          <div className="mt-4 text-center">
-            <span className="text-[10px] font-bold text-slate-400 block uppercase tracking-widest">HYDROMINES S.A. Digital Fleet Registry</span>
-            <span className="text-[8px] font-semibold text-slate-400 block">Calculé en temps réel depuis le cloud firestore</span>
-          </div>
-        </div>
-      ) : activeAdminSubTab === 'parametres' ? (
+      ) : subTab === 'parametres' ? (
         !isSuperAdmin ? (
           <div className="bg-white border border-slate-200 p-10 shadow-sm text-center space-y-3">
             <AlertTriangle className="w-10 h-10 text-[#8B0000] mx-auto" />
@@ -1598,6 +1358,7 @@ export const Admin: React.FC = () => {
                             delete nextSectors[eng];
                             setPlatformSettings(prev => ({ ...prev, engines: updated, engineSectors: nextSectors }));
                             await setDoc(doc(db, 'settings', 'platform'), { engines: updated, engineSectors: nextSectors }, { mergeFields: ['engines', 'engineSectors'] });
+                            void writeAudit(actorFromAuth(user, profile), 'PARAMETRES_ENGIN_SUPPRIME', `Engin ${eng} retiré de la liste des engins.`);
                           } catch (err) {
                             console.error("Erreur de suppression de l'engin:", err);
                           }
@@ -1645,6 +1406,7 @@ export const Admin: React.FC = () => {
                         const updated = [...platformSettings.engines, trimmedEng];
                         setPlatformSettings(prev => ({ ...prev, engines: updated }));
                         await setDoc(doc(db, 'settings', 'platform'), { engines: updated }, { merge: true });
+                        void writeAudit(actorFromAuth(user, profile), 'PARAMETRES_ENGIN_AJOUTE', `Engin ${trimmedEng} ajouté à la liste des engins.`);
                         setNewEngine('');
                       } catch (err) {
                         console.error("Erreur d'ajout de l'engin:", err);
@@ -1751,6 +1513,8 @@ export const Admin: React.FC = () => {
           />
 
           {/* SECTION: PARAMÈTRES OPÉRATIONNELS */}
+          <OperationRulesPanel canEdit={isSuperAdmin} />
+
           <div className="border-t border-slate-100 pt-5 mt-4 space-y-4">
             <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider flex items-center gap-2">
               <Settings className="w-4 h-4" /> Paramètres Opérationnels
@@ -1860,6 +1624,41 @@ export const Admin: React.FC = () => {
                 <p className="text-[9px] text-slate-400 italic">Fenêtre pendant laquelle le terrain supprime un tir raté ou descelle un registre sans validation. Au-delà : demande à la Direction.</p>
               </div>
 
+              {/* Seuils du bandeau « À surveiller » de la page Chantiers (src/lib/chantierInsights.ts) */}
+              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
+                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" /> Chantiers à surveiller
+                </h5>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Sans volée (jours)</label>
+                    <input type="number" step="1" min="1" value={operationalSettings.chantierAlertInactiveDays}
+                      onChange={(e) => setOperationalSettings(p => ({ ...p, chantierAlertInactiveDays: Number(e.target.value) || 0 }))}
+                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Volées ratées</label>
+                    <input type="number" step="1" min="1" value={operationalSettings.chantierAlertFailedCount}
+                      onChange={(e) => setOperationalSettings(p => ({ ...p, chantierAlertFailedCount: Number(e.target.value) || 0 }))}
+                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">En (jours)</label>
+                    <input type="number" step="1" min="1" value={operationalSettings.chantierAlertFailedWindowDays}
+                      onChange={(e) => setOperationalSettings(p => ({ ...p, chantierAlertFailedWindowDays: Number(e.target.value) || 0 }))}
+                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                  </div>
+                </div>
+                <p className="text-[9px] text-slate-400 italic">Un chantier ouvert est signalé s'il n'a aucune volée depuis ce nombre de jours, ou s'il cumule ce nombre de volées ratées sur la période indiquée. Le rendement en baisse 3 semaines de suite est toujours signalé. Les arrêts du ruban de galerie utilisent le même nombre de jours.</p>
+                <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 flex-1">Rotation : signaler un agent au même poste depuis (semaines)</label>
+                  <input type="number" step="1" min="2" max="8" value={operationalSettings.rotationStuckWeeks}
+                    onChange={(e) => setOperationalSettings(p => ({ ...p, rotationStuckWeeks: Number(e.target.value) || 0 }))}
+                    className="w-20 text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                </div>
+                <p className="text-[9px] text-slate-400 italic">Page Rotation, onglet « Historique 8 semaines » : un agent qui tourne normalement et reste au même poste depuis ce nombre de semaines est signalé (entre 2 et 8).</p>
+              </div>
+
               {/* Nom de marque des rapports PDF ÉDITABLE (src/lib/reportBranding.ts). Appliqué aux rapports générés. */}
               <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
                 <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
@@ -1913,14 +1712,33 @@ export const Admin: React.FC = () => {
                     showCustomAlert('warning', "La tolérance explosifs doit être comprise entre 1 et 100 %.");
                     return;
                   }
+                  const { chantierAlertInactiveDays, chantierAlertFailedCount, chantierAlertFailedWindowDays } = operationalSettings;
+                  if (!(Number(operationalSettings.rotationStuckWeeks) >= 2 && Number(operationalSettings.rotationStuckWeeks) <= 8)) {
+                    showCustomAlert('warning', "Rotation : le nombre de semaines au même poste doit être compris entre 2 et 8.");
+                    return;
+                  }
+                  if (!(chantierAlertInactiveDays >= 1 && chantierAlertFailedCount >= 1 && chantierAlertFailedWindowDays >= 1)) {
+                    showCustomAlert('warning', "Chantiers à surveiller : chaque seuil doit être d'au moins 1.");
+                    return;
+                  }
                   if (!(freeWindowHours >= 1)) {
                     showCustomAlert('warning', "Le délai libre terrain doit être d'au moins 1 heure.");
                     return;
                   }
+                  const adv18 = Number(operationalSettings.advance_18m);
+                  const adv24 = Number(operationalSettings.advance_24m);
+                  if (!(adv18 >= 0.5 && adv18 <= 3) || !(adv24 >= 0.5 && adv24 <= 4)) {
+                    showCustomAlert('warning', "Avancement par barre invalide : entrez une valeur positive (barre de 1,8 m : entre 0,5 et 3 m ; barre de 2,4 m : entre 0,5 et 4 m).");
+                    return;
+                  }
                   try {
                     await setDoc(doc(db, 'platform_settings', 'config'), {
-                      advance_18m: Number(operationalSettings.advance_18m) || 1.7,
-                      advance_24m: Number(operationalSettings.advance_24m) || 2.3,
+                      advance_18m: adv18,
+                      advance_24m: adv24,
+                      chantierAlertInactiveDays: Math.round(Number(operationalSettings.chantierAlertInactiveDays)) || 4,
+                      chantierAlertFailedCount: Math.round(Number(operationalSettings.chantierAlertFailedCount)) || 2,
+                      chantierAlertFailedWindowDays: Math.round(Number(operationalSettings.chantierAlertFailedWindowDays)) || 7,
+                      rotationStuckWeeks: Math.round(Number(operationalSettings.rotationStuckWeeks)) || 4,
                     }, { merge: true });
                     const yieldPayload = {
                       '1.8m': { performant: Number(yP18), faible: Number(yF18) },
@@ -1938,6 +1756,8 @@ export const Admin: React.FC = () => {
                     setExplosifsTolerancePct(Number(tolerancePct));
                     setFreeWindowHours(Number(freeWindowHours));
                     setReportSiteName(siteNameClean);
+                    void writeAudit(actorFromAuth(user, profile), 'PARAMETRES_MODIFIES',
+                      `Paramètres opérationnels enregistrés : avancement 1,8 m = ${adv18} m, 2,4 m = ${adv24} m ; seuils de rendement 1,8 m (${yP18}/${yF18}) et 2,4 m (${yP24}/${yF24}) ; tolérance explosifs ${tolerancePct} % ; délai libre ${freeWindowHours} h ; rotation bloquée ${operationalSettings.rotationStuckWeeks} sem. ; chantiers à surveiller (${chantierAlertInactiveDays} j, ${chantierAlertFailedCount} ratés/${chantierAlertFailedWindowDays} j).`);
                     showCustomAlert('success', "Paramètres opérationnels enregistrés avec succès !");
                   } catch (err) {
                     console.error("Erreur de sauvegarde des paramètres:", err);
@@ -1968,7 +1788,10 @@ export const Admin: React.FC = () => {
                 // which would silently inflate ST2D bucket capacity and skew Production volumes.
                 const defaultCapFor = (k: string) => DEFAULT_CAPS[k] ?? (k.toUpperCase().startsWith('ST2G') ? 2.0 : 1.7);
                 const caps = platformSettings.lhdBucketCapacities || DEFAULT_CAPS;
-                return Object.keys(platformSettings.lhdBucketCapacities || DEFAULT_CAPS).filter(key => key !== 'ST2D').map((key) => (
+                // La grille suit la liste des engins : un LHD ajouté apparaît ici, un engin supprimé en disparaît.
+                const lhdKeys: string[] = Array.from<string>(new Set<string>((platformSettings.engines || []).filter(e => /^ST2[DG]/i.test(String(e).trim())).map(e => String(e).toUpperCase().trim())));
+                const gridKeys = (lhdKeys.length > 0 ? lhdKeys : Object.keys(platformSettings.lhdBucketCapacities || DEFAULT_CAPS)).filter(key => key !== 'ST2D');
+                return gridKeys.map((key) => (
                   <div key={key} className="flex flex-col gap-1">
                     <label className="text-[9px] font-black uppercase tracking-wider text-slate-500 text-center">
                       {key}
@@ -1979,14 +1802,24 @@ export const Admin: React.FC = () => {
                         min="0.1"
                         step="0.1"
                         value={caps[key] !== undefined ? caps[key] : defaultCapFor(key)}
-                        onChange={async (e) => {
-                          const val = Number(e.target.value) || defaultCapFor(key);
-                          const updatedCaps = { ...caps, [key]: val };
+                        onChange={(e) => {
+                          // Saisie libre à l'écran ; l'enregistrement se fait à la sortie du champ, une fois la valeur validée.
+                          const raw = e.target.value;
+                          setPlatformSettings(prev => ({ ...prev, lhdBucketCapacities: { ...caps, [key]: raw === '' ? ('' as any) : Number(raw) } }));
+                        }}
+                        onBlur={async () => {
+                          const val = Number(caps[key]);
+                          if (!(val >= 0.1 && val <= 10)) {
+                            setPlatformSettings(prev => ({ ...prev, lhdBucketCapacities: { ...caps, [key]: defaultCapFor(key) } }));
+                            showCustomAlert('warning', `Capacité du godet ${key} invalide : entrez une valeur entre 0,1 et 10 m³.`);
+                            return;
+                          }
                           try {
-                            setPlatformSettings(prev => ({ ...prev, lhdBucketCapacities: updatedCaps }));
-                            await setDoc(doc(db, 'settings', 'platform'), { lhdBucketCapacities: updatedCaps }, { merge: true });
+                            await setDoc(doc(db, 'settings', 'platform'), { lhdBucketCapacities: { ...caps, [key]: val } }, { merge: true });
+                            void writeAudit(actorFromAuth(user, profile), 'PARAMETRES_GODET_LHD', `Capacité du godet ${key} réglée à ${val} m³.`);
                           } catch (err) {
                             console.error("Erreur de mise à jour lhdBucketCapacities:", err);
+                            showCustomAlert('error', "La capacité du godet n'a pas pu être enregistrée.");
                           }
                         }}
                         className="w-16 text-xs border border-slate-300 p-1 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-sm"
@@ -2007,8 +1840,14 @@ export const Admin: React.FC = () => {
             <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
               Verrouiller définitivement l'ensemble des données d'un mois de l'exercice. Plus aucune modification ne sera autorisée après clôture.
             </p>
+<div className="flex items-center gap-2">
+              <label className="text-[10px] font-black uppercase tracking-wider text-slate-500">Année</label>
+              <select value={closureYear} onChange={(e) => setClosureYear(e.target.value)} className="text-xs border border-slate-300 bg-white px-2 py-1 font-bold rounded cursor-pointer" aria-label="Année de clôture">
+                {[Number(serverTodayStr().substring(0, 4)) - 1, Number(serverTodayStr().substring(0, 4))].map(y => <option key={y} value={String(y)}>{y}</option>)}
+              </select>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 p-4 rounded">
-              {Array.from({ length: 12 }, (_, i) => `${serverTodayStr().substring(0, 4)}-${String(i + 1).padStart(2, '0')}`).map(m => {
+              {Array.from({ length: 12 }, (_, i) => `${closureYear}-${String(i + 1).padStart(2, '0')}`).map(m => {
                 const closure = closures[m];
                 return (
                   <div key={m} className={`flex flex-col justify-between p-3 border rounded text-xs ${closure ? 'bg-red-50/70 border-red-200' : 'bg-slate-100 border-slate-200'}`}>
@@ -2085,7 +1924,7 @@ export const Admin: React.FC = () => {
           </div>
         </div>
         )
-      ) : activeAdminSubTab === 'demandes' ? (
+      ) : subTab === 'demandes' ? (
         /* DEMANDES DE MODIFICATION TAB PANEL */
         <div className="bg-white border border-slate-200 p-6 space-y-6 shadow-sm font-sans">
           <div className="border-b border-slate-100 pb-3 flex justify-between items-center">
@@ -2098,8 +1937,30 @@ export const Admin: React.FC = () => {
               </p>
             </div>
             <span className="bg-red-50 text-red-800 font-black px-2.5 py-1 rounded text-xs select-none">
-              {requests.filter(r => r.status === 'pending').length} en attente
+              {pendingTotal} en attente
             </span>
+          </div>
+
+          <div className="space-y-3">
+            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-700">Autres demandes à décider ({pendingApprovals.length})</h4>
+            {pendingApprovals.length === 0 ? (
+              <p className="text-[11px] text-slate-400 italic">Aucune demande de suppression de tir raté, de descellement de registre ou de réouverture de mois en attente.</p>
+            ) : pendingApprovals.map(r => (
+              <div key={r.id} className="border border-amber-200 bg-amber-50/50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0 text-xs">
+                  <p className="font-black text-slate-800">{APPROVAL_TYPE_LABEL[r.type] || r.type} · {r.targetLabel || r.targetId}</p>
+                  <p className="text-slate-600 font-semibold">Demandé par {r.requestedByName || r.requestedBy} le {formatDateTimeFr(r.requestedAt)}</p>
+                  {r.reason && <p className="text-slate-500 italic">Motif : {r.reason}</p>}
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button type="button" disabled={!!busyReqId}
+                    onClick={() => { setRejectTargetRequest({ __generic: r }); setRejectReasonInput(''); setIsRejectModalOpen(true); }}
+                    className="px-3 py-1.5 border border-slate-300 bg-white text-slate-700 font-black text-[9px] uppercase tracking-wider disabled:opacity-50 cursor-pointer">Refuser</button>
+                  <button type="button" disabled={!!busyReqId} onClick={() => approveGenericRequest(r)}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[9px] uppercase tracking-wider disabled:opacity-50 cursor-pointer">Approuver</button>
+                </div>
+              </div>
+            ))}
           </div>
 
           <div className="space-y-4">
@@ -2189,9 +2050,10 @@ export const Admin: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => approveRequest(req)}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-black px-3.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wider transition-all cursor-pointer shadow-xs"
+                            disabled={!!busyReqId}
+                            className="disabled:opacity-50 bg-emerald-600 hover:bg-emerald-700 text-white font-black px-3.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wider transition-all cursor-pointer shadow-xs"
                           >
-                            Approuver (2 h)
+                            Approuver (24 h)
                           </button>
                         </div>
                       )}
@@ -2202,6 +2064,10 @@ export const Admin: React.FC = () => {
             )}
           </div>
         </div>
+      ) : subTab === 'comptes' ? (
+        <Suspense fallback={<div className="py-16 text-center text-[11px] font-bold uppercase tracking-widest text-slate-400">Chargement des comptes...</div>}>
+          <Configuration embedded />
+        </Suspense>
       ) : null}
 
       {/* ADD COLLABORATOR DIALOG BOX - Reduced Heading Titles */}
@@ -2358,9 +2224,9 @@ export const Admin: React.FC = () => {
               
               <div className="mb-4">
                 <h3 className="text-sm font-bold tracking-tight text-red-950 uppercase flex items-center gap-1.5">
-                  <Ban className="w-5 h-5" /> Rejeter la demande de déverrouillage
+                  <Ban className="w-5 h-5" /> Rejeter la demande
                 </h3>
-                <p className="text-[9.5px] text-slate-400 font-medium">Spécifiez le motif de rejet pour la planification du {rejectTargetRequest?.dateId}. Ce motif sera notifié à l'utilisateur.</p>
+                <p className="text-[9.5px] text-slate-400 font-medium">Spécifiez le motif du rejet{rejectTargetRequest?.dateId ? ` pour la planification du ${rejectTargetRequest.dateId}` : ''}. Ce motif sera notifié à l'utilisateur.</p>
               </div>
 
               <div className="space-y-4">
@@ -2391,7 +2257,8 @@ export const Admin: React.FC = () => {
                   <button 
                     type="button"
                     onClick={rejectRequestConfirmed}
-                    className="flex-1 bg-[#8B0000] text-white font-black py-2 text-[10px] uppercase tracking-wider transition-colors hover:bg-red-800"
+                    disabled={!!busyReqId}
+                    className="disabled:opacity-50 flex-1 bg-[#8B0000] text-white font-black py-2 text-[10px] uppercase tracking-wider transition-colors hover:bg-red-800"
                   >
                     Confirmer le rejet
                   </button>

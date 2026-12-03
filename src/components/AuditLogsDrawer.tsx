@@ -42,6 +42,7 @@ export const AuditLogsDrawer: React.FC<AuditLogsDrawerProps> = ({
   selectedDate
 }) => {
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filterAction, setFilterAction] = useState('ALL');
 
@@ -69,8 +70,13 @@ export const AuditLogsDrawer: React.FC<AuditLogsDrawerProps> = ({
         });
       });
       setLogs(list);
+      setLoadError(null);
     }, (err) => {
       console.error("Permission issue/error reading audit logs: ", err.message);
+      // on le dit à l'écran : sinon l'historique paraît vide alors qu'il est seulement inaccessible
+      setLoadError(err.code === 'permission-denied'
+        ? "Vous n'avez pas l'autorisation de consulter l'historique des modifications."
+        : "L'historique n'a pas pu être chargé. Vérifiez la connexion puis rouvrez ce panneau.");
     });
 
     return () => unsubscribe();
@@ -162,7 +168,11 @@ export const AuditLogsDrawer: React.FC<AuditLogsDrawerProps> = ({
 
           {/* Logs List Container */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-white">
-            {filteredLogs.length === 0 ? (
+            {loadError ? (
+              <div className="text-center py-10 space-y-2">
+                <p className="text-xs text-red-600 font-bold">{loadError}</p>
+              </div>
+            ) : filteredLogs.length === 0 ? (
               <div className="text-center py-10 space-y-2">
                 <p className="text-xs text-gray-400 font-bold uppercase tracking-wider">Aucun log trouvé</p>
                 <p className="text-[10px] text-gray-400">Modifiez ou faites des actions pour alimenter le registre d'audit.</p>

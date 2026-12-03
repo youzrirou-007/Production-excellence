@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hydromines-production-cache-v4';
+const CACHE_NAME = 'hydromines-production-cache-v5';
 
 // Assets to pre-cache immediately on service worker installation
 const PRECACHE_ASSETS = [
@@ -53,7 +53,10 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || 
       url.hostname.includes('firebase') || 
       url.hostname.includes('googleapis') ||
-      url.pathname.startsWith('/api/')) {
+      url.pathname.startsWith('/api/') ||
+      // Guide de forage 3D (iframe) : jamais intercepté — sinon sa page remplacerait l'index de l'app hors ligne
+      // et ses textures resteraient figées dans le cache après une mise à jour (mêmes noms de fichiers)
+      url.pathname.startsWith('/guide-forage-3d/')) {
     return;
   }
 

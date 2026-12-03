@@ -23,6 +23,9 @@ const DailyReport = lazy(() =>
 const Admin = lazy(() =>
   import('./pages/Admin').then(m => ({ default: m.Admin })));
 
+const ImportSMI = lazy(() =>
+  import('./pages/ImportSMI').then(m => ({ default: m.ImportSMI })));
+
 const Chantiers = lazy(() =>
   import('./pages/Chantiers').then(m => ({ default: m.Chantiers })));
 
@@ -55,7 +58,6 @@ const MineurParfait = lazy(() =>
 
 const FailedBlasts = lazy(() => import('./pages/FailedBlasts'));
 
-const Configuration = lazy(() => import('./pages/Configuration'));
 
 const Tutoriel = lazy(() => import('./pages/Tutoriel').then(m => ({ default: m.Tutoriel || m.default })));
 const Formations = lazy(() => import('./pages/Formations').then(m => ({ default: m.Formations || m.default })));
@@ -70,9 +72,10 @@ const AppContent: React.FC = () => {
   // Single source of truth for per-tab access (mirrors the role restrictions of the sidebar menu).
   // Used both to guard rendering AND to avoid reporting a refused page in the presence heartbeat.
   const TAB_ROLE_RESTRICTIONS: Record<string, string[]> = {
-    admin: ['admin'],
+    admin: ['admin', 'direction'],       // Direction : uniquement « Comptes & accès » et « Demandes » (voir pages/Admin.tsx)
     espace_dt: ['admin', 'direction'],
-    configuration: ['admin', 'direction'],
+    configuration: ['admin', 'direction'], // ancien lien : ouvre Administration > Comptes & accès
+    import_smi: ['admin'],                 // reprise du fichier SMI : Superadministrateur seul
   };
   const canAccessTab = (tab: string): boolean => {
     const allowed = TAB_ROLE_RESTRICTIONS[tab];
@@ -214,12 +217,17 @@ const AppContent: React.FC = () => {
         if (!canAccessTab('configuration')) {
           return <AccessDenied message="Cette section est réservée à la Direction et au Superadministrateur." />;
         }
-        return <Configuration />;
+        return <Admin initialSubTab="comptes" />;
       case 'tutoriel':
       case '/tutoriel': return <Tutoriel />;
+      case 'import_smi':
+        if (!canAccessTab('import_smi')) {
+          return <AccessDenied message="Cette section est réservée au Superadministrateur." />;
+        }
+        return <ImportSMI />;
       case 'admin':
         if (!canAccessTab('admin')) {
-          return <AccessDenied message="Cette section est réservée aux administrateurs de la plateforme." />;
+          return <AccessDenied message="Cette section est réservée à la Direction et au Superadministrateur." />;
         }
         return <Admin />;
       default: return <Production />;

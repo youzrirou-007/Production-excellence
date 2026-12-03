@@ -1,12 +1,11 @@
-import { normalizeBarType } from './yieldClassification';
+import { advanceOf, parseBar, toAdvanceSettingsMap } from './operationTypes';
 
 /**
  * Métrage PRÉVU d'une ligne de minage de la planification.
  *
- * Le planning enregistre déjà le métrage de la ligne (`meterage` = avancée théorique de la barre utilisée,
- * réglée dans l'Administration : `advance_18m` = 1,7 m et `advance_24m` = 2,3 m par défaut).
+ * Le planning enregistre déjà le métrage de la ligne (`meterage` = volées × avancée de la barre utilisée).
  * Si ce champ manque ou vaut 0, on le recalcule avec le NOMBRE DE VOLÉES × l'avancée de LA BARRE de la ligne
- * (1,8 m ou 2,4 m) — jamais avec 1,7 m en dur pour toutes les barres.
+ * (réglée par barre dans l'Administration : barre − 0,1 m par défaut). Barre inconnue → 0 (jamais devinée).
  */
 export interface AdvanceSettings {
   advance_18m?: number | null;
@@ -24,12 +23,12 @@ export function plannedMeterageOf(row: any, settings?: AdvanceSettings | null): 
   const rounds = Number(row.plannedRounds);
   if (!isFinite(rounds) || rounds <= 0) return 0;
 
-  const a18 = Number(settings?.advance_18m);
-  const a24 = Number(settings?.advance_24m);
-  const advance = normalizeBarType(row.barType) === '2.4m'
-    ? (a24 > 0 ? a24 : DEFAULT_ADVANCE_24M)
-    : (a18 > 0 ? a18 : DEFAULT_ADVANCE_18M);
-  return rounds * advance;
+  const bar = parseBar(row.barType);
+  if (!bar) return 0;
+  // Ancien réglage passé par l'appelant (advance_18m / advance_24m) prioritaire, sinon réglage vivant de l'Administration.
+  const legacy = settings ? toAdvanceSettingsMap(null, settings) : {};
+  const advance = legacy[bar] ?? advanceOf(bar);
+  return Math.round(rounds * advance * 1e6) / 1e6;
 }
 
 /**

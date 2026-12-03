@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import { CountUp } from './Chantiers/CountUp';
-import { Plus, MapPin, Layers, Target, X, Upload, ImageIcon, Unlock, Lock, Trash2, AlertCircle, CheckCircle, Search, Edit2, Flame, Clock, TrendingUp, TrendingDown, Calendar, CheckCircle2, AlertTriangle, Maximize2, Printer, ArrowRight, ChevronRight, ChevronLeft, Sparkles, Zap, Download, Copy, ExternalLink, RefreshCw, ArrowUpRight, ArrowDownRight, Lightbulb } from 'lucide-react';
+import { Plus, MapPin, Layers, Target, X, Upload, ImageIcon, Unlock, Lock, Trash2, CheckCircle, Search, Edit2, Flame, Clock, TrendingUp, TrendingDown, Calendar, CheckCircle2, AlertTriangle, Maximize2, Printer, ArrowRight, ChevronRight, ChevronLeft, Sparkles, Zap, Download, Copy, ExternalLink, RefreshCw, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import { collection, query, onSnapshot, addDoc, deleteDoc, doc, updateDoc, deleteField, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useSite } from '../contexts/SiteContext';
@@ -8,15 +8,27 @@ import { useAuth } from '../contexts/AuthContext';
 import { actorFromAuth, writeAudit } from '../lib/auditTrail';
 import { serverIso, serverNow, serverTodayStr } from '../lib/serverClock';
 import { ChantierVoleeModal, VoleeRecord } from './TechniqueMiniere/ChantierVoleeModal';
-import { ProgressCurve } from './Chantiers/ProgressCurve';
+import { ProgressCurve, type MeterageSeriesPoint } from './Chantiers/ProgressCurve';
+import { GalleryRibbon } from './Chantiers/GalleryRibbon';
+import { MonthSparkline } from './Chantiers/MonthSparkline';
+import {
+  buildRibbon, estimateFinish, objectiveReachedDate, chantierAlerts, readAlertSettings, monthlySeries, byShift, byMiner, diffDays,
+  type RibbonData, type FinishEstimate, type ChantierAlert, type MonthPoint
+} from '../lib/chantierInsights';
+import { usePresentationMode, PresentationButton, PresentationBar, PRESENTATION_WRAPPER } from '../components/dt/PresentationMode';
 import { SectorDonut } from './Chantiers/SectorDonut';
 import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
-import { isNameFallbackAllowed, chantierStartDate, chantierEndDate } from '../lib/chantierProgress';
+import { chantierStartDate, chantierEndDate, findChantierForRow, rowReal } from '../lib/chantierProgress';
+import { plannedMeterageOf, productionDateForPlanningId } from '../lib/plannedMeterage';
+import { RED_BELOW_PCT } from '../lib/operationalAlerts';
 import { buildFailedBlastRegistry } from '../lib/failedBlasts';
 import { fmtNum, fmtKg, fmtTovexKg, toFixedFr } from '../lib/formatNumber';
 import { isSealedRegister } from '../lib/registerStatus';
 import { isDateInMonthPeriod, getMonthPeriod, previousMonthKey, ClosuresMap } from '../lib/closurePeriods';
-import { classifyYield, YIELD_THRESHOLDS, avgPerRound, dominantBar, formatYieldByBarText } from '../lib/yieldClassification';
+import { classifyYield, classifyYieldOrNull, YIELD_THRESHOLDS, avgPerRound, formatYieldByBarText, barLabelOf } from '../lib/yieldClassification';
+import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, readAdvanceType, barsIn, typesIn, ALL_BARS, ADVANCE_TYPES, chantierAdvanceTypes, chantierSection, sectionLabel as sectionLabelTxt, type BarTotalsMap, type TypeTotals, type BarType, type AdvanceType, type SectionM2, type ChantierSondage } from '../lib/operationTypes';
+import { ChantierTypeFields, SondagesEditor, chantierTypeError } from './Chantiers/ChantierTypeFields';
+import { countsInYieldAverage } from '../lib/yieldClassification';
 import { YieldByBar } from '../components/YieldByBar';
 import { confirmDialog } from '../components/ConfirmHost';
 import { notify } from '../components/ToastHost';
@@ -27,7 +39,14 @@ interface Chantier {
   id: string;
   name: string;
   sector: string;
-  galleryType: '9m2' | '12m2';
+  /** Ancien champ de section ('9m2' | '12m2') : lu via chantierSection() quand `section` est absent. */
+  galleryType?: '9m2' | '12m2';
+  /** Section par défaut (4, 9, 12 m²) ; null = aucune. */
+  section?: SectionM2 | null;
+  /** Types d'avancement ; [] = chantier de travaux annexes seulement ; absent = ancien document (Avancement). */
+  advanceTypes?: AdvanceType[];
+  sondages?: ChantierSondage[];
+  /** Objectif total facultatif (null ou 0 = non renseigné). */
   plannedTotalMeterage: number;
   currentMeterage: number;
   durationMonths?: number;
@@ -38,6 +57,59 @@ interface Chantier {
   createdAt: string;
   closedAt?: string | null;
 }
+
+/** Somme exacte (sans arrondi d'affichage) : la somme des chantiers égale le total du site. */
+const round6 = (n: number) => Math.round((Number(n) || 0) * 1e6) / 1e6;
+
+/** Ajoute un cumul par barre à un autre. */
+const mergeBarsInto = (into: BarTotalsMap, from?: BarTotalsMap | null) => {
+  Object.entries(from || {}).forEach(([b, v]) => addToBarTotals(into, b as BarType, (v as any).meters, (v as any).rounds));
+};
+/** Ajoute un cumul par type d'avancement à un autre. */
+const mergeTypesInto = (into: TypeTotals, from?: TypeTotals | null) => {
+  Object.entries(from || {}).forEach(([t, v]) => addToTypeTotals(into, t as any, (v as any).meters, (v as any).rounds));
+};
+
+/**
+ * Cumuls d'une liste de volées (règle unique de la page) :
+ *  - totaux : toutes les lignes (mètres saisis, volées comptées) ;
+ *  - moyennes par barre (1,8 / 2,4 m et `byBar`) : seulement les volées réalisées avec des mètres (`countsInYieldAverage`),
+ *    chaque barre à part, cheminée comprise ;
+ *  - par type d'avancement : toutes les lignes non ratées.
+ */
+function aggregateRecords(records: VoleeRecord[]) {
+  let totalAnfo = 0, totalTovex = 0, totalAmorces = 0, totalRounds = 0, totalMeterage = 0;
+  let rounds18m = 0, rounds24m = 0, meterage18m = 0, meterage24m = 0;
+  const byBar: BarTotalsMap = {};
+  const byType: TypeTotals = {};
+  records.forEach(r => {
+    totalAnfo += r.anfo || 0; totalTovex += r.tovex || 0; totalAmorces += r.amorces || 0;
+    totalRounds += r.realRounds; totalMeterage += r.realMeterage;
+    if (countsInYieldAverage(r.realMeterage, r.realRounds, r.isRatee)) {
+      if (r.barType === '2.4m') { rounds24m += r.realRounds; meterage24m += r.realMeterage; }
+      else if (r.barType === '1.8m') { rounds18m += r.realRounds; meterage18m += r.realMeterage; }
+      addToBarTotals(byBar, r.barType, r.realMeterage, r.realRounds);
+    }
+    if (!r.isRatee && r.advanceType) addToTypeTotals(byType, readAdvanceType(r), r.realMeterage, r.realRounds);
+  });
+  return { totalAnfo, totalTovex, totalAmorces, totalRounds, totalMeterage: round6(totalMeterage), rounds18m, rounds24m, meterage18m, meterage24m, byBar, byType };
+}
+
+/** Moyenne réelle (m/volée) de la barre qui a le plus de volées ; null sans volée. */
+const dominantAvgOf = (byBar: BarTotalsMap): number | null => {
+  const bars = barsIn(byBar);
+  if (!bars.length) return null;
+  const dom = bars.reduce((a, b) => ((byBar[b]!.rounds || 0) > (byBar[a]!.rounds || 0) ? b : a));
+  return avgPerRound(byBar[dom]!.meters, byBar[dom]!.rounds);
+};
+
+/** « 23 × 1,2 m • 5 × 1,8 m » : volées par barre présente. */
+const barCountsText = (byBar?: BarTotalsMap | null): string =>
+  barsIn(byBar).map(b => `${byBar![b]!.rounds} × ${barLabelOf(b)}`).join(' • ') || '—';
+
+/** « Avancement : 12 v. · 18,4 m » : volées et mètres par type d'avancement présent. */
+const typeTotalsText = (byType?: TypeTotals | null, sep = ' · '): string =>
+  typesIn(byType).map(t => `${t} : ${byType![t]!.rounds} v. · ${toFixedFr(byType![t]!.meters, 1)} m`).join(sep) || '—';
 
 interface FailedBlast {
   id?: string;
@@ -65,17 +137,24 @@ const SECTOR_CONFIG = [
   { id: 'imiter_1', label: 'Imiter 1', color: '#1F5C48', lightColor: '#4B9179', matches: (s: string) => s === 'Imiter 1' }
 ] as const;
 
-// Secteurs affichés dans l'export PDF et l'aperçu écran du rapport (le Bure est nommé à part en 1ère
-// position) — correspondance vers l'id SECTOR_CONFIG, pour réutiliser la même règle de filtrage
-// (matches) et ne jamais la recopier à la main à plusieurs endroits.
-const PRINT_SECTOR_TO_CONFIG_ID: Record<string, (typeof SECTOR_CONFIG)[number]['id']> = {
-  'Bure Imiter Est': 'imiter_est',
-  'Imiter 2': 'imiter_2',
-  'Imiter 1': 'imiter_1'
-};
+const POSTE_KEYS = ['poste1', 'poste2', 'poste3'] as const;
+const POSTE_LABELS: Record<(typeof POSTE_KEYS)[number], string> = { poste1: 'Poste 1', poste2: 'Poste 2', poste3: 'Poste 3' };
 
-const getSectorBlockData = (secName: string, chantiersSource: Chantier[], summaries: any[]) => {
-  const cfgId = PRINT_SECTOR_TO_CONFIG_ID[secName];
+// Le Bure fait partie d'Imiter Est : ce n'est pas un secteur. Les anciens chantiers enregistrés
+// « Bure Imiter Est » sont affichés et proposés sous « Imiter Est » (la donnée n'est pas réécrite).
+const SECTOR_OPTIONS = ['Imiter Est', 'Imiter 2', 'Imiter 1'] as const;
+const sectorLabel = (s?: string): string => (s === 'Bure Imiter Est' ? 'Imiter Est' : (s || ''));
+
+// Règle de couleur des taux de la plateforme : ≥ 100 % vert, ≥ 80 % ambre, sinon rouge.
+const rateTextClass = (pct: number | null): string =>
+  pct === null ? 'text-slate-400' : pct >= 100 ? 'text-[#3B8F5C]' : pct >= RED_BELOW_PCT ? 'text-[#B7791F]' : 'text-[#C1633F]';
+const fmtRate = (pct: number | null): string => (pct === null ? '—' : `${pct} %`);
+// Date 'YYYY-MM-DD' → « 12 sept. 2026 », sans décalage de fuseau
+const fmtDayFr = (d: string): string =>
+  new Date(d.substring(0, 10) + 'T12:00:00Z').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+// Bloc d'un secteur dans le rapport imprimé : même règle de regroupement (SECTOR_CONFIG) que le reste de la page.
+const getSectorBlockData = (cfgId: string, chantiersSource: Chantier[], summaries: any[]) => {
   const cfg = SECTOR_CONFIG.find(sc => sc.id === cfgId);
   const secChs = cfg ? chantiersSource.filter(c => cfg.matches(c.sector)) : [];
   const secStats = summaries.find(s => s.key === cfgId);
@@ -94,7 +173,15 @@ export const Chantiers: React.FC = () => {
   const [allProductionDocs, setAllProductionDocs] = useState<any[]>([]);
   const [failedBlasts, setFailedBlasts] = useState<FailedBlast[]>([]);
   const [selectedChantierForVolees, setSelectedChantierForVolees] = useState<Chantier | null>(null);
+  // Jour à afficher dans le journal quand on clique sur le ruban de galerie
+  const [journalFocusDate, setJournalFocusDate] = useState<string | null>(null);
   const [platformSettings, setPlatformSettings] = useState<any>(null);
+  // Registre du personnel : nom affiché pour un matricule (fiche chantier, liste des mineurs)
+  const [personnelNames, setPersonnelNames] = useState<Map<string, string>>(new Map());
+  // Fiches de planification : source du métrage PRÉVU par mois (même source que le Cockpit)
+  const [allPlanningSheets, setAllPlanningSheets] = useState<any[]>([]);
+  // Droits : secrétaire, responsable et super-admin gèrent les chantiers ; la direction consulte.
+  const canManage = !!authProfile && ['admin', 'responsible', 'secretary'].includes(authProfile.role);
   // Règle B : clôtures mensuelles à date variable (settings/closures) — un mois = [clôture(M-1) ; clôture(M) − 1 jour]
   const [closuresMap, setClosuresMap] = useState<ClosuresMap>({});
 
@@ -149,23 +236,22 @@ export const Chantiers: React.FC = () => {
   };
   // Période des travaux : « du 12 sept. 2026 au 5 déc. 2026 » / « depuis le … (en cours) »
   const chantierPeriodText = (c: Chantier) => {
-    const fmt = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
     const st = chantierStartDate(c);
     if (!st) return '';
-    return c.status === 'ouvert' || !c.closedAt ? `Depuis le ${fmt(st)} (en cours)` : `Du ${fmt(st)} au ${fmt(chantierEndDate(c))}`;
+    if (c.status === 'ouvert') return `Depuis le ${fmtDayFr(st)} (en cours)`;
+    // Chantier fermé : jamais « en cours », même si la date de clôture manque
+    return c.closedAt ? `Du ${fmtDayFr(st)} au ${fmtDayFr(chantierEndDate(c))}` : `Depuis le ${fmtDayFr(st)} — fermé (date de clôture non renseignée)`;
   };
 
   // Time navigation & Month comparison state
   const [selectedMonth, setSelectedMonth] = useState<string>('all'); // 'all' or 'YYYY-MM'
   const [activeTab, setActiveTab] = useState<'dashboard' | 'gestion'>('dashboard');
   const [kpi4Alt, setKpi4Alt] = useState<boolean>(false); // false = Explosif au mètre, true = Taux de réussite
-  const [curveYear, setCurveYear] = useState<string>(new Date().getFullYear().toString());
+  const [curveYear, setCurveYear] = useState<string>(serverTodayStr().substring(0, 4));
   const [etatChantiersOpen, setEtatChantiersOpen] = useState<'performant' | 'acceptable' | 'faible' | null>(null);
   
   // Executive Drill-Down & Fullscreen State
   const [focusedChantier, setFocusedChantier] = useState<Chantier | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const cockpitRef = useRef<HTMLDivElement>(null);
   
   // Print & PDF Report Modal State
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
@@ -181,8 +267,10 @@ export const Chantiers: React.FC = () => {
   // Form State
   const [formData, setFormData] = useState({
     name: '',
-    sector: 'Bure Imiter Est',
-    galleryType: '12m2' as '9m2' | '12m2',
+    sector: 'Imiter Est',
+    section: 12 as SectionM2 | null,
+    advanceTypes: ['Avancement'] as AdvanceType[],
+    annexOnly: false,
     plannedTotalMeterage: 0,
     durationMonths: 0,
     startDate: serverTodayStr(),
@@ -194,7 +282,8 @@ export const Chantiers: React.FC = () => {
   // Recherche différée : la frappe reste fluide pendant que la liste des chantiers se recalcule.
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [statusFilter, setStatusFilter] = useState<'all' | 'ouvert' | 'fermé'>('all');
-  const [sizeFilter, setSizeFilter] = useState<'all' | '9m2' | '12m2'>('all');
+  const [sizeFilter, setSizeFilter] = useState<'all' | '4' | '9' | '12'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | AdvanceType | 'annexes'>('all');
   const [sectorFilter, setSectorFilter] = useState<string>('all');
   const [tableSortBy, setTableSortBy] = useState<'meterage' | 'progress' | 'cadence18' | 'cadence24' | 'name'>('meterage');
 
@@ -202,8 +291,11 @@ export const Chantiers: React.FC = () => {
   const [editingChantier, setEditingChantier] = useState<Chantier | null>(null);
   const [editFormData, setEditFormData] = useState({
     name: '',
-    sector: 'Bure Imiter Est',
-    galleryType: '12m2' as '9m2' | '12m2',
+    sector: 'Imiter Est',
+    section: 12 as SectionM2 | null,
+    advanceTypes: ['Avancement'] as AdvanceType[],
+    annexOnly: false,
+    sondages: [] as ChantierSondage[],
     plannedTotalMeterage: 0,
     durationMonths: 3,
     startDate: '',
@@ -218,9 +310,12 @@ export const Chantiers: React.FC = () => {
     setEditingChantier(c);
     setEditFormData({
       name: c.name,
-      sector: c.sector,
-      galleryType: c.galleryType,
-      plannedTotalMeterage: c.plannedTotalMeterage,
+      sector: sectorLabel(c.sector),
+      section: chantierSection(c),
+      advanceTypes: chantierAdvanceTypes(c),
+      annexOnly: Array.isArray(c.advanceTypes) && c.advanceTypes.length === 0,
+      sondages: Array.isArray(c.sondages) ? c.sondages : [],
+      plannedTotalMeterage: Number(c.plannedTotalMeterage) || 0,
       durationMonths: c.durationMonths && c.durationMonths > 0 ? c.durationMonths : 0,
       startDate: chantierStartDate(c),
       croquisUrl: c.croquisUrl || ''
@@ -247,16 +342,19 @@ export const Chantiers: React.FC = () => {
 
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingChantier) return;
+    if (!editingChantier || !canManage) return;
     
     if (!editFormData.name.trim()) {
       showToast("Le nom du chantier est requis.", "error");
       return;
     }
-    if (!editFormData.plannedTotalMeterage || editFormData.plannedTotalMeterage <= 0) {
-      showToast("Veuillez saisir un objectif de métrage valide (supérieur à 0).", "error");
+    // Objectif facultatif : vide accepté (jamais bloquant)
+    if (Number(editFormData.plannedTotalMeterage) < 0) {
+      showToast("L'objectif de métrage ne peut pas être négatif.", "error");
       return;
     }
+    const editTypeErr = chantierTypeError(editFormData);
+    if (editTypeErr) { showToast(editTypeErr, "error"); return; }
 
     const newName = editFormData.name.toUpperCase().trim();
     // Deux chantiers du même site avec le même nom se mélangeraient dans les statistiques (rattachement par nom en secours).
@@ -271,15 +369,30 @@ export const Chantiers: React.FC = () => {
       showToast("La date de début des travaux est requise.", "error");
       return;
     }
+    if (editFormData.startDate > serverTodayStr()) {
+      showToast("La date de début ne peut pas être dans le futur.", "error");
+      return;
+    }
+    if (editingChantier.closedAt && editFormData.startDate > editingChantier.closedAt.substring(0, 10)) {
+      showToast("La date de début ne peut pas être après la date de clôture du chantier.", "error");
+      return;
+    }
 
     // Liste précise des champs réellement modifiés : le message de succès dit ce qui a changé (ou qu'il n'y a rien eu à enregistrer).
     const newPlanned = Number(editFormData.plannedTotalMeterage);
     const newDuration = Number(editFormData.durationMonths) > 0 ? Number(editFormData.durationMonths) : 0;
     const oldDuration = editingChantier.durationMonths && editingChantier.durationMonths > 0 ? editingChantier.durationMonths : 0;
     const changed: string[] = [];
-    if (newName !== editingChantier.name) changed.push('nom');
-    if (editFormData.sector !== editingChantier.sector) changed.push('secteur');
-    if (editFormData.galleryType !== editingChantier.galleryType) changed.push('gabarit');
+    // Un nom qui ne diffère que par les majuscules n'est pas un renommage : on garde le nom enregistré
+    const nameChanged = newName !== (editingChantier.name || '').toUpperCase().trim();
+    const finalName = nameChanged ? newName : editingChantier.name;
+    if (nameChanged) changed.push('nom');
+    // « Bure Imiter Est » (ancien libellé) = « Imiter Est » : ce n'est pas une modification
+    if (editFormData.sector !== sectorLabel(editingChantier.sector)) changed.push('secteur');
+    if (editFormData.section !== chantierSection(editingChantier)) changed.push('section');
+    const newTypes = editFormData.annexOnly ? [] : ADVANCE_TYPES.filter(t => editFormData.advanceTypes.includes(t));
+    if (JSON.stringify(newTypes) !== JSON.stringify(Array.isArray(editingChantier.advanceTypes) ? ADVANCE_TYPES.filter(t => editingChantier.advanceTypes!.includes(t)) : null)) changed.push("types d'avancement");
+    if (JSON.stringify(editFormData.sondages) !== JSON.stringify(editingChantier.sondages || [])) changed.push('sondages');
     if (newPlanned !== Number(editingChantier.plannedTotalMeterage)) changed.push('objectif');
     if (newDuration !== oldDuration) changed.push('durée prévue');
     if (editFormData.startDate !== chantierStartDate(editingChantier)) changed.push('date de début');
@@ -287,21 +400,49 @@ export const Chantiers: React.FC = () => {
 
     if (changed.length === 0) {
       setEditingChantier(null);
-      showToast("Aucune modification : les valeurs sont identiques à celles déjà enregistrées.", "error");
+      notify({ type: 'info', message: "Aucune modification : les valeurs sont identiques à celles déjà enregistrées." });
       return;
+    }
+
+    // Renommer coupe le lien avec les anciennes lignes du registre rattachées par le NOM (sans identifiant).
+    if (nameChanged) {
+      const legacyRows = getChantierVoleeData(editingChantier.id, editingChantier.plannedTotalMeterage).nameMatchedRows;
+      if (legacyRows > 0) {
+        const ok = await confirmDialog({
+          title: 'Renommer ce chantier ?',
+          message: `${legacyRows} ancienne${legacyRows > 1 ? 's' : ''} ligne${legacyRows > 1 ? 's' : ''} du registre ${legacyRows > 1 ? 'sont rattachées' : 'est rattachée'} à « ${editingChantier.name} » par le nom seulement (sans identifiant).\n\nAprès le renommage, ${legacyRows > 1 ? 'elles ne seront plus comptées' : 'elle ne sera plus comptée'} dans l'avancement de ce chantier.`,
+          tone: 'danger',
+          confirmLabel: 'Renommer quand même'
+        });
+        if (!ok) return;
+      }
     }
 
     setLoading(true);
     try {
       await updateDoc(doc(db, 'chantiers', editingChantier.id), {
-        name: newName,
+        name: finalName,
         sector: editFormData.sector,
-        galleryType: editFormData.galleryType,
-        plannedTotalMeterage: newPlanned,
+        section: editFormData.section,
+        // Ancien champ gardé pour les pages qui le lisent encore : seulement 9 et 12 m²
+        galleryType: editFormData.section === 9 || editFormData.section === 12 ? `${editFormData.section}m2` : deleteField(),
+        advanceTypes: newTypes,
+        sondages: editFormData.sondages,
+        plannedTotalMeterage: newPlanned > 0 ? newPlanned : null,
         durationMonths: newDuration > 0 ? newDuration : deleteField(),
         startDate: editFormData.startDate,
         croquisUrl: editFormData.croquisUrl
       });
+      const before = {
+        name: editingChantier.name, sector: editingChantier.sector, section: chantierSection(editingChantier), advanceTypes: chantierAdvanceTypes(editingChantier),
+        plannedTotalMeterage: Number(editingChantier.plannedTotalMeterage) || 0, durationMonths: oldDuration,
+        startDate: chantierStartDate(editingChantier), croquis: !!editingChantier.croquisUrl
+      };
+      const after = {
+        name: finalName, sector: editFormData.sector, section: editFormData.section, advanceTypes: newTypes,
+        plannedTotalMeterage: newPlanned, durationMonths: newDuration, startDate: editFormData.startDate, croquis: !!editFormData.croquisUrl
+      };
+      await writeAudit(auditActor(), 'MODIFICATION_CHANTIER', `Chantier « ${editingChantier.name} » modifié : ${changed.join(', ')}.`, { targetId: editingChantier.id, before, after });
       setEditingChantier(null);
       showToast(`Chantier mis à jour (${changed.join(', ')}).`, "success");
     } catch (err: any) {
@@ -334,6 +475,23 @@ export const Chantiers: React.FC = () => {
       console.warn("Production query warning:", err);
     });
 
+    const unsubPersonnel = subscribeShared('personnel', {}, (docs) => {
+      const m = new Map<string, string>();
+      (docs as any[]).forEach(e => {
+        const name = `${e.nom || ''} ${e.prenom || ''}`.trim();
+        if (e.matricule && name) m.set(String(e.matricule).trim(), name);
+      });
+      setPersonnelNames(m);
+    }, (err) => {
+      console.warn("Personnel query warning:", err);
+    });
+
+    const unsubPlannings = subscribeShared('daily_planning_sheets', {}, (docs) => {
+      setAllPlanningSheets(docs);
+    }, (err) => {
+      console.warn("Planning query warning:", err);
+    });
+
     // 3. Subscribe to Failed Blasts (Tirs ratés / soufflés)
     const qFailed = query(
       collection(db, 'failed_blasts'),
@@ -364,6 +522,8 @@ export const Chantiers: React.FC = () => {
     return () => {
       unsub();
       unsubProd();
+      unsubPlannings();
+      unsubPersonnel();
       unsubFailed();
       unsubSettings();
       unsubClosures();
@@ -371,416 +531,235 @@ export const Chantiers: React.FC = () => {
   }, [activeSiteId]);
 
 
-  // Fullscreen management handler
+  // Mode présentation (standard de la plateforme) ; ← → font défiler les secteurs (null = tous)
+  const presentation = usePresentationMode();
+  const [presSector, setPresSector] = useState<number | null>(null);
   useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+    if (!presentation.on) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      if (e.key === 'ArrowRight') setPresSector(p => (p === null ? 0 : p >= SECTOR_CONFIG.length - 1 ? null : p + 1));
+      if (e.key === 'ArrowLeft') setPresSector(p => (p === null ? SECTOR_CONFIG.length - 1 : p === 0 ? null : p - 1));
     };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [presentation.on]);
 
+  // Échap ferme la fenêtre du DESSUS seulement (aperçu du croquis → journal → fenêtres d'édition → rapport → fiche).
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Toggle fullscreen with 'F' key if not typing in an input
-      if ((e.key === 'f' || e.key === 'F') && !['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) {
-        e.preventDefault();
-        toggleFullscreen();
-      }
-      // Escape key clears focusedChantier
-      if (e.key === 'Escape' && focusedChantier) {
-        setFocusedChantier(null);
-      }
+      if (e.key !== 'Escape') return;
+      if (previewCroquis) { setPreviewCroquis(null); return; }
+      if (selectedChantierForVolees) { setSelectedChantierForVolees(null); return; }
+      if (closingChantier) { setClosingChantier(null); return; }
+      if (editingChantier) { setEditingChantier(null); return; }
+      if (showAdd) { setShowAdd(false); return; }
+      if (showPrintModal) { setShowPrintModal(false); return; }
+      if (focusedChantier) setFocusedChantier(null);
     };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
     window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewCroquis, selectedChantierForVolees, closingChantier, editingChantier, showAdd, showPrintModal, focusedChantier]);
 
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [focusedChantier]);
+  // ─── Rapport imprimable (aperçu, impression, nouvel onglet, téléchargement, copie) ───
+  // Une seule source pour toutes les sorties : les mêmes chiffres que la page, pour la période affichée.
+  const reportPeriodLabel = () => (selectedMonth === 'all' ? 'Vue globale — tout l\'historique' : formatMonthLabel(selectedMonth));
+  const reportIssuedAt = () => new Date(serverNow()).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Casablanca' });
+  const reportPlannedLabel = selectedMonth === 'all' ? 'Objectif' : 'Prévu (planning)';
+  const escHtml = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string));
 
-  const toggleFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement) {
-        if (cockpitRef.current) {
-          await cockpitRef.current.requestFullscreen();
-        } else {
-          await document.documentElement.requestFullscreen();
-        }
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch (err) {
-      console.warn("Fullscreen toggle failed:", err);
-    }
-  };
-
-  // Robust print & PDF report generation for the consolidated cockpit
   const buildPrintHTML = () => {
-    const periodStr = selectedMonth === 'all' ? 'Historique Global Complet' : formatMonthLabel(selectedMonth);
-    const dateStr = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const periodStr = reportPeriodLabel();
+    const dateStr = reportIssuedAt();
+    const pctOf = (real: number, planned: number) => (planned > 0 ? `${Math.round((real / planned) * 100)} %` : '—');
 
     return `<!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <title>SMI • Synthèse Exécutive Consolidée des Chantiers Fond - ${periodStr}</title>
+  <title>HydroMines — Avancement des chantiers — ${escHtml(periodStr)}</title>
   <style>
-    @page { size: A4 portrait; margin: 15mm; }
+    @page { size: A4 portrait; margin: 14mm; }
     * { box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 24px; color: #0f172a; background: #ffffff; margin: 0; line-height: 1.4; }
-    .header { border-bottom: 3px solid #f59e0b; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-start; }
-    .title { font-size: 20px; font-weight: 900; text-transform: uppercase; color: #0f172a; margin: 0; }
-    .subtitle { font-size: 11px; color: #64748b; font-weight: 600; margin-top: 4px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
-    .kpi-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; background: #f8fafc; }
-    .kpi-title { font-size: 9px; font-weight: 800; text-transform: uppercase; color: #64748b; letter-spacing: 0.5px; }
-    .kpi-val { font-size: 20px; font-weight: 900; color: #0f172a; margin-top: 3px; }
-    .kpi-sub { font-size: 10px; color: #64748b; font-weight: 600; }
-    .sector-block { margin-bottom: 22px; page-break-inside: avoid; }
-    .sector-header { background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #f59e0b; border-radius: 6px; padding: 8px 12px; display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
-    .sector-name { font-size: 13px; font-weight: 900; text-transform: uppercase; color: #0f172a; }
-    .sector-stats { font-size: 11px; font-weight: 800; color: #0284c7; }
-    table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 4px; }
-    th { background: #f1f5f9; text-align: left; padding: 7px 8px; font-size: 9px; font-weight: 800; text-transform: uppercase; color: #475569; border-bottom: 2px solid #cbd5e1; }
-    td { padding: 7px 8px; border-bottom: 1px solid #e2e8f0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 24px; color: #1B2A44; background: #ffffff; margin: 0; line-height: 1.4; }
+    .header { border-bottom: 3px solid #C9962E; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+    .eyebrow { font-size: 10px; font-weight: 800; color: #9C8552; letter-spacing: .08em; text-transform: uppercase; }
+    .title { font-size: 20px; font-weight: 900; color: #1B2A44; margin: 2px 0 0; }
+    .subtitle { font-size: 11px; color: #7C6A3E; font-weight: 600; margin-top: 4px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
+    .kpi { border: 1px solid #ECE4D3; border-radius: 10px; padding: 11px; background: #FDFBF6; }
+    .kpi-title { font-size: 9px; font-weight: 800; text-transform: uppercase; color: #9C8552; letter-spacing: .5px; }
+    .kpi-val { font-size: 19px; font-weight: 900; color: #1B2A44; margin-top: 3px; }
+    .kpi-sub { font-size: 10px; color: #7C6A3E; font-weight: 600; }
+    .sector-block { margin-bottom: 20px; page-break-inside: avoid; }
+    .sector-header { background: #FFF8E1; border: 1px solid #E2C675; border-radius: 8px; padding: 8px 12px; display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+    .sector-name { font-size: 12.5px; font-weight: 900; text-transform: uppercase; color: #7C6A3E; }
+    .sector-stats { font-size: 11px; font-weight: 800; color: #5B4A2A; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th { background: #FCF9F1; text-align: left; padding: 7px 8px; font-size: 9px; font-weight: 800; text-transform: uppercase; color: #9C8552; border-bottom: 2px solid #ECE4D3; }
+    td { padding: 7px 8px; border-bottom: 1px solid #F1EAD6; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
     .badge { display: inline-block; padding: 2px 6px; font-size: 8.5px; font-weight: 800; text-transform: uppercase; border-radius: 4px; }
-    .badge-active { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-    .badge-closed { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
-    .footer { font-size: 9px; color: #94a3b8; text-align: center; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 10px; }
-    @media print {
-      body { padding: 0; }
-      .no-print { display: none !important; }
-    }
+    .badge-active { background: #F1F7F1; color: #3B8F5C; border: 1px solid #DCEBDD; }
+    .badge-closed { background: #F1EEE6; color: #7C6A3E; border: 1px solid #E4D5A8; }
+    .footer { font-size: 9px; color: #9C8552; text-align: center; margin-top: 24px; border-top: 1px solid #ECE4D3; padding-top: 10px; }
+    @media print { body { padding: 0; } .no-print { display: none !important; } }
   </style>
 </head>
 <body>
   <div class="header">
     <div>
-      <h1 class="title">SMI • Synthèse Exécutive Consolidée — Travaux Fond</h1>
-      <div class="subtitle">Période d'analyse : <strong>${periodStr}</strong> • Émis le : ${dateStr}</div>
+      <div class="eyebrow">HydroMines • Travaux fond SMI Imiter</div>
+      <h1 class="title">Avancement des chantiers</h1>
+      <div class="subtitle">Période : <strong>${escHtml(periodStr)}</strong> • Émis le ${escHtml(dateStr)}</div>
     </div>
-    <div class="no-print" style="display: flex; gap: 8px;">
-      <button onclick="window.print()" style="background: #f59e0b; color: #0f172a; border: 1px solid #d97706; padding: 7px 14px; border-radius: 6px; font-weight: 900; cursor: pointer; text-transform: uppercase; font-size: 11px;">Imprimer le Document</button>
-    </div>
+    <div class="no-print"><button onclick="window.print()" style="background:#C9962E;color:#fff;border:1px solid #B9862A;padding:7px 14px;border-radius:6px;font-weight:900;cursor:pointer;font-size:11px;">Imprimer</button></div>
   </div>
 
   <div class="kpi-grid">
-    <div class="kpi-card">
-      <div class="kpi-title">Avancement Global Site</div>
+    <div class="kpi">
+      <div class="kpi-title">Métrage réalisé</div>
       <div class="kpi-val">${fmtNum(siteMetrics.totalMeterage)} m</div>
-      <div class="kpi-sub">sur ${fmtNum(siteMetrics.totalPlanned)} m planifiés (${siteMetrics.progressPercent}%)</div>
+      <div class="kpi-sub">${reportPlannedLabel} : ${fmtNum(siteMetrics.effectivePlanned)} m (${pctOf(siteMetrics.totalMeterage, siteMetrics.effectivePlanned)})</div>
     </div>
-    <div class="kpi-card">
-      <div class="kpi-title">Volées Réalisées</div>
+    <div class="kpi">
+      <div class="kpi-title">Volées réalisées</div>
       <div class="kpi-val">${siteMetrics.totalRounds}</div>
-      <div class="kpi-sub">${siteMetrics.rounds18m} × 1,8 m &bull; ${siteMetrics.rounds24m} × 2,4 m</div>
+      <div class="kpi-sub">${barCountsText(siteMetrics.byBar)}</div>
     </div>
-    <div class="kpi-card">
-      <div class="kpi-title">Qualité & Taux de Succès</div>
-      <div class="kpi-val" style="color: #047857;">${siteMetrics.successRate}%</div>
-      <div class="kpi-sub">${siteMetrics.failedRounds} volée(s) ratée(s)</div>
+    <div class="kpi">
+      <div class="kpi-title">Taux de réussite des tirs</div>
+      <div class="kpi-val">${fmtRate(siteMetrics.successRate)}</div>
+      <div class="kpi-sub">${siteMetrics.failedRounds} volée${siteMetrics.failedRounds > 1 ? 's' : ''} ratée${siteMetrics.failedRounds > 1 ? 's' : ''}</div>
     </div>
-    <div class="kpi-card">
-      <div class="kpi-title">Rendement Moyen au Tir</div>
-      <div class="kpi-val" style="color: #0284c7; font-size: 15px; line-height: 1.5;">${formatYieldByBarText({ meterage18: siteMetrics.meterage18m, rounds18: siteMetrics.rounds18m, meterage24: siteMetrics.meterage24m, rounds24: siteMetrics.rounds24m }, { sep: '<br>' })}</div>
-      <div class="kpi-sub">Ratio ANFO : ${fmtNum(siteMetrics.anfoPerMeter)} kg/m</div>
+    <div class="kpi">
+      <div class="kpi-title">Rendement moyen</div>
+      <div class="kpi-val" style="font-size:14px;line-height:1.5;">${formatYieldByBarText({ meterage18: siteMetrics.meterage18m, rounds18: siteMetrics.rounds18m, meterage24: siteMetrics.meterage24m, rounds24: siteMetrics.rounds24m, byBar: siteMetrics.byBar }, { sep: '<br>' })}</div>
+      <div class="kpi-sub">ANFO : ${fmtNum(siteMetrics.anfoPerMeter)} kg/m</div>
     </div>
   </div>
 
-  ${['Bure Imiter Est', 'Imiter 2', 'Imiter 1'].map(secName => {
-    const { secChs, secStats } = getSectorBlockData(secName, activeChantiers, sectorSummaries);
+  ${SECTOR_CONFIG.map(cfg => {
+    const { secChs, secStats } = getSectorBlockData(cfg.id, activeChantiers, sectorSummaries);
+    if (secChs.length === 0) return '';
     return `
       <div class="sector-block">
         <div class="sector-header">
-          <span class="sector-name">${secName} (${secChs.length} chantier${secChs.length > 1 ? 's' : ''})</span>
-          <span class="sector-stats">${fmtNum(secStats?.totalMeterage || 0)} m / ${fmtNum(secStats?.totalPlanned || 0)} m (${secStats?.progressPercent || 0}%) &bull; ${formatYieldByBarText({ meterage18: secStats?.meterage18m || 0, rounds18: secStats?.rounds18m || 0, meterage24: secStats?.meterage24m || 0, rounds24: secStats?.rounds24m || 0 }, { withCount: false })}</span>
+          <span class="sector-name">${cfg.label} (${secChs.length} chantier${secChs.length > 1 ? 's' : ''})</span>
+          <span class="sector-stats">${fmtNum(secStats?.totalMeterage || 0)} m / ${fmtNum(secStats?.effectivePlanned || 0)} m (${pctOf(secStats?.totalMeterage || 0, secStats?.effectivePlanned || 0)})</span>
         </div>
         <table>
           <thead>
             <tr>
-              <th style="width: 25%;">Chantier</th>
-              <th style="width: 10%;">Section</th>
-              <th style="width: 12%; text-align: right;">Réalisé</th>
-              <th style="width: 12%; text-align: right;">Objectif</th>
-              <th style="width: 12%; text-align: right;">% Avancement</th>
-              <th style="width: 10%; text-align: center;">Volées</th>
-              <th style="width: 10%; text-align: right;">Cadence</th>
-              <th style="width: 9%; text-align: center;">Statut</th>
+              <th style="width:24%;">Chantier</th>
+              <th style="width:9%;">Section</th>
+              <th class="num" style="width:12%;">Réalisé</th>
+              <th class="num" style="width:13%;">${reportPlannedLabel}</th>
+              <th class="num" style="width:9%;">%</th>
+              <th class="num" style="width:8%;">Volées</th>
+              <th class="num" style="width:15%;">Rendement</th>
+              <th style="width:10%;text-align:center;">Statut</th>
             </tr>
           </thead>
           <tbody>
             ${secChs.map(c => {
               const cs = getChantierMonthBreakdown(c.id, selectedMonth);
-              // Métrage réel de la période affichée, même source que les autres colonnes de ce tableau
-              const p = c.plannedTotalMeterage > 0 ? Math.round((cs.totalMeterage / c.plannedTotalMeterage) * 100) : 0;
               return `
                 <tr>
-                  <td><strong>${c.name}</strong></td>
-                  <td>${c.galleryType}</td>
-                  <td style="text-align: right; font-weight: 800;">${fmtNum(cs.totalMeterage)} m</td>
-                  <td style="text-align: right; color: #64748b;">${fmtNum(c.plannedTotalMeterage)} m</td>
-                  <td style="text-align: right; font-weight: 900; color: ${p >= 100 ? '#047857' : '#0f172a'};">${p}%</td>
-                  <td style="text-align: center;">${cs.totalRounds}</td>
-                  <td style="text-align: right; font-weight: 700;">${formatYieldByBarText({ meterage18: cs.meterage18m, rounds18: cs.rounds18m, meterage24: cs.meterage24m, rounds24: cs.rounds24m }, { withCount: false, sep: '<br>' })}</td>
-                  <td style="text-align: center;">
-                    <span class="badge ${c.status === 'fermé' ? 'badge-closed' : 'badge-active'}">
-                      ${c.status === 'fermé' ? 'Clôturé' : 'Actif'}
-                    </span>
-                  </td>
-                </tr>
-              `;
+                  <td><strong>${escHtml(chantierLabel(c))}</strong></td>
+                  <td>${sectionLabelTxt(chantierSection(c))}</td>
+                  <td class="num" style="font-weight:800;">${fmtNum(cs.totalMeterage)} m</td>
+                  <td class="num" style="color:#7C6A3E;">${cs.plannedMeterage > 0 ? `${fmtNum(cs.plannedMeterage)} m` : '—'}</td>
+                  <td class="num" style="font-weight:900;">${pctOf(cs.totalMeterage, cs.plannedMeterage)}</td>
+                  <td class="num">${cs.totalRounds}</td>
+                  <td class="num">${formatYieldByBarText({ meterage18: cs.meterage18m, rounds18: cs.rounds18m, meterage24: cs.meterage24m, rounds24: cs.rounds24m, byBar: cs.byBar }, { withCount: false, sep: '<br>' }) || '—'}</td>
+                  <td style="text-align:center;"><span class="badge ${c.status !== 'ouvert' ? 'badge-closed' : 'badge-active'}">${c.status !== 'ouvert' ? 'Fermé' : 'Ouvert'}</span></td>
+                </tr>`;
             }).join('')}
           </tbody>
         </table>
-      </div>
-    `;
+      </div>`;
   }).join('')}
 
   <div class="footer">
-    Société Métallurgique d'Imiter • Extraction Fond • Rapport officiel généré automatiquement.
+    HydroMines — sous-traitant SMI Imiter • Registres scellés uniquement • Prévu = Planification (jours écoulés) • Généré par la plateforme le ${escHtml(dateStr)}
   </div>
 </body>
 </html>`;
   };
 
+  // Impression du rapport seul (iframe invisible) : jamais toute la page de l'application.
+  const handlePrintReport = () => printHtml(buildPrintHTML());
+  function printHtml(html: string) {
+    try {
+      const iframe = document.createElement('iframe');
+      iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+      document.body.appendChild(iframe);
+      const d = iframe.contentWindow?.document;
+      if (!d) { document.body.removeChild(iframe); return; }
+      d.open(); d.write(html); d.close();
+      setTimeout(() => {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        setTimeout(() => document.body.removeChild(iframe), 1500);
+      }, 250);
+    } catch (e) {
+      console.error('Print error:', e);
+      showToast("Impossible de lancer l'impression.", 'error');
+    }
+  }
+
   const handleDownloadReportHtml = () => {
     try {
-      const htmlContent = buildPrintHTML();
-      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      const blob = new Blob([buildPrintHTML()], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rapport_chantiers_fond_${selectedMonth === 'all' ? 'global' : selectedMonth}.html`;
+      a.download = `hydromines_avancement_chantiers_${selectedMonth === 'all' ? 'global' : selectedMonth}.html`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast("Fichier HTML/PDF téléchargé avec succès !", "success");
+      showToast('Rapport téléchargé.', 'success');
     } catch (e) {
-      console.error("Download error:", e);
-      showToast("Erreur lors de la génération du fichier.", "error");
+      console.error('Download error:', e);
+      showToast('Erreur lors de la génération du fichier.', 'error');
     }
   };
 
   const handleOpenReportTab = () => {
     try {
-      const htmlContent = buildPrintHTML();
-      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      const blob = new Blob([buildPrintHTML()], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const win = window.open(url, '_blank');
-      if (!win) {
-        // Popups might be blocked by iframe, fallback to trigger print directly
-        window.print();
-      } else {
-        showToast("Rapport ouvert dans un nouvel onglet.", "success");
-      }
+      if (!win) showToast("Le navigateur a bloqué le nouvel onglet : utilisez « Imprimer » ou « Télécharger ».", 'error');
     } catch (e) {
-      console.error("Open tab error:", e);
-      window.print();
+      console.error('Open tab error:', e);
+      handlePrintReport();
     }
   };
 
   const handleCopySummary = async () => {
     try {
-      const periodStr = selectedMonth === 'all' ? 'Historique Global' : formatMonthLabel(selectedMonth);
-      let summaryText = `SMI • SYNTHÈSE EXÉCUTIVE FOND (${periodStr})\n`;
+      const pctOf = (real: number, planned: number) => (planned > 0 ? `${Math.round((real / planned) * 100)} %` : '—');
+      let summaryText = `HYDROMINES — AVANCEMENT DES CHANTIERS (${reportPeriodLabel()})\n`;
       summaryText += `--------------------------------------------------\n`;
-      summaryText += `• Avancement Global Site : ${fmtNum(siteMetrics.totalMeterage)} m / ${fmtNum(siteMetrics.totalPlanned)} m (${siteMetrics.progressPercent}%)\n`;
-      summaryText += `• Volées Réalisées : ${siteMetrics.totalRounds} (${siteMetrics.rounds18m} × 1,8 m | ${siteMetrics.rounds24m} × 2,4 m)\n`;
-      summaryText += `• Taux de Réussite : ${siteMetrics.successRate}% (${siteMetrics.failedRounds} ratées)\n`;
-      summaryText += `• Rendement Moyen : ${formatYieldByBarText({ meterage18: siteMetrics.meterage18m, rounds18: siteMetrics.rounds18m, meterage24: siteMetrics.meterage24m, rounds24: siteMetrics.rounds24m })}\n`;
-      summaryText += `• Consommation ANFO : ${fmtKg(siteMetrics.totalAnfo)} kg (Ratio : ${fmtNum(siteMetrics.anfoPerMeter)} kg/m)\n\n`;
-
-      sectorSummaries.forEach(s => {
-        summaryText += `[${s.label}] : ${fmtNum(s.totalMeterage)} m / ${fmtNum(s.totalPlanned)} m (${s.progressPercent}%) - ${s.totalRounds} volées - ${formatYieldByBarText({ meterage18: s.meterage18m, rounds18: s.rounds18m, meterage24: s.meterage24m, rounds24: s.rounds24m })}\n`;
+      summaryText += `• Métrage réalisé : ${fmtNum(siteMetrics.totalMeterage)} m / ${reportPlannedLabel.toLowerCase()} ${fmtNum(siteMetrics.effectivePlanned)} m (${pctOf(siteMetrics.totalMeterage, siteMetrics.effectivePlanned)})\n`;
+      summaryText += `• Volées réalisées : ${siteMetrics.totalRounds} (${barCountsText(siteMetrics.byBar)})\n`;
+      summaryText += `• Taux de réussite des tirs : ${fmtRate(siteMetrics.successRate)} (${siteMetrics.failedRounds} ratées)\n`;
+      summaryText += `• Rendement moyen : ${formatYieldByBarText({ meterage18: siteMetrics.meterage18m, rounds18: siteMetrics.rounds18m, meterage24: siteMetrics.meterage24m, rounds24: siteMetrics.rounds24m, byBar: siteMetrics.byBar })}\n`;
+      summaryText += `• ANFO : ${fmtKg(siteMetrics.totalAnfo)} kg (${fmtNum(siteMetrics.anfoPerMeter)} kg/m)\n\n`;
+      SECTOR_CONFIG.forEach(cfg => {
+        const sm = sectorSummaries.find(x => x.key === cfg.id);
+        if (!sm || sm.chantiersCount === 0) return;
+        summaryText += `[${cfg.label}] ${fmtNum(sm.totalMeterage)} m / ${fmtNum(sm.effectivePlanned)} m (${pctOf(sm.totalMeterage, sm.effectivePlanned)}) — ${sm.totalRounds} volées — ${formatYieldByBarText({ meterage18: sm.meterage18m, rounds18: sm.rounds18m, meterage24: sm.meterage24m, rounds24: sm.rounds24m, byBar: sm.byBar })}\n`;
       });
-
       await navigator.clipboard.writeText(summaryText);
-      showToast("Synthèse copiée dans le presse-papier !", "success");
+      showToast('Synthèse copiée.', 'success');
     } catch (e) {
-      showToast("Erreur lors de la copie.", "error");
+      showToast('Erreur lors de la copie.', 'error');
     }
-  };
-
-  // Aggregate volées, mining history and failed blasts per chantier directly from the database
-  const getChantierVoleeData = (chantierId: string, plannedTotalMeterage: number) => {
-    const records: VoleeRecord[] = [];
-    let totalAnfo = 0;
-    let totalTovex = 0;
-    let totalAmorces = 0;
-
-    const chantierObj = activeChantiers.find(c => c.id === chantierId);
-    const cName = chantierObj?.name;
-
-    activeProductionDocs.forEach(prodDoc => {
-      const date = prodDoc.date || prodDoc.id?.split('_')?.[1] || '';
-      const postes = prodDoc.postes || {};
-
-      ['poste1', 'poste2', 'poste3'].forEach(postKey => {
-        const postName = postKey === 'poste1' ? 'Poste 1' : postKey === 'poste2' ? 'Poste 2' : 'Poste 3';
-        const minageRows = postes[postKey]?.minage || [];
-
-        minageRows.forEach((row: any, idx: number) => {
-          const reel = row.reel || row;
-          const plan = row.plan || {};
-          const rowChantierId = row.chantierId || reel.chantierId || plan.chantierId;
-
-          const isMatch = rowChantierId === chantierId || (cName && (rowChantierId === cName || row.chantierName === cName || reel.chantierName === cName) && isNameFallbackAllowed(chantierObj, activeChantiers, date, rowChantierId));
-
-          if (isMatch) {
-            // Une volée marquée « ratée » dans Production n'est PAS une volée réalisée : 0 volée, 0 m.
-            // Elle n'entre ni dans le nombre de volées ni dans les moyennes d'avancement (ses détails/causes sont dans « Explications »).
-            const isRatee = reel.volee_ratee === true;
-            const rawMeterage = Number(reel.realMeterage !== undefined ? reel.realMeterage : (row.realMeterage || row.meterage || 0)) || 0;
-            const rMeterage = isRatee ? 0 : rawMeterage;
-            // Une volée n'est « réalisée » que si son métrage réel est > 0 : une ligne planifiée à 0 m n'est pas une volée tirée
-            const rRounds = (isRatee || rawMeterage <= 0) ? 0 : (Number(reel.realRounds !== undefined ? reel.realRounds : (row.realRounds || row.plannedRounds || 1)) || 1);
-            const bType = (reel.barType || row.barType || plan.barType || (rMeterage >= 2.0 ? '2.4m' : '1.8m')) as '1.8m' | '2.4m';
-            
-            const anfoVal = Number(reel.anfo !== undefined ? reel.anfo : (row.anfo || 0)) || 0;
-            const tovexVal = Number(reel.tovex !== undefined ? reel.tovex : (row.tovex || 0)) || 0;
-            const amorcesVal = Number(reel.amorces !== undefined ? reel.amorces : (reel.ammorces !== undefined ? reel.ammorces : (row.amorces || row.ammorces || 0))) || 0;
-
-            const targetAdvance = bType === '2.4m' ? (platformSettings?.advance_24m ?? 2.3) : (platformSettings?.advance_18m ?? 1.7);
-            const plannedMeterageVal = Number(plan.meterage) || (Number(plan.plannedRounds) ? Number(plan.plannedRounds) * targetAdvance : 0);
-
-            totalAnfo += anfoVal;
-            totalTovex += tovexVal;
-            totalAmorces += amorcesVal;
-
-            records.push({
-              id: `${prodDoc.id}_${postKey}_${idx}`,
-              date,
-              shift: postName,
-              barType: bType,
-              realMeterage: rMeterage,
-              realRounds: rRounds,
-              plannedMeterage: plannedMeterageVal,
-              isRatee,
-              minerName: reel.minerName || row.minerName || plan.minerName || 'Mineur Boutefeu',
-              chiefName: reel.chiefName || row.chiefName || plan.chiefName || '',
-              anfo: anfoVal,
-              tovex: tovexVal,
-              amorces: amorcesVal,
-              remarks: reel.remarks || row.remarks || plan.remarks || '',
-              status: isRatee ? 'Ratée' : (reel.status || row.status || 'Conforme')
-            });
-          }
-        });
-      });
-    });
-
-    // Sort chronologically newest first
-    records.sort((a, b) => b.date.localeCompare(a.date));
-
-    // Déblayage (mucking/loading) — flux séparé du minage, mêmes documents production.
-    // Même pattern que ChantierAnalysisPremium.tsx (reel.volumeEstimated / reel.godets).
-    const deblayageRecords: { id: string; date: string; volumeEstimated: number; godets: number }[] = [];
-    activeProductionDocs.forEach(prodDoc => {
-      const date = prodDoc.date || prodDoc.id?.split('_')?.[1] || '';
-      const postes = prodDoc.postes || {};
-      ['poste1', 'poste2', 'poste3'].forEach(postKey => {
-        const deblayageRows = postes[postKey]?.deblayage || [];
-        deblayageRows.forEach((row: any, idx: number) => {
-          const r = row.reel || row || {};
-          const isDebMatch = r.chantierId === chantierId || (cName && (r.chantierId === cName || r.chantierName === cName) && isNameFallbackAllowed(chantierObj, activeChantiers, date, r.chantierId));
-          if (isDebMatch) {
-            deblayageRecords.push({
-              id: `${prodDoc.id}_${postKey}_deb_${idx}`,
-              date,
-              volumeEstimated: Number(r.volumeEstimated || 0),
-              godets: Number(r.godets || 0)
-            });
-          }
-        });
-      });
-    });
-
-    // Linked Failed Blasts from failed_blasts collection
-    const chantierFailedBlasts = activeFailedBlasts.filter(fb => fb.chantierId === chantierId || (cName && (fb.chantierId === cName || (fb as any).chantierName === cName) && isNameFallbackAllowed(chantierObj, activeChantiers, fb.date, fb.chantierId)));
-    const failedRounds = chantierFailedBlasts.length;
-
-    const totalRounds = records.reduce((acc, r) => acc + r.realRounds, 0);
-    const totalTirsCount = totalRounds + failedRounds;
-    const successRate = totalTirsCount > 0 ? Math.round((totalRounds / totalTirsCount) * 100) : 100;
-
-    const records18m = records.filter(r => r.barType === '1.8m');
-    const records24m = records.filter(r => r.barType === '2.4m');
-
-    const rounds18m = records18m.reduce((acc, r) => acc + r.realRounds, 0);
-    const rounds24m = records24m.reduce((acc, r) => acc + r.realRounds, 0);
-
-    const meterage18m = records18m.reduce((acc, r) => acc + r.realMeterage, 0);
-    const meterage24m = records24m.reduce((acc, r) => acc + r.realMeterage, 0);
-    const recordedTotalMeterage = meterage18m + meterage24m;
-
-    // Le métrage réalisé est toujours calculé depuis les volées enregistrées, jamais depuis un champ saisi à la main
-    const effectiveMeterage = recordedTotalMeterage;
-
-    // Estimation des volées restantes : on s'appuie sur la moyenne de la barre dominante (celle qui a le plus de volées).
-    // Les barres 1.8m et 2.4m ne sont JAMAIS mélangées dans une moyenne.
-    const dominant = dominantBar(rounds18m, rounds24m);
-    const dominantAvg = dominant === '2.4m' ? avgPerRound(meterage24m, rounds24m) : avgPerRound(meterage18m, rounds18m);
-    const advanceRateForEstimation = dominantAvg !== null && dominantAvg > 0
-      ? dominantAvg
-      : (dominant === '2.4m' ? (platformSettings?.advance_24m ?? 2.3) : (platformSettings?.advance_18m ?? 1.7));
-
-    const remainingMeterage = Math.max(0, plannedTotalMeterage - effectiveMeterage);
-    const estimatedRoundsLeft = Math.ceil(remainingMeterage / advanceRateForEstimation);
-
-    // Durations and Active Days Calculation
-    const uniqueDates = Array.from(new Set(records.map(r => r.date).filter(Boolean)));
-    const activeShootingDays = uniqueDates.length;
-    const firstBlastDate = records.length > 0 ? records[records.length - 1].date : '';
-    const lastBlastDate = records.length > 0 ? records[0].date : '';
-
-    let calendarDaysActive = 0;
-    if (firstBlastDate) {
-      const startMs = new Date(firstBlastDate).getTime();
-      const endMs = lastBlastDate ? new Date(lastBlastDate).getTime() : serverNow();
-      calendarDaysActive = Math.max(1, Math.round((endMs - startMs) / (1000 * 60 * 60 * 24)) + 1);
-    }
-
-    const dailyAdvance = activeShootingDays > 0 ? (effectiveMeterage / activeShootingDays) : 0;
-    const estimatedDaysLeft = dailyAdvance > 0 
-      ? Math.ceil(remainingMeterage / dailyAdvance) 
-      : Math.ceil(remainingMeterage / 1.7);
-
-    // Estimated completion date (if in progress)
-    let estimatedCompletionDate = '';
-    if (remainingMeterage > 0 && estimatedDaysLeft > 0) {
-      const targetDate = new Date(serverNow());
-      targetDate.setDate(targetDate.getDate() + estimatedDaysLeft);
-      estimatedCompletionDate = targetDate.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-    }
-
-    return {
-      records,
-      deblayageRecords,
-      failedBlasts: chantierFailedBlasts,
-      stats: {
-        totalRounds,
-        rounds18m,
-        rounds24m,
-        meterage18m,
-        meterage24m,
-        totalMeterage: effectiveMeterage,
-        totalAnfo,
-        totalTovex,
-        totalAmorces,
-        estimatedRoundsLeft,
-        failedRounds,
-        totalTirsCount,
-        successRate,
-        firstBlastDate,
-        lastBlastDate,
-        activeShootingDays,
-        calendarDaysActive,
-        dailyAdvance,
-        estimatedDaysLeft,
-        estimatedCompletionDate
-      }
-    };
   };
 
   // Mois (Règle B) auquel appartient une date 'YYYY-MM-DD' : une date de fin de mois calendaire peut
@@ -839,76 +818,198 @@ export const Chantiers: React.FC = () => {
     return `${prevYear}-${prevMonthNum}`;
   }, [selectedMonth]);
 
-  // Specific monthly stats helper for a given chantier and selected month
-  const getChantierMonthBreakdown = (chantierId: string, monthKey: string) => {
-    const fullData = getChantierVoleeData(chantierId, 100);
-    
-    // Filter records by month if monthKey !== 'all'
-    const currentRecords = monthKey === 'all' 
-      ? fullData.records 
-      : fullData.records.filter(r => isDateInMonthPeriod(r.date, monthKey, closuresMap));
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  // DONNÉES PAR CHANTIER — un SEUL passage sur les registres scellés, puis mise en cache.
+  // Avant, chaque cellule, chaque tri et chaque carte relisait tout le registre : la page ralentissait
+  // à mesure que l'historique grandissait. Les règles de lecture d'une ligne sont celles de toute la
+  // plateforme (rowReal / findChantierForRow) : mêmes chiffres que le Cockpit et l'Analyse.
+  // ─────────────────────────────────────────────────────────────────────────────────────────────
+  type DeblayageRecord = { id: string; date: string; volumeEstimated: number; godets: number };
+  type ChantierRaw = { records: VoleeRecord[]; deblayageRecords: DeblayageRecord[]; failedBlasts: FailedBlast[]; nameMatchedRows: number };
 
-    const currentFailed = monthKey === 'all'
-      ? fullData.failedBlasts
-      : fullData.failedBlasts.filter(fb => isDateInMonthPeriod(fb.date, monthKey, closuresMap));
+  const rawByChantier = useMemo(() => {
+    const map = new Map<string, ChantierRaw>();
+    activeChantiers.forEach(c => map.set(c.id, { records: [], deblayageRecords: [], failedBlasts: [], nameMatchedRows: 0 }));
 
-    const rounds18m = currentRecords.filter(r => r.barType === '1.8m').reduce((acc, r) => acc + r.realRounds, 0);
-    const rounds24m = currentRecords.filter(r => r.barType === '2.4m').reduce((acc, r) => acc + r.realRounds, 0);
-    const totalRounds = rounds18m + rounds24m;
-    const totalMeterage = currentRecords.reduce((acc, r) => acc + r.realMeterage, 0);
+    activeProductionDocs.forEach(prodDoc => {
+      const date: string = prodDoc.date || prodDoc.id?.split('_')?.[1] || '';
+      const postes = prodDoc.postes || {};
+      POSTE_KEYS.forEach(postKey => {
+        const shift = POSTE_LABELS[postKey];
+        (postes[postKey]?.minage || []).forEach((row: any, idx: number) => {
+          const r = rowReal(row);
+          const c = findChantierForRow(activeChantiers, r.chantierId, r.chantierNames, date);
+          if (!c) return;
+          const bucket = map.get(c.id)!;
+          if (r.chantierId !== c.id) bucket.nameMatchedRows++;
+          const reel = r.reel;
+          const amorces = Number(reel.amorces ?? reel.ammorces ?? row.amorces ?? row.ammorces ?? 0) || 0;
+          bucket.records.push({
+            id: `${prodDoc.id}_${postKey}_${idx}`,
+            date,
+            shift,
+            barType: r.bar,
+            advanceType: advanceTypeOfRow(row),
+            realMeterage: r.meters,
+            realRounds: r.rounds,
+            isRatee: r.isRatee,
+            // Noms tels que saisis dans le registre — jamais de nom inventé quand le champ est vide
+            minerName: reel.minerName || row.minerName || '',
+            minerMatricule: String(reel.minerMatricule || row.minerMatricule || ''),
+            assistantName: reel.assistantName || row.assistantName || '',
+            chiefName: reel.chiefName || row.chiefName || '',
+            anfo: r.anfo,
+            tovex: r.tovex,
+            amorces,
+            remarks: reel.remarks || row.remarks || ''
+          });
+        });
+        // Déblayage : même rattachement que le minage (identifiant de la ligne, du réel ou du plan, puis nom)
+        (postes[postKey]?.deblayage || []).forEach((row: any, idx: number) => {
+          const d = row.reel || row || {};
+          const plan = row.plan || {};
+          const c = findChantierForRow(activeChantiers, row.chantierId || d.chantierId || plan.chantierId, [row.chantierName, d.chantierName], date);
+          if (!c) return;
+          map.get(c.id)!.deblayageRecords.push({
+            id: `${prodDoc.id}_${postKey}_deb_${idx}`,
+            date,
+            volumeEstimated: Number(d.volumeEstimated || 0) || 0,
+            godets: Number(d.godets || 0) || 0
+          });
+        });
+      });
+    });
+
+    activeFailedBlasts.forEach(fb => {
+      const c = findChantierForRow(activeChantiers, fb.chantierId, [fb.chantierName], fb.date);
+      if (c) map.get(c.id)!.failedBlasts.push(fb);
+    });
+
+    map.forEach(b => b.records.sort((a, b2) => b2.date.localeCompare(a.date) || b2.shift.localeCompare(a.shift)));
+    return map;
+  }, [activeChantiers, activeProductionDocs, activeFailedBlasts]);
+
+  // Métrage PRÉVU par chantier et par mois — lu dans la Planification (comme le Cockpit), jamais réparti
+  // au prorata. Un jour compte s'il est scellé ou déjà passé : un planning à venir n'est pas un retard.
+  const plannedIndex = useMemo(() => {
+    const out = new Map<string, number>();
+    const siteByMonth = new Map<string, number>();
+    const siteByDate = new Map<string, number>();
+    const today = serverTodayStr();
+    const sealedDates = new Set(activeProductionDocs.map(d => String(d.date || d.id?.split('_')?.[1] || '').substring(0, 10)));
+    allPlanningSheets.forEach(sheet => {
+      if (!sheet?.id) return;
+      const prodDate = productionDateForPlanningId(sheet.id);
+      if (!sealedDates.has(prodDate) && prodDate >= today) return;
+      const mk = monthKeyOfDate(prodDate);
+      POSTE_KEYS.forEach(pk => {
+        (sheet.postes?.[pk]?.minage || []).forEach((row: any) => {
+          const p = row.plan || row;
+          const c = findChantierForRow(activeChantiers, p.chantierId, [p.chantierName], prodDate);
+          if (!c) return;
+          const m = plannedMeterageOf(p, platformSettings);
+          if (m <= 0) return;
+          const key = `${c.id}|${mk}`;
+          out.set(key, (out.get(key) || 0) + m);
+          siteByMonth.set(mk, (siteByMonth.get(mk) || 0) + m);
+          siteByDate.set(prodDate, (siteByDate.get(prodDate) || 0) + m);
+        });
+      });
+    });
+    return { byChantierMonth: out, site: { byMonth: siteByMonth, byDate: siteByDate } };
+    // monthKeyOfDate dépend de closuresMap
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allPlanningSheets, activeProductionDocs, activeChantiers, platformSettings, closuresMap]);
+
+  const plannedByChantierMonth = plannedIndex.byChantierMonth;
+  const plannedSite = plannedIndex.site;
+
+  // Caches recréés dès qu'une donnée change : chaque chantier n'est calculé qu'une fois par affichage.
+  const voleeCache = useMemo(() => new Map<string, ReturnType<typeof computeVoleeData>>(), [rawByChantier, platformSettings]);
+  const breakdownCache = useMemo(() => new Map<string, ReturnType<typeof computeMonthBreakdown>>(), [rawByChantier, plannedByChantierMonth, closuresMap, activeChantiers]);
+
+  function computeVoleeData(chantierId: string, plannedTotalMeterage: number) {
+    const raw = rawByChantier.get(chantierId) || { records: [] as VoleeRecord[], deblayageRecords: [] as DeblayageRecord[], failedBlasts: [] as FailedBlast[], nameMatchedRows: 0 };
+    const { records, deblayageRecords } = raw;
+    const chantierFailedBlasts = raw.failedBlasts;
+    const agg = aggregateRecords(records);
+    const { totalAnfo, totalTovex, totalAmorces, rounds18m, rounds24m, meterage18m, meterage24m, byBar, byType, totalRounds } = agg;
+    const failedRounds = chantierFailedBlasts.length;
+    const totalTirsCount = totalRounds + failedRounds;
+    // Aucun tir = pas de taux (jamais « 100 % » inventé)
+    const successRate: number | null = totalTirsCount > 0 ? Math.round((totalRounds / totalTirsCount) * 100) : null;
+    const effectiveMeterage = agg.totalMeterage;
+
+    // Volées restantes : moyenne RÉELLE de la barre dominante (barres jamais mélangées).
+    // Sans volée réalisée, pas d'estimation (pas d'avance théorique supposée).
+    const dominantAvg = dominantAvgOf(byBar);
+    const planned = Number(plannedTotalMeterage) || 0;
+    const remainingMeterage = Math.max(0, planned - effectiveMeterage);
+    const estimatedRoundsLeft: number | null = dominantAvg !== null && dominantAvg > 0 ? Math.ceil(remainingMeterage / dominantAvg) : null;
+
+    const uniqueDates = new Set(records.filter(r => r.realRounds > 0).map(r => r.date));
+    return {
+      records,
+      deblayageRecords,
+      failedBlasts: chantierFailedBlasts,
+      nameMatchedRows: raw.nameMatchedRows,
+      stats: {
+        totalRounds,
+        rounds18m,
+        rounds24m,
+        meterage18m,
+        meterage24m,
+        byBar,
+        byType,
+        totalMeterage: effectiveMeterage,
+        totalAnfo,
+        totalTovex,
+        totalAmorces,
+        estimatedRoundsLeft,
+        failedRounds,
+        totalTirsCount,
+        successRate,
+        activeShootingDays: uniqueDates.size
+      }
+    };
+  }
+
+  const getChantierVoleeData = (chantierId: string, plannedTotalMeterage: number) => {
+    const key = `${chantierId}|${Number(plannedTotalMeterage) || 0}`;
+    let v = voleeCache.get(key);
+    if (!v) { v = computeVoleeData(chantierId, plannedTotalMeterage); voleeCache.set(key, v); }
+    return v;
+  };
+
+  function computeMonthBreakdown(chantierId: string, monthKey: string) {
+    const chantierObj = activeChantiers.find(c => c.id === chantierId);
+    const fullData = getChantierVoleeData(chantierId, Number(chantierObj?.plannedTotalMeterage) || 0);
+    const inPeriod = (date: string) => monthKey === 'all' || isDateInMonthPeriod(date, monthKey, closuresMap);
+    const currentRecords = monthKey === 'all' ? fullData.records : fullData.records.filter(r => inPeriod(r.date));
+    const currentFailed = monthKey === 'all' ? fullData.failedBlasts : fullData.failedBlasts.filter(fb => inPeriod(fb.date));
+
+    const agg = aggregateRecords(currentRecords);
+    const { rounds18m, rounds24m, meterage18m, meterage24m, totalAnfo, totalTovex, totalAmorces, totalRounds, totalMeterage, byBar, byType } = agg;
     const failedRounds = currentFailed.length;
     const totalTirs = totalRounds + failedRounds;
-    const successRate = totalTirs > 0 ? Math.round((totalRounds / totalTirs) * 100) : 100;
-    // Métrage par type de barre : les moyennes se calculent TOUJOURS par barre (1.8m et 2.4m jamais mélangés)
-    const meterage18m = currentRecords.filter(r => r.barType === '1.8m').reduce((acc, r) => acc + r.realMeterage, 0);
-    const meterage24m = currentRecords.filter(r => r.barType === '2.4m').reduce((acc, r) => acc + r.realMeterage, 0);
+    const successRate: number | null = totalTirs > 0 ? Math.round((totalRounds / totalTirs) * 100) : null;
 
-    // Explosives totals
-    const totalAnfo = currentRecords.reduce((acc, r) => acc + (r.anfo || 0), 0);
-    const totalTovex = currentRecords.reduce((acc, r) => acc + (r.tovex || 0), 0);
-    const totalAmorces = currentRecords.reduce((acc, r) => acc + (r.amorces || 0), 0);
+    // Prévu de la période : objectif du chantier en vue globale ; planning du mois en vue mensuelle.
+    const plannedMeterage = monthKey === 'all'
+      ? (Number(chantierObj?.plannedTotalMeterage) || 0)
+      : (plannedByChantierMonth.get(`${chantierId}|${monthKey}`) || 0);
 
-    // Métrage planifié pour la période (comparaison intelligente Réalisé vs Planifié)
-    const chantierObj = activeChantiers.find(c => c.id === chantierId);
-    let plannedMeterage = 0;
-    if (monthKey === 'all') {
-      plannedMeterage = (chantierObj && Number(chantierObj.plannedTotalMeterage) > 0)
-        ? Number(chantierObj.plannedTotalMeterage)
-        : currentRecords.reduce((acc, r) => acc + (r.plannedMeterage || 0), 0);
-    } else {
-      // 1. Somme directe des objectifs journaliers de production sur ce mois
-      const sumDailyPlan = currentRecords.reduce((acc, r) => acc + (r.plannedMeterage || 0), 0);
-      if (sumDailyPlan > 0) {
-        plannedMeterage = sumDailyPlan;
-      } else if (chantierObj?.monthlyTargets?.[monthKey] !== undefined) {
-        // 2. Objectif mensuel explicite configuré
-        plannedMeterage = chantierObj.monthlyTargets[monthKey];
-      } else if (chantierObj && Number(chantierObj.plannedTotalMeterage) > 0 && currentRecords.length > 0) {
-        // 3. Fallback prorata intelligent basé sur la durée prévisionnelle ou mois actifs
-        if (chantierObj.durationMonths && chantierObj.durationMonths > 0) {
-          plannedMeterage = Number((chantierObj.plannedTotalMeterage / chantierObj.durationMonths).toFixed(1));
-        } else {
-          const distinctMonths = new Set(fullData.records.map(r => monthKeyOfDate(r.date))).size;
-          plannedMeterage = distinctMonths > 0 
-            ? Number((chantierObj.plannedTotalMeterage / distinctMonths).toFixed(1))
-            : chantierObj.plannedTotalMeterage;
-        }
-      } else {
-        plannedMeterage = 0;
-      }
-    }
-
-    // Déblayage — volume en m³ (unité standard de la plateforme, voir EspaceDT.tsx/Analytics.tsx), godets en secondaire
-    const currentDeblayage = monthKey === 'all'
-      ? fullData.deblayageRecords
-      : fullData.deblayageRecords.filter(d => isDateInMonthPeriod(d.date, monthKey, closuresMap));
+    const currentDeblayage = monthKey === 'all' ? fullData.deblayageRecords : fullData.deblayageRecords.filter(d => inPeriod(d.date));
     const totalVolume = currentDeblayage.reduce((acc, d) => acc + d.volumeEstimated, 0);
     const totalGodets = currentDeblayage.reduce((acc, d) => acc + d.godets, 0);
 
     return {
       records: currentRecords,
       failedBlasts: currentFailed,
-      totalMeterage: Number(totalMeterage.toFixed(1)),
+      byBar,
+      byType,
+      // Pas d'arrondi ici (seulement à l'affichage) : la somme des chantiers doit égaler exactement le total du site.
+      totalMeterage: round6(totalMeterage),
       plannedMeterage: Number(plannedMeterage.toFixed(1)),
       totalRounds,
       rounds18m,
@@ -919,17 +1020,100 @@ export const Chantiers: React.FC = () => {
       meterage18m: Number(meterage18m.toFixed(2)),
       meterage24m: Number(meterage24m.toFixed(2)),
       totalAnfo: Number(totalAnfo.toFixed(1)),
-      totalTovex,
+      totalTovex: Number(totalTovex.toFixed(2)),
       totalAmorces,
       totalVolume: Number(totalVolume.toFixed(1)),
       totalGodets
     };
+  }
+
+  const getChantierMonthBreakdown = (chantierId: string, monthKey: string) => {
+    const key = `${chantierId}|${monthKey}`;
+    let v = breakdownCache.get(key);
+    if (!v) { v = computeMonthBreakdown(chantierId, monthKey); breakdownCache.set(key, v); }
+    return v;
+  };
+
+  // ─── Lectures avancées par chantier (ruban, fin estimée, objectif atteint, alertes) ───
+  // Date de référence = dernier registre scellé (≤ aujourd'hui) : un registre pas encore scellé ne crée pas de faux arrêt.
+  const refDate = useMemo(() => {
+    const today = serverTodayStr();
+    let last = '';
+    activeProductionDocs.forEach(d => {
+      const dt = String(d.date || d.id?.split('_')?.[1] || '').substring(0, 10);
+      if (dt && dt <= today && dt > last) last = dt;
+    });
+    return last || today;
+  }, [activeProductionDocs]);
+  const alertSettings = useMemo(() => readAlertSettings(platformSettings), [platformSettings]);
+
+  const insightsByChantier = useMemo(() => {
+    const map = new Map<string, {
+      ribbon: RibbonData;
+      finish: FinishEstimate;
+      reachedOn: string | null;
+      alerts: ChantierAlert[];
+      failedDates: string[];
+    }>();
+    activeChantiers.forEach(c => {
+      const raw = rawByChantier.get(c.id);
+      const records = raw?.records || [];
+      const failedDates = (raw?.failedBlasts || []).map(f => String(f.date || '').substring(0, 10)).filter(Boolean);
+      const objective = Number(c.plannedTotalMeterage) || 0;
+      map.set(c.id, {
+        ribbon: buildRibbon(records, failedDates, objective, alertSettings.inactiveDays),
+        finish: c.status === 'ouvert'
+          ? estimateFinish(records, objective, refDate, { startDate: chantierStartDate(c), durationMonths: Number(c.durationMonths) || 0 })
+          : { status: 'done' as const },
+        reachedOn: objectiveReachedDate(records, objective),
+        alerts: c.status === 'ouvert' ? chantierAlerts(records, failedDates, refDate, chantierStartDate(c), alertSettings) : [],
+        failedDates
+      });
+    });
+    return map;
+  }, [activeChantiers, rawByChantier, refDate, alertSettings]);
+
+  // 6 derniers mois CLÔTURÉS (le mois en cours est exclu : il n'est pas fini)
+  const lastClosedMonths = useMemo(() => {
+    const cur = monthKeyOfDate(serverTodayStr());
+    const out: string[] = [];
+    let mk = previousMonthKey(cur);
+    for (let i = 0; i < 6; i++) { out.unshift(mk); mk = previousMonthKey(mk); }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [closuresMap]);
+  const monthShortLabel = (mk: string) => {
+    const l = new Date(Date.UTC(Number(mk.substring(0, 4)), Number(mk.substring(5, 7)) - 1, 1, 12)).toLocaleDateString('fr-FR', { month: 'short', year: '2-digit', timeZone: 'UTC' });
+    return l.charAt(0).toUpperCase() + l.slice(1);
+  };
+  const monthlyByChantier = useMemo(() => {
+    const map = new Map<string, MonthPoint[]>();
+    activeChantiers.forEach(c => map.set(c.id, monthlySeries(rawByChantier.get(c.id)?.records || [], lastClosedMonths, monthKeyOfDate)));
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChantiers, rawByChantier, lastClosedMonths, closuresMap]);
+
+  const watchList = useMemo(() => activeChantiers
+    .filter(c => c.status === 'ouvert')
+    .flatMap(c => (insightsByChantier.get(c.id)?.alerts || []).map(a => ({ c, a }))),
+  [activeChantiers, insightsByChantier]);
+
+  const alertText = (a: ChantierAlert): string => {
+    if (a.kind === 'inactive') {
+      return a.lastDate
+        ? `sans volée depuis ${a.days} jour${a.days > 1 ? 's' : ''} (dernière le ${fmtDayFr(a.lastDate)})`
+        : `aucune volée depuis l'ouverture (${a.days} jour${a.days > 1 ? 's' : ''})`;
+    }
+    if (a.kind === 'failed') return `${a.count} volées ratées en ${a.windowDays} jours`;
+    return `rendement ${barLabelOf(a.bar)} en baisse 3 semaines de suite : ${a.weeks.map(w => toFixedFr(w.avg, 2)).join(' → ')} m/volée`;
   };
 
   // Classification forage/minage : la règle vit dans src/lib/yieldClassification.ts (source unique pour toute la plateforme).
   // Ici on garde seulement l'adaptation vers les 3 couleurs utilisées par cette page (vert / orange / rouge).
-  const classifyVolee = (realMeterage: number, barType: '1.8m' | '2.4m'): 'green' | 'orange' | 'red' => {
-    const level = classifyYield(realMeterage, barType);
+  // Barre sans seuil (cheminée sans seuil réglé) ou inconnue : pas de classement (null), jamais une couleur inventée.
+  const classifyVolee = (realMeterage: number, barType: BarType | null): 'green' | 'orange' | 'red' | null => {
+    const level = barType ? classifyYieldOrNull(realMeterage, barType) : null;
+    if (!level) return null;
     return level === 'performant' ? 'green' : level === 'faible' ? 'red' : 'orange';
   };
 
@@ -941,71 +1125,53 @@ export const Chantiers: React.FC = () => {
 
   // Série pour la future courbe annuelle/journalière : un seul passage sur activeProductionDocs,
   // restreint aux chantiers du site actif (garde anti-fuite inter-site).
-  const buildMeterageSeries = (granularity: 'month' | 'day', periodKey: string) => {
-    const validChantierIds = new Set(activeChantiers.map(c => c.id));
-    const buckets: Record<string, { meterage: number; rounds: number; planned: number; m18: number; r18: number; m24: number; r24: number }> = {};
-
-    activeProductionDocs.forEach(prodDoc => {
-      const date: string = prodDoc.date || prodDoc.id?.split('_')?.[1] || '';
-      if (!date) return;
-      // Règle B : en mode annuel, la date est rangée dans son mois de clôture ; en mode mensuel, on garde les dates de la période du mois.
-      const bucketKey = granularity === 'month' ? monthKeyOfDate(date) : date.substring(0, 10);
-      if (granularity === 'month' ? !bucketKey.startsWith(periodKey) : !isDateInMonthPeriod(date, periodKey, closuresMap)) return;
-
-      const postes = prodDoc.postes || {};
-      ['poste1', 'poste2', 'poste3'].forEach(postKey => {
-        const minageRows = postes[postKey]?.minage || [];
-        minageRows.forEach((row: any) => {
-          const reel = row.reel || row;
-          const plan = row.plan || {};
-          const rowChantierId = row.chantierId || reel.chantierId || plan.chantierId;
-          if (!validChantierIds.has(rowChantierId)) return;
-
-          // Volée marquée « ratée » dans Production : 0 volée, 0 m (mais son métrage planifié reste dans la courbe)
-          const isRatee = reel.volee_ratee === true;
-          const rawMeterage = Number(reel.realMeterage !== undefined ? reel.realMeterage : (row.realMeterage || row.meterage || 0)) || 0;
-          const rMeterage = isRatee ? 0 : rawMeterage;
-          const rRounds = (isRatee || rawMeterage <= 0) ? 0 : (Number(reel.realRounds !== undefined ? reel.realRounds : (row.realRounds || row.plannedRounds || 1)) || 1);
-          const bType = (reel.barType || row.barType || plan.barType || (rMeterage >= 2.0 ? '2.4m' : '1.8m')) as '1.8m' | '2.4m';
-          const targetAdvance = bType === '2.4m' ? (platformSettings?.advance_24m ?? 2.3) : (platformSettings?.advance_18m ?? 1.7);
-          const plannedVal = Number(plan.meterage) || (Number(plan.plannedRounds) ? Number(plan.plannedRounds) * targetAdvance : 0);
-
-          if (!buckets[bucketKey]) buckets[bucketKey] = { meterage: 0, rounds: 0, planned: 0, m18: 0, r18: 0, m24: 0, r24: 0 };
-          buckets[bucketKey].meterage += rMeterage;
-          buckets[bucketKey].rounds += rRounds;
-          buckets[bucketKey].planned += plannedVal;
-          if (bType === '2.4m') {
-            buckets[bucketKey].m24 += rMeterage;
-            buckets[bucketKey].r24 += rRounds;
-          } else {
-            buckets[bucketKey].m18 += rMeterage;
-            buckets[bucketKey].r18 += rRounds;
-          }
-        });
+  const buildMeterageSeries = (granularity: 'month' | 'day', periodKey: string): MeterageSeriesPoint[] => {
+    // Même source que le reste de la page (rawByChantier) : identifiant, puis nom pour les anciennes lignes.
+    type Bucket = { meterage: number; rounds: number; m18: number; r18: number; m24: number; r24: number };
+    const buckets: Record<string, Bucket> = {};
+    rawByChantier.forEach(raw => {
+      raw.records.forEach(r => {
+        const bucketKey = granularity === 'month' ? monthKeyOfDate(r.date) : r.date.substring(0, 10);
+        if (granularity === 'month' ? !bucketKey.startsWith(periodKey) : !isDateInMonthPeriod(r.date, periodKey, closuresMap)) return;
+        const b = (buckets[bucketKey] ||= { meterage: 0, rounds: 0, m18: 0, r18: 0, m24: 0, r24: 0 });
+        b.meterage += r.realMeterage;
+        b.rounds += r.realRounds;
+        if (countsInYieldAverage(r.realMeterage, r.realRounds, r.isRatee)) {
+          if (r.barType === '2.4m') { b.m24 += r.realMeterage; b.r24 += r.realRounds; }
+          else if (r.barType === '1.8m') { b.m18 += r.realMeterage; b.r18 += r.realRounds; }
+        }
       });
     });
+
+    // Un point à venir n'a pas de valeur (null) : la courbe s'arrête à aujourd'hui au lieu de tomber à 0.
+    const today = serverTodayStr();
+    const currentMonth = monthKeyOfDate(today);
+    const point = (key: string, label: string, isFuture: boolean, planned: number): MeterageSeriesPoint => {
+      const b = buckets[key] || { meterage: 0, rounds: 0, m18: 0, r18: 0, m24: 0, r24: 0 };
+      return {
+        key,
+        label,
+        meterage: isFuture ? null : Number(b.meterage.toFixed(1)),
+        rounds: b.rounds,
+        planned: Number(planned.toFixed(1)),
+        meterage18: Number(b.m18.toFixed(2)),
+        rounds18: b.r18,
+        meterage24: Number(b.m24.toFixed(2)),
+        rounds24: b.r24
+      };
+    };
 
     if (granularity === 'month') {
       return Array.from({ length: 12 }, (_, i) => {
         const key = `${periodKey}-${String(i + 1).padStart(2, '0')}`;
-        const b = buckets[key] || { meterage: 0, rounds: 0, planned: 0, m18: 0, r18: 0, m24: 0, r24: 0 };
-        const label = new Date(Number(periodKey), i, 1).toLocaleDateString('fr-FR', { month: 'short' });
-        return {
-          key,
-          label: label.charAt(0).toUpperCase() + label.slice(1),
-          meterage: Number(b.meterage.toFixed(1)),
-          rounds: b.rounds,
-          planned: Number(b.planned.toFixed(1)),
-          meterage18: Number(b.m18.toFixed(2)),
-          rounds18: b.r18,
-          meterage24: Number(b.m24.toFixed(2)),
-          rounds24: b.r24
-        };
+        const label = new Date(Date.UTC(Number(periodKey), i, 1, 12)).toLocaleDateString('fr-FR', { month: 'short', timeZone: 'UTC' });
+        // Le mois en cours (non clôturé) est marqué d'un astérisque : sa baisse n'est pas un recul, il n'est pas fini
+        const nice = label.charAt(0).toUpperCase() + label.slice(1);
+        return point(key, key === currentMonth ? `${nice}*` : nice, key > currentMonth, plannedSite.byMonth.get(key) || 0);
       });
     }
 
-    // Mode mensuel : TOUS les jours de la PÉRIODE du mois (Règle B : de la clôture précédente à la veille de la clôture)
-    // sont affichés, y compris ceux sans production (0 m) — l'axe du bas est stable et lisible.
+    // Mode mensuel : TOUS les jours de la PÉRIODE du mois (Règle B : de la clôture précédente à la veille de la clôture).
     const period = getMonthPeriod(periodKey, closuresMap);
     const days: string[] = [];
     {
@@ -1016,33 +1182,20 @@ export const Chantiers: React.FC = () => {
         cur.setUTCDate(cur.getUTCDate() + 1);
       }
     }
-    return days.map(key => {
-      const b = buckets[key] || { meterage: 0, rounds: 0, planned: 0, m18: 0, r18: 0, m24: 0, r24: 0 };
-      return {
-        key,
-        label: key.substring(8, 10),
-        meterage: Number(b.meterage.toFixed(1)),
-        rounds: b.rounds,
-        planned: Number(b.planned.toFixed(1)),
-        meterage18: Number(b.m18.toFixed(2)),
-        rounds18: b.r18,
-        meterage24: Number(b.m24.toFixed(2)),
-        rounds24: b.r24
-      };
-    });
+    return days.map(key => point(key, key.substring(8, 10), key > today, plannedSite.byDate.get(key) || 0));
   };
 
   // Années disponibles pour la future navigation de la courbe (dérivées des vrais mois avec données)
   const availableYears = useMemo(() => {
     const years = new Set<string>();
     availableMonths.forEach(m => years.add(m.substring(0, 4)));
-    years.add(new Date().getFullYear().toString());
+    years.add(serverTodayStr().substring(0, 4));
     return Array.from(years).sort((a, b) => b.localeCompare(a));
   }, [availableMonths]);
 
   // Operational health indicator helper for chantiers
   const getChantierHealth = (c: Chantier, stats: any) => {
-    if (c.status === 'fermé') {
+    if (c.status !== 'ouvert') {
       return {
         level: 'closed' as const,
         label: 'Clôturé',
@@ -1056,7 +1209,7 @@ export const Chantiers: React.FC = () => {
     if (progress >= 100) {
       return {
         level: 'completed' as const,
-        label: 'Achevé 100%',
+        label: 'Objectif atteint',
         badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-300',
         dotColor: 'bg-emerald-500'
       };
@@ -1064,9 +1217,17 @@ export const Chantiers: React.FC = () => {
     if (stats.failedRounds > 0) {
       return {
         level: 'critical' as const,
-        label: `${stats.failedRounds} Tir${stats.failedRounds > 1 ? 's' : ''} Raté${stats.failedRounds > 1 ? 's' : ''}`,
+        label: `${stats.failedRounds} volée${stats.failedRounds > 1 ? 's' : ''} ratée${stats.failedRounds > 1 ? 's' : ''}`,
         badgeClass: 'bg-rose-50 text-rose-700 border-rose-300',
-        dotColor: 'bg-rose-500 animate-pulse'
+        dotColor: 'bg-rose-500'
+      };
+    }
+    if (!stats.totalRounds) {
+      return {
+        level: 'idle' as const,
+        label: 'Aucune volée',
+        badgeClass: 'bg-slate-50 text-slate-500 border-slate-200',
+        dotColor: 'bg-slate-300'
       };
     }
     const healthAvg18 = avgPerRound(stats.meterage18m || 0, stats.rounds18m || 0);
@@ -1077,14 +1238,14 @@ export const Chantiers: React.FC = () => {
     if (isSlowCadence) {
       return {
         level: 'warning' as const,
-        label: 'Cadence Lente',
+        label: 'Cadence lente',
         badgeClass: 'bg-amber-50 text-amber-700 border-amber-300',
         dotColor: 'bg-amber-500'
       };
     }
     return {
       level: 'optimal' as const,
-      label: 'Rythme Optimal',
+      label: 'Cadence normale',
       badgeClass: 'bg-sky-50 text-sky-700 border-sky-300',
       dotColor: 'bg-sky-500'
     };
@@ -1092,11 +1253,8 @@ export const Chantiers: React.FC = () => {
 
   // Global Sector Leaderboards and Summaries for the selected period
   const sectorSummaries = useMemo(() => {
-    const sectors = [
-      { key: 'imiter_est', label: 'Imiter Est & Bure', color: '#00BFFF', filter: (c: Chantier) => SECTOR_CONFIG.find(sc => sc.id === 'imiter_est')!.matches(c.sector) },
-      { key: 'imiter_2', label: 'Imiter 2', color: '#F59E0B', filter: (c: Chantier) => SECTOR_CONFIG.find(sc => sc.id === 'imiter_2')!.matches(c.sector) },
-      { key: 'imiter_1', label: 'Imiter 1', color: '#4B5563', filter: (c: Chantier) => SECTOR_CONFIG.find(sc => sc.id === 'imiter_1')!.matches(c.sector) }
-    ];
+    // Mêmes secteurs, mêmes libellés et mêmes couleurs que le tableau et le donut (SECTOR_CONFIG)
+    const sectors = SECTOR_CONFIG.map(cfg => ({ key: cfg.id, label: cfg.label, color: cfg.color, filter: (c: Chantier) => cfg.matches(c.sector) }));
 
     const results = sectors.map(sec => {
       const secChantiers = activeChantiers.filter(sec.filter);
@@ -1108,6 +1266,8 @@ export const Chantiers: React.FC = () => {
       let rounds24m = 0;
       let meterage18m = 0;
       let meterage24m = 0;
+      const byBar: BarTotalsMap = {};
+      const byType: TypeTotals = {};
       let failedRounds = 0;
       let prevMonthMeterage = 0;
       let totalAnfo = 0;
@@ -1125,6 +1285,8 @@ export const Chantiers: React.FC = () => {
         rounds24m += currentStats.rounds24m;
         meterage18m += currentStats.meterage18m;
         meterage24m += currentStats.meterage24m;
+        mergeBarsInto(byBar, currentStats.byBar);
+        mergeTypesInto(byType, currentStats.byType);
         failedRounds += currentStats.failedRounds;
         totalAnfo += currentStats.totalAnfo;
         totalTovex += currentStats.totalTovex;
@@ -1140,9 +1302,10 @@ export const Chantiers: React.FC = () => {
       });
 
       const totalTirs = totalRounds + failedRounds;
-      const successRate = totalTirs > 0 ? Math.round((totalRounds / totalTirs) * 100) : 100;
+      const successRate: number | null = totalTirs > 0 ? Math.round((totalRounds / totalTirs) * 100) : null;
       const effectiveSecPlanned = selectedMonth === 'all' ? totalPlanned : plannedMeterageMonth;
-      const progressPercent = effectiveSecPlanned > 0 ? Math.min(100, Math.round((totalMeterage / effectiveSecPlanned) * 100)) : 0;
+      // Pourcentage réel, jamais plafonné : un dépassement d'objectif doit se voir
+      const progressPercent = effectiveSecPlanned > 0 ? Math.round((totalMeterage / effectiveSecPlanned) * 100) : 0;
       const anfoPerMeter = totalMeterage > 0 ? Number((totalAnfo / totalMeterage).toFixed(1)) : 0;
       
       // Month-over-month delta
@@ -1157,15 +1320,17 @@ export const Chantiers: React.FC = () => {
         activeChantiersCount: secChantiers.filter(c => c.status === 'ouvert').length,
         totalPlanned,
         effectivePlanned: Number(effectiveSecPlanned.toFixed(1)),
-        totalMeterage: Number(totalMeterage.toFixed(1)),
+        totalMeterage: round6(totalMeterage),
         plannedMeterageMonth: Number(plannedMeterageMonth.toFixed(1)),
-        prevMonthMeterage: Number(prevMonthMeterage.toFixed(1)),
+        prevMonthMeterage: round6(prevMonthMeterage),
         deltaMeterage,
         deltaPercent,
         progressPercent,
         totalRounds,
         rounds18m,
         rounds24m,
+        byBar,
+        byType,
         failedRounds,
         totalTirs,
         successRate,
@@ -1182,7 +1347,8 @@ export const Chantiers: React.FC = () => {
 
     // Rank sectors by totalMeterage (descending)
     return results.sort((a, b) => b.totalMeterage - a.totalMeterage);
-  }, [activeChantiers, selectedMonth, previousMonth, activeProductionDocs, activeFailedBlasts]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChantiers, selectedMonth, previousMonth, breakdownCache]);
 
   // Overall Site Metrics across all sectors for the active time period
   const siteMetrics = useMemo(() => {
@@ -1194,6 +1360,9 @@ export const Chantiers: React.FC = () => {
     let rounds24m = 0;
     let meterage18m = 0;
     let meterage24m = 0;
+    let totalRounds = 0;
+    const byBar: BarTotalsMap = {};
+    const byType: TypeTotals = {};
     let failedRounds = 0;
     let totalAnfo = 0;
     let totalTovex = 0;
@@ -1210,6 +1379,9 @@ export const Chantiers: React.FC = () => {
       rounds24m += stats.rounds24m;
       meterage18m += stats.meterage18m;
       meterage24m += stats.meterage24m;
+      totalRounds += stats.totalRounds;
+      mergeBarsInto(byBar, stats.byBar);
+      mergeTypesInto(byType, stats.byType);
       failedRounds += stats.failedRounds;
       totalAnfo += stats.totalAnfo;
       totalTovex += stats.totalTovex;
@@ -1223,11 +1395,11 @@ export const Chantiers: React.FC = () => {
       }
     });
 
-    const totalRounds = rounds18m + rounds24m;
     const totalTirs = totalRounds + failedRounds;
-    const successRate = totalTirs > 0 ? Math.round((totalRounds / totalTirs) * 100) : 100;
+    const successRate: number | null = totalTirs > 0 ? Math.round((totalRounds / totalTirs) * 100) : null;
     const effectivePlanned = selectedMonth === 'all' ? totalPlanned : plannedMeterageMonth;
-    const progressPercent = effectivePlanned > 0 ? Math.min(100, Math.round((totalMeterage / effectivePlanned) * 100)) : 0;
+    // Pourcentage réel, jamais plafonné à 100 %
+    const progressPercent = effectivePlanned > 0 ? Math.round((totalMeterage / effectivePlanned) * 100) : 0;
     const anfoPerMeter = totalMeterage > 0 ? Number((totalAnfo / totalMeterage).toFixed(1)) : 0;
     const deltaMeterage = previousMonth ? Number((totalMeterage - prevTotalMeterage).toFixed(1)) : 0;
     const deltaPercent = (previousMonth && prevTotalMeterage > 0)
@@ -1239,14 +1411,16 @@ export const Chantiers: React.FC = () => {
     return {
       totalPlanned,
       effectivePlanned: Number(effectivePlanned.toFixed(1)),
-      totalMeterage: Number(totalMeterage.toFixed(1)),
+      totalMeterage: round6(totalMeterage),
       plannedMeterageMonth: Number(plannedMeterageMonth.toFixed(1)),
-      prevTotalMeterage: Number(prevTotalMeterage.toFixed(1)),
+      prevTotalMeterage: round6(prevTotalMeterage),
       deltaMeterage,
       deltaPercent,
       progressPercent,
       rounds18m,
       rounds24m,
+      byBar,
+      byType,
       totalRounds,
       failedRounds,
       totalTirs,
@@ -1261,7 +1435,8 @@ export const Chantiers: React.FC = () => {
       anfoPerMeter,
       leaderSector
     };
-  }, [activeChantiers, selectedMonth, previousMonth, sectorSummaries, activeProductionDocs, activeFailedBlasts]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChantiers, selectedMonth, previousMonth, sectorSummaries, breakdownCache]);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1283,15 +1458,19 @@ export const Chantiers: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage) return;
     
     if (!formData.name.trim()) {
       showToast("Le nom du chantier est requis.", "error");
       return;
     }
-    if (!formData.plannedTotalMeterage || formData.plannedTotalMeterage <= 0) {
-      showToast("Veuillez saisir un objectif de métrage valide (supérieur à 0).", "error");
+    // Objectif facultatif : vide accepté (jamais bloquant)
+    if (Number(formData.plannedTotalMeterage) < 0) {
+      showToast("L'objectif de métrage ne peut pas être négatif.", "error");
       return;
     }
+    const createTypeErr = chantierTypeError(formData);
+    if (createTypeErr) { showToast(createTypeErr, "error"); return; }
 
     const createName = formData.name.toUpperCase().trim();
     // Seul un chantier OUVERT du même nom bloque : un chantier fermé/clôturé ne bloque jamais la réutilisation du nom.
@@ -1303,6 +1482,10 @@ export const Chantiers: React.FC = () => {
       showToast("La date de début des travaux est requise.", "error");
       return;
     }
+    if (formData.startDate > serverTodayStr()) {
+      showToast("La date de début ne peut pas être dans le futur.", "error");
+      return;
+    }
 
     setLoading(true);
     try {
@@ -1310,8 +1493,10 @@ export const Chantiers: React.FC = () => {
         name: createName,
         sector: formData.sector,
         siteId: activeSiteId,
-        galleryType: formData.galleryType,
-        plannedTotalMeterage: Number(formData.plannedTotalMeterage),
+        section: formData.section,
+        ...(formData.section === 9 || formData.section === 12 ? { galleryType: `${formData.section}m2` } : {}),
+        advanceTypes: formData.annexOnly ? [] : ADVANCE_TYPES.filter(t => formData.advanceTypes.includes(t)),
+        plannedTotalMeterage: Number(formData.plannedTotalMeterage) > 0 ? Number(formData.plannedTotalMeterage) : null,
         ...(Number(formData.durationMonths) > 0 ? { durationMonths: Number(formData.durationMonths) } : {}),
         currentMeterage: 0,
         status: 'ouvert',
@@ -1319,13 +1504,15 @@ export const Chantiers: React.FC = () => {
         croquisUrl: formData.croquisUrl,
         createdAt: serverIso()
       });
-      await writeAudit(auditActor(), 'CREATION_CHANTIER', `Chantier « ${createName} » créé (${formData.sector}, ${formData.galleryType}).`);
+      await writeAudit(auditActor(), 'CREATION_CHANTIER', `Chantier « ${createName} » créé (${formData.sector}, ${sectionLabelTxt(formData.section)}, ${formData.annexOnly ? 'travaux annexes seulement' : formData.advanceTypes.join(', ')}).`);
       
       // Reset form & states
       setFormData({ 
         name: '', 
-        sector: 'Bure Imiter Est', 
-        galleryType: '12m2', 
+        sector: 'Imiter Est',
+        section: 12,
+        advanceTypes: ['Avancement'],
+        annexOnly: false,
         plannedTotalMeterage: 0, 
         durationMonths: 0,
         startDate: serverTodayStr(),
@@ -1344,6 +1531,7 @@ export const Chantiers: React.FC = () => {
 
   // Clic sur le statut : fermé → réouverture directe (si aucun chantier ouvert du même nom) ; ouvert → fenêtre de clôture (choix de la date).
   const toggleStatus = async (id: string, currentStatus: string) => {
+    if (!canManage) return;
     const target = chantiers.find(c => c.id === id);
     if (!target) return;
     if (currentStatus === 'ouvert') {
@@ -1368,8 +1556,19 @@ export const Chantiers: React.FC = () => {
     }
   };
 
+  // Ouvre la fenêtre de clôture avec une date proposée (modifiable), bornée entre le début des travaux et aujourd'hui
+  const openClose = (c: Chantier, proposed: string) => {
+    if (!canManage) return;
+    const today = serverTodayStr();
+    const start = chantierStartDate(c);
+    let d = proposed > today ? today : proposed;
+    if (start && d < start) d = start;
+    setCloseDate(d);
+    setClosingChantier(c);
+  };
+
   const confirmClose = async () => {
-    if (!closingChantier) return;
+    if (!closingChantier || !canManage) return;
     const today = serverTodayStr();
     const start = chantierStartDate(closingChantier);
     if (!closeDate) { showToast("Choisissez la date de clôture.", "error"); return; }
@@ -1425,16 +1624,34 @@ export const Chantiers: React.FC = () => {
     });
     if (inDeblayage) return true;
 
+    // Boulonnage / Soutènement (registres) et fiches de Planification : un chantier qui y figure ne doit pas disparaître
+    // (sinon les fiches liées afficheraient « Chantier supprimé »).
+    const rowRefersChantier = (row: any) => {
+      const r = row?.reel || row || {}; const plan = row?.plan || {};
+      return matchesChantier(row?.chantierId || r.chantierId || plan.chantierId, row?.chantierName || r.chantierName);
+    };
+    const inBoulonnage = allProductionDocs.some(prodDoc =>
+      ['poste1', 'poste2', 'poste3'].some(pk => (prodDoc.postes?.[pk]?.boulonnage || []).some(rowRefersChantier))
+    );
+    if (inBoulonnage) return true;
+    const inPlanning = allPlanningSheets.some(sheet =>
+      ['poste1', 'poste2', 'poste3'].some(pk =>
+        ['minage', 'deblayage', 'boulonnage'].some(kind => (sheet.postes?.[pk]?.[kind] || []).some(rowRefersChantier))
+      )
+    );
+    if (inPlanning) return true;
+
     return failedBlasts.some(fb => matchesChantier(fb.chantierId, (fb as any).chantierName));
   };
 
   const deleteChantier = async (id: string) => {
+    if (!canManage) return;
     const target = chantiers.find(c => c.id === id);
 
     // Protect traceability: block hard delete when production / failed blasts reference this chantier.
     if (chantierHasLinkedData(id, target?.name)) {
       showToast(
-        "Suppression impossible : ce chantier a des données de production ou des volées ratées liées. Fermez-le plutôt (bouton Clôturer) pour préserver l'historique.",
+        "Suppression impossible : ce chantier a des données liées (production, boulonnage, planification ou volées ratées). Fermez-le plutôt (bouton Clôturer) pour préserver l'historique.",
         "error"
       );
       return;
@@ -1494,20 +1711,173 @@ export const Chantiers: React.FC = () => {
                           c.sector.toLowerCase().includes(deferredSearchQuery.toLowerCase());
     
     // Filter by status (ouvert/fermé/all)
-    const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
+    // Tout statut autre que « ouvert » est un chantier fermé (anciennes saisies sans accent comprises)
+    const matchesStatus = statusFilter === 'all' || (statusFilter === 'ouvert' ? c.status === 'ouvert' : c.status !== 'ouvert');
     
     // Filter by size
-    const matchesSize = sizeFilter === 'all' || c.galleryType === sizeFilter;
+    const matchesSize = sizeFilter === 'all' || String(chantierSection(c)) === sizeFilter;
+    const cTypes = chantierAdvanceTypes(c);
+    const matchesType = typeFilter === 'all' || (typeFilter === 'annexes' ? cTypes.length === 0 : cTypes.includes(typeFilter));
 
     // Filter by sector — centralisé via SECTOR_CONFIG (même règle que partout ailleurs sur la page)
     const matchesSector = sectorFilter === 'all'
       ? true
       : (SECTOR_CONFIG.find(cfg => cfg.id === sectorFilter)?.matches(c.sector) ?? true);
     
-    return matchesSearch && matchesStatus && matchesSize && matchesSector;
+    return matchesSearch && matchesStatus && matchesSize && matchesType && matchesSector;
   });
 
   // Slide-Over Executive Drill-Down Inspection Drawer
+  // Nom d'un mineur : registre du personnel (matricule) d'abord, puis le nom saisi au registre
+  const minerLabel = (r: { key: string; label: string }) =>
+    r.key === '__none__' ? 'Mineur non renseigné' : (personnelNames.get(r.key) || r.label);
+
+  // ─── Fiche chantier : cycles du même nom ───
+  const cyclesOf = (c: Chantier) => {
+    const nm = (c.name || '').toUpperCase().trim();
+    return activeChantiers
+      .filter(o => (o.name || '').toUpperCase().trim() === nm)
+      .sort((a, b) => (chantierStartDate(a) + (a.createdAt || '')).localeCompare(chantierStartDate(b) + (b.createdAt || '')))
+      .map(o => {
+        const st = getChantierVoleeData(o.id, o.plannedTotalMeterage).stats;
+        return {
+          c: o,
+          start: chantierStartDate(o),
+          end: o.status === 'ouvert' ? null : (o.closedAt ? o.closedAt.substring(0, 10) : null),
+          meters: st.totalMeterage,
+          m18: st.meterage18m,
+          m24: st.meterage24m,
+          avg18: avgPerRound(st.meterage18m, st.rounds18m),
+          avg24: avgPerRound(st.meterage24m, st.rounds24m),
+          rounds18: st.rounds18m,
+          byBar: st.byBar,
+          rounds24: st.rounds24m
+        };
+      });
+  };
+
+  // Texte de la date de fin estimée (même texte dans la fiche, les cartes et la fiche PDF)
+  const finishText = (f: FinishEstimate | undefined, reachedOn: string | null): { main: string; detail: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' } => {
+    if (!f || f.status === 'done') return { main: reachedOn ? `Objectif atteint le ${fmtDayFr(reachedOn)}` : 'Objectif atteint', detail: '', tone: 'ok' };
+    if (f.status === 'no-objective') return { main: 'Objectif non renseigné', detail: 'Pas d\'estimation sans objectif.', tone: 'neutral' };
+    if (f.status === 'insufficient') return { main: 'Fin estimée : pas assez de tirs récents', detail: `${f.activeDays} jour${f.activeDays > 1 ? 's' : ''} de tir sur les ${f.windowDays} derniers jours (${f.minActiveDays} nécessaires).`, tone: 'neutral' };
+    const vs = f.weeksVsPlanned === null || !f.plannedEnd
+      ? ''
+      : f.weeksVsPlanned > 0 ? ` • ${f.weeksVsPlanned} semaine${f.weeksVsPlanned > 1 ? 's' : ''} de retard sur la fin prévue (${fmtDayFr(f.plannedEnd)})`
+      : f.weeksVsPlanned < 0 ? ` • ${-f.weeksVsPlanned} semaine${f.weeksVsPlanned < -1 ? 's' : ''} d'avance sur la fin prévue (${fmtDayFr(f.plannedEnd)})`
+      : ` • dans les temps (fin prévue le ${fmtDayFr(f.plannedEnd)})`;
+    return {
+      main: `Fin estimée vers le ${fmtDayFr(f.finish)}`,
+      detail: `Au rythme des ${f.windowDays} derniers jours : ${toFixedFr(f.windowMeters, 1)} m en ${f.activeDays} jours de tir, soit ${toFixedFr(f.pacePerDay, 2)} m par jour calendaire, pour ${toFixedFr(f.remaining, 1)} m restants${vs}.`,
+      tone: f.weeksVsPlanned === null ? 'neutral' : f.weeksVsPlanned > 0 ? 'bad' : 'ok'
+    };
+  };
+
+  // Frise : début → (objectif atteint) → dernier registre → fin estimée / fin prévue / clôture
+  const renderTimeline = (c: Chantier) => {
+    const ins = insightsByChantier.get(c.id);
+    const start = chantierStartDate(c);
+    if (!start) return null;
+    const f = ins?.finish;
+    const marks: Array<{ d: string; label: string; color: string; dashed?: boolean }> = [{ d: start, label: 'Début', color: '#9C8552' }];
+    if (ins?.reachedOn) marks.push({ d: ins.reachedOn, label: 'Objectif atteint', color: '#3B8F5C' });
+    if (c.status !== 'ouvert' && c.closedAt) marks.push({ d: c.closedAt.substring(0, 10), label: 'Clôture', color: '#7C6A3E' });
+    else marks.push({ d: refDate, label: 'Dernier registre', color: '#1B2A44' });
+    if (f && f.status === 'ok') {
+      marks.push({ d: f.finish, label: 'Fin estimée', color: '#B8860B' });
+      if (f.plannedEnd) marks.push({ d: f.plannedEnd, label: 'Fin prévue', color: '#B3A480', dashed: true });
+    }
+    const min = start;
+    const max = marks.reduce((m, x) => (x.d > m ? x.d : m), start);
+    const span = Math.max(diffDays(max, min), 1);
+    const pos = (d: string) => `${Math.min(100, Math.max(0, (diffDays(d, min) / span) * 100))}%`;
+    const sorted = [...marks].sort((a, b) => a.d.localeCompare(b.d));
+    return (
+      <div className="relative pt-1 pb-1">
+        <div className="relative h-8">
+          <div className="absolute left-0 right-0 top-[13px] h-[3px] rounded-full bg-[#EFE8DC]" />
+          <div className="absolute left-0 top-[13px] h-[3px] rounded-full bg-gradient-to-r from-[#b8860b] to-[#e0b83a]" style={{ width: pos(c.status !== 'ouvert' && c.closedAt ? c.closedAt.substring(0, 10) : refDate) }} />
+          {sorted.map((m, i) => (
+            <span
+              key={`${m.label}-${i}`}
+              className="absolute top-[7px] -translate-x-1/2 w-[15px] h-[15px] rounded-full border-2 bg-white"
+              style={{ left: pos(m.d), borderColor: m.color, borderStyle: m.dashed ? 'dashed' : 'solid' }}
+              title={`${m.label} : ${fmtDayFr(m.d)}`}
+            />
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-1">
+          {sorted.map((m, i) => (
+            <div key={`l-${m.label}-${i}`} className="flex items-center gap-1.5 text-[10.5px]">
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: m.color }} />
+              <span className="font-bold text-[#5B4A2A]">{m.label}</span>
+              <span className="text-[#9C8552]">{fmtDayFr(m.d)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  // ─── Fiche PDF d'un chantier (une page, tout l'historique) ───
+  const buildChantierPrintHTML = (c: Chantier) => {
+    const st = getChantierVoleeData(c.id, c.plannedTotalMeterage);
+    const s = st.stats;
+    const ins = insightsByChantier.get(c.id);
+    const obj = Number(c.plannedTotalMeterage) || 0;
+    const pct = obj > 0 ? Math.round((s.totalMeterage / obj) * 100) : null;
+    const ft = finishText(ins?.finish, ins?.reachedOn || null);
+    const shifts = byShift(st.records);
+    const miners = byMiner(st.records);
+    const months = monthlyByChantier.get(c.id) || [];
+    const cycles = cyclesOf(c);
+    const issued = reportIssuedAt();
+    const yieldTxt = (m18: number, r18: number, m24: number, r24: number, byBar?: BarTotalsMap) =>
+      formatYieldByBarText({ meterage18: m18, rounds18: r18, meterage24: m24, rounds24: r24, byBar }, { withCount: false, sep: '<br>' }) || '—';
+    return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Fiche chantier — ${escHtml(chantierLabel(c))}</title>
+<style>
+@page { size: A4 portrait; margin: 13mm; } * { box-sizing: border-box; }
+body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #1B2A44; margin: 0; padding: 22px; font-size: 11px; line-height: 1.4; }
+.h { border-bottom: 3px solid #C9962E; padding-bottom: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; }
+.eb { font-size: 9.5px; font-weight: 800; color: #9C8552; text-transform: uppercase; letter-spacing: .08em; }
+h1 { font-size: 21px; margin: 2px 0 0; } .sub { color: #7C6A3E; font-weight: 600; }
+.g { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+.k { border: 1px solid #ECE4D3; background: #FDFBF6; border-radius: 9px; padding: 9px; }
+.kt { font-size: 8.5px; font-weight: 800; color: #9C8552; text-transform: uppercase; } .kv { font-size: 17px; font-weight: 900; margin-top: 2px; } .ks { font-size: 9.5px; color: #7C6A3E; }
+.box { border: 1px solid #ECE4D3; border-radius: 9px; padding: 10px; margin-bottom: 10px; page-break-inside: avoid; }
+.bt { font-size: 10px; font-weight: 900; text-transform: uppercase; color: #7C6A3E; margin-bottom: 6px; }
+table { width: 100%; border-collapse: collapse; } th { text-align: left; font-size: 8.5px; text-transform: uppercase; color: #9C8552; border-bottom: 1.5px solid #ECE4D3; padding: 4px 6px; } td { border-bottom: 1px solid #F1EAD6; padding: 4px 6px; }
+.n { text-align: right; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.f { font-size: 8.5px; color: #9C8552; text-align: center; margin-top: 14px; border-top: 1px solid #ECE4D3; padding-top: 7px; }
+</style></head><body>
+<div class="h"><div><div class="eb">HydroMines • Fiche chantier</div><h1>${escHtml(chantierLabel(c))}</h1>
+<div class="sub">${escHtml(sectorLabel(c.sector))} • ${sectionLabelTxt(chantierSection(c))} • ${escHtml(chantierPeriodText(c))} • ${c.status === 'ouvert' ? 'Ouvert' : 'Fermé'}</div></div>
+<div class="sub">Émise le ${escHtml(issued)}</div></div>
+<div class="g">
+<div class="k"><div class="kt">Avancement</div><div class="kv">${fmtNum(s.totalMeterage)} m</div><div class="ks">${obj > 0 ? `objectif ${fmtNum(obj)} m (${pct} %)` : 'objectif non renseigné'}</div></div>
+<div class="k"><div class="kt">Volées réalisées</div><div class="kv">${fmtNum(s.totalRounds)}</div><div class="ks">${barCountsText(s.byBar)}</div></div>
+<div class="k"><div class="kt">Réussite des tirs</div><div class="kv">${fmtRate(s.successRate)}</div><div class="ks">${s.failedRounds} volée(s) ratée(s)</div></div>
+<div class="k"><div class="kt">Rendement moyen</div><div class="kv" style="font-size:12px">${yieldTxt(s.meterage18m, s.rounds18m, s.meterage24m, s.rounds24m, s.byBar)}${typesIn(s.byType).length > 1 ? `<div class="ks">${escHtml(typeTotalsText(s.byType, ' • '))}</div>` : ''}</div></div>
+</div>
+<div class="box"><div class="bt">Fin du chantier</div><div><strong>${escHtml(ft.main)}</strong></div>${ft.detail ? `<div class="ks">${escHtml(ft.detail)}</div>` : ''}</div>
+<div class="two">
+<div class="box"><div class="bt">Métrage par poste</div><table><tr><th>Poste</th><th class="n">Métrage</th><th class="n">Volées</th></tr>
+${shifts.map(r => `<tr><td>${escHtml(r.label)}</td><td class="n">${fmtNum(r.meters, 1)} m</td><td class="n">${r.rounds}</td></tr>`).join('') || '<tr><td colspan="3">—</td></tr>'}</table></div>
+<div class="box"><div class="bt">Explosifs (tout l'historique)</div><table>
+<tr><td>ANFO</td><td class="n">${fmtKg(s.totalAnfo)} kg</td></tr><tr><td>ANFO au mètre</td><td class="n">${s.totalMeterage > 0 ? toFixedFr(s.totalAnfo / s.totalMeterage, 1) : '—'} kg/m</td></tr>
+<tr><td>TOVEX</td><td class="n">${fmtTovexKg(s.totalTovex)} kg</td></tr><tr><td>Détonateurs</td><td class="n">${fmtNum(s.totalAmorces)}</td></tr></table></div>
+</div>
+<div class="box"><div class="bt">Mineurs inscrits sur les lignes tirées</div><table><tr><th>Mineur</th><th class="n">Métrage</th><th class="n">Volées</th></tr>
+${miners.slice(0, 12).map(r => `<tr><td>${escHtml(minerLabel(r))}${r.key !== '__none__' && personnelNames.has(r.key) ? ` <span style="color:#9C8552">(${escHtml(r.key)})</span>` : ''}</td><td class="n">${fmtNum(r.meters, 1)} m</td><td class="n">${r.rounds}</td></tr>`).join('') || '<tr><td colspan="3">—</td></tr>'}
+${miners.length > 12 ? `<tr><td colspan="3">… et ${miners.length - 12} autre(s)</td></tr>` : ''}</table></div>
+<div class="box"><div class="bt">6 derniers mois clôturés</div><table><tr><th>Mois</th><th class="n">Métrage</th><th class="n">Rendement</th><th class="n">ANFO au mètre</th></tr>
+${months.map(p => `<tr><td>${escHtml(formatMonthLabel(p.month))}</td><td class="n">${fmtNum(p.meters, 1)} m</td><td class="n">${yieldTxt(p.meters18, p.rounds18, p.meters24, p.rounds24, p.byBar)}</td><td class="n">${p.meters > 0 ? `${toFixedFr(p.anfo / p.meters, 1)} kg/m` : '—'}</td></tr>`).join('')}</table></div>
+${cycles.length > 1 ? `<div class="box"><div class="bt">Cycles du chantier « ${escHtml(c.name)} »</div><table><tr><th>Cycle</th><th>Période</th><th class="n">Métrage</th><th class="n">Rendement</th></tr>
+${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' : ''}</td><td>${fmtDayFr(cy.start)} → ${cy.end ? fmtDayFr(cy.end) : 'en cours'}</td><td class="n">${fmtNum(cy.meters, 1)} m</td><td class="n">${yieldTxt(cy.m18, cy.rounds18, cy.m24, cy.rounds24, cy.byBar)}</td></tr>`).join('')}</table></div>` : ''}
+<div class="f">HydroMines — sous-traitant SMI Imiter • Registres journaliers scellés uniquement • Fiche générée par la plateforme le ${escHtml(issued)}</div>
+</body></html>`;
+  };
+
   const renderChantierSlideOver = () => {
     if (!focusedChantier) return null;
 
@@ -1525,6 +1895,8 @@ export const Chantiers: React.FC = () => {
       successRate: fullStats.stats.successRate,
       meterage18m: fullStats.stats.meterage18m,
       meterage24m: fullStats.stats.meterage24m,
+      byBar: fullStats.stats.byBar,
+      byType: fullStats.stats.byType,
       totalAnfo: fullStats.stats.totalAnfo,
       totalTovex: fullStats.stats.totalTovex,
       totalAmorces: fullStats.stats.totalAmorces,
@@ -1537,6 +1909,8 @@ export const Chantiers: React.FC = () => {
       successRate: monthStats.successRate,
       meterage18m: monthStats.meterage18m,
       meterage24m: monthStats.meterage24m,
+      byBar: monthStats.byBar,
+      byType: monthStats.byType,
       totalAnfo: monthStats.totalAnfo,
       totalTovex: monthStats.totalTovex,
       totalAmorces: monthStats.totalAmorces,
@@ -1548,28 +1922,27 @@ export const Chantiers: React.FC = () => {
     const liveTotalMeterage = fullStats.stats.totalMeterage;
     // Objectif absent ou illisible → 0 (jamais « NaN ») : pas de progression ni de projection calculables.
     const focusedPlanned = Number(focusedChantier.plannedTotalMeterage) || 0;
+    // Pourcentage réel, jamais plafonné : un dépassement d'objectif doit se voir
     const progress = focusedPlanned > 0
-      ? Math.min(100, Math.round((liveTotalMeterage / focusedPlanned) * 100))
+      ? Math.round((liveTotalMeterage / focusedPlanned) * 100)
       : 0;
     const remainingMeterage = Math.max(0, focusedPlanned - liveTotalMeterage);
-    const slideDominant = dominantBar(activeStats.rounds18m, activeStats.rounds24m);
-    const slideDominantAvg = slideDominant === '2.4m'
-      ? avgPerRound(activeStats.meterage24m, activeStats.rounds24m)
-      : avgPerRound(activeStats.meterage18m, activeStats.rounds18m);
-    const estRoundsLeft = slideDominantAvg !== null && slideDominantAvg > 0 ? Math.ceil(remainingMeterage / slideDominantAvg) : 0;
+    // Projection sur le rendement RÉEL cumulé du chantier (toutes périodes) : le reste est un reste du projet entier
+    const fullDominantAvg = dominantAvgOf(fullStats.stats.byBar);
+    const estRoundsLeft: number | null = fullDominantAvg !== null && fullDominantAvg > 0 ? Math.ceil(remainingMeterage / fullDominantAvg) : null;
     const anfoPerMeter = activeStats.totalMeterage > 0 ? Number((activeStats.totalAnfo / activeStats.totalMeterage).toFixed(1)) : 0;
 
     return (
-      <div className="fixed inset-0 z-50 overflow-hidden">
+      <div className="fixed inset-0 z-[320] overflow-hidden">
         {/* Backdrop overlay with blur */}
         <div
           onClick={() => setFocusedChantier(null)}
-          className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity"
+          className="absolute inset-0 bg-slate-900/30 backdrop-blur-sm transition-opacity"
         />
 
         <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
           <aside
-            className="w-screen max-w-lg bg-white border-l border-slate-200 shadow-2xl flex flex-col relative z-10"
+            className="w-screen max-w-xl bg-white border-l border-slate-200 shadow-2xl flex flex-col relative z-10"
           >
             {/* Header with Clean White & Amber Executive Accent */}
             <div className="chantiers-flat-card text-slate-900 p-6 border-b-0 relative rounded-none">
@@ -1577,15 +1950,15 @@ export const Chantiers: React.FC = () => {
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
                     <span className="chantiers-gold-band text-[#5B4A2A] text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wider">
-                      Fiche d'Inspection Fond
+                      Fiche chantier
                     </span>
                     <span className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border ${health.badgeClass}`}>
                       <span className={`w-1.5 h-1.5 rounded-full inline-block mr-1.5 ${health.dotColor}`} />
                       {health.label}
                     </span>
-                    {focusedChantier.status === 'fermé' && focusedChantier.closedAt && (
-                      <span className="text-[10px] font-bold text-slate-400 ml-2">
-                        le {new Date(focusedChantier.closedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
+                    {focusedChantier.status !== 'ouvert' && (
+                      <span className="text-[10px] font-bold text-slate-400 ml-1">
+                        {focusedChantier.closedAt ? `clôturé le ${fmtDayFr(focusedChantier.closedAt.substring(0, 10))}` : 'date de clôture non renseignée'}
                       </span>
                     )}
                   </div>
@@ -1593,10 +1966,19 @@ export const Chantiers: React.FC = () => {
                     <MapPin className="w-6 h-6 text-amber-600 shrink-0" /> {chantierLabel(focusedChantier)}
                   </h3>
                   <p className="text-xs text-[#5B4A2A] font-medium">
-                    Secteur : <span className="text-[#C9962E] font-bold">{focusedChantier.sector}</span> • Section : <span className="text-[#2E6FA8] font-bold">{focusedChantier.galleryType === '9m2' ? '9 m²' : '12 m²'}</span>
+                    Secteur : <span className="text-[#C9962E] font-bold">{sectorLabel(focusedChantier.sector)}</span> • Section : <span className="text-[#2E6FA8] font-bold">{sectionLabelTxt(chantierSection(focusedChantier))}</span> • Types : <span className="text-[#2E6FA8] font-bold">{chantierAdvanceTypes(focusedChantier).length ? chantierAdvanceTypes(focusedChantier).join(', ') : 'Travaux annexes seulement'}</span>
                   </p>
                 </div>
 
+                <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => printHtml(buildChantierPrintHTML(focusedChantier))}
+                  className="px-3 py-2 rounded-xl bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white text-[11px] font-black uppercase tracking-wider cursor-pointer inline-flex items-center gap-1.5 shadow-sm"
+                  title="Imprimer ou enregistrer la fiche du chantier en PDF (tout l'historique)"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Fiche PDF
+                </button>
                 <button
                   onClick={() => setFocusedChantier(null)}
                   className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition-all cursor-pointer border border-slate-200"
@@ -1604,6 +1986,7 @@ export const Chantiers: React.FC = () => {
                 >
                   <X className="w-5 h-5" />
                 </button>
+                </div>
               </div>
 
               {selectedMonth !== 'all' && (
@@ -1619,9 +2002,9 @@ export const Chantiers: React.FC = () => {
               {/* Main Progress Metric Card */}
               <div className="chantiers-flat-card p-5 space-y-1">
                 <div className="flex items-center justify-between relative">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552]">Avancement Cumulé</span>
-                  <span className="text-xs font-black text-[#2E6FA8] bg-[#EAF2FA] px-2 py-0.5 rounded-md border border-[#C7DCF0]">
-                    {progress}% Objectif
+                  <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552]">Avancement cumulé (tout l'historique)</span>
+                  <span className={`text-xs font-black px-2 py-0.5 rounded-md border bg-white border-[#ECE4D3] ${rateTextClass(focusedPlanned > 0 ? progress : null)}`}>
+                    {focusedPlanned > 0 ? `${progress} % de l'objectif` : 'Objectif non renseigné'}
                   </span>
                 </div>
 
@@ -1634,62 +2017,91 @@ export const Chantiers: React.FC = () => {
                       strokeDashoffset={238.76 * (1 - Math.min(100, progress) / 100)}
                       transform="rotate(-90 45 45)"
                     />
-                    <text x="45" y="41" textAnchor="middle" style={{ fontSize: 17, fontWeight: 700, fill: '#1B2A44' }}>{progress}%</text>
+                    <text x="45" y="41" textAnchor="middle" style={{ fontSize: 17, fontWeight: 700, fill: '#1B2A44' }}>{progress} %</text>
                     <text x="45" y="55" textAnchor="middle" style={{ fontSize: 8, fill: '#9C8552' }}>objectif</text>
                   </svg>
                   <div>
                     <div className="text-2xl font-black text-[#1B2A44] font-mono">
-                      {toFixedFr(liveTotalMeterage, 1)} m
+                      {fmtNum(liveTotalMeterage, 1)} m
                       <span className="text-sm font-bold text-[#B3A480] ml-1.5">/ {fmtNum(focusedChantier.plannedTotalMeterage)} m</span>
                     </div>
                     <div className="text-xs font-bold text-[#5B4A2A] mt-1">
-                      Reste <span className="font-black text-[#C9962E] font-mono">{toFixedFr(remainingMeterage, 1)} m</span>
+                      {liveTotalMeterage > focusedPlanned && focusedPlanned > 0
+                        ? <>Dépassement <span className="font-black text-[#3B8F5C] font-mono">+{toFixedFr(liveTotalMeterage - focusedPlanned, 1)} m</span></>
+                        : <>Reste <span className="font-black text-[#C9962E] font-mono">{toFixedFr(remainingMeterage, 1)} m</span></>}
                     </div>
                   </div>
                 </div>
               </div>
+
+              {/* La galerie : ruban jour par jour + calendrier du chantier */}
+              {(() => {
+                const ins = insightsByChantier.get(focusedChantier.id);
+                if (!ins) return null;
+                const ft = finishText(ins.finish, ins.reachedOn);
+                return (
+                  <div className="chantiers-flat-card p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552]">La galerie, jour par jour</span>
+                      <span className="text-[10px] font-bold text-[#B3A480]">{ins.ribbon.days.length} jours de tir • {ins.ribbon.stops.length} arrêt{ins.ribbon.stops.length > 1 ? 's' : ''} ≥ {alertSettings.inactiveDays} j</span>
+                    </div>
+                    <GalleryRibbon
+                      data={ins.ribbon}
+                      variant="full"
+                      onDayClick={d => { setJournalFocusDate(d); setSelectedChantierForVolees(focusedChantier); }}
+                    />
+                    <div className="pt-3 border-t border-dashed border-[#ECE0C4] space-y-2">
+                      <div>
+                        <p className={`text-xs font-black ${ft.tone === 'bad' ? 'text-[#C1633F]' : ft.tone === 'ok' ? 'text-[#3B8F5C]' : 'text-[#1B2A44]'}`}>{ft.main}</p>
+                        {ft.detail && <p className="text-[10.5px] text-[#7C6A3E] mt-0.5 leading-snug">{ft.detail}</p>}
+                      </div>
+                      {renderTimeline(focusedChantier)}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 4 Performance Indicators Grid */}
               <div className="grid grid-cols-2 gap-3">
                 {/* Volées & Longueurs */}
                 <div className="chantiers-flat-card p-4 space-y-1.5">
                   <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-[10px] font-black uppercase tracking-wider">Volées de Tir</span>
+                    <span className="text-[10px] font-black uppercase tracking-wider">Volées réalisées</span>
                     <Flame className="w-4 h-4 text-amber-500" />
                   </div>
                   <div className="text-2xl font-black text-slate-900 font-mono">
-                    {activeStats.totalRounds}
-                    <span className="text-xs font-bold text-slate-400 ml-1">tirs</span>
+                    {fmtNum(activeStats.totalRounds)}
                   </div>
                   <div className="flex items-center gap-2 pt-1 border-t border-slate-100 text-[9.5px] font-black">
-                    <span className="text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
-                      {activeStats.rounds18m} × 1,8 m
-                    </span>
-                    <span className="text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-                      {activeStats.rounds24m} × 2,4 m
-                    </span>
+                    {barsIn(activeStats.byBar).length === 0 ? <span className="text-slate-400">—</span> : barsIn(activeStats.byBar).map(b => (
+                      <span key={b} className={b === '2.4m' ? 'text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200' : b === '1.8m' ? 'text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200' : 'text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200'}>
+                        {activeStats.byBar[b]!.rounds} × {barLabelOf(b)}
+                      </span>
+                    ))}
                   </div>
                 </div>
 
                 {/* Qualité & Taux de Succès */}
                 <div className="chantiers-flat-card p-4 space-y-1.5">
                   <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-[10px] font-black uppercase tracking-wider">Taux de Succès</span>
+                    <span className="text-[10px] font-black uppercase tracking-wider">Réussite des tirs</span>
                     <Target className="w-4 h-4 text-emerald-500" />
                   </div>
-                  <div className="text-2xl font-black text-emerald-600 font-mono">
-                    {activeStats.successRate}%
+                  <div className={`text-2xl font-black font-mono ${rateTextClass(activeStats.successRate)}`}>
+                    {fmtRate(activeStats.successRate)}
                   </div>
                   <div className="pt-1 border-t border-slate-100 text-[9.5px]">
                     {activeStats.failedRounds > 0 ? (
                       <span className="text-rose-600 font-black inline-flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3" />
-                        {activeStats.failedRounds} tir{activeStats.failedRounds > 1 ? 's' : ''} raté{activeStats.failedRounds > 1 ? 's' : ''}
+                        {activeStats.failedRounds} volée{activeStats.failedRounds > 1 ? 's' : ''} ratée{activeStats.failedRounds > 1 ? 's' : ''}
                       </span>
+                    ) : activeStats.successRate === null ? (
+                      <span className="text-slate-400 font-bold">Aucun tir sur la période</span>
                     ) : (
                       <span className="text-emerald-600 font-bold inline-flex items-center gap-1">
                         <CheckCircle className="w-3 h-3" />
-                        Zéro ratée
+                        Aucune volée ratée
                       </span>
                     )}
                   </div>
@@ -1698,29 +2110,33 @@ export const Chantiers: React.FC = () => {
                 {/* Cadence Moyenne */}
                 <div className="chantiers-flat-card p-4 space-y-1.5">
                   <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-[10px] font-black uppercase tracking-wider">Cadence Rendement</span>
+                    <span className="text-[10px] font-black uppercase tracking-wider">Rendement moyen</span>
                     <TrendingUp className="w-4 h-4 text-sky-500" />
                   </div>
-                  <div className="font-mono">
-                    <YieldByBar meterage18={activeStats.meterage18m} rounds18={activeStats.rounds18m} meterage24={activeStats.meterage24m} rounds24={activeStats.rounds24m} size="lg" layout="row" />
+                  <div className="font-mono min-w-0">
+                    <YieldByBar byBar={activeStats.byBar} meterage18={activeStats.meterage18m} rounds18={activeStats.rounds18m} meterage24={activeStats.meterage24m} rounds24={activeStats.rounds24m} size="md" layout="col" className="!items-start" />
                   </div>
                   <div className="text-[9.5px] text-slate-500 pt-1 border-t border-slate-100 font-medium">
-                    Moyenne constatée fond
+                    m/volée, par barre
                   </div>
+                  {typesIn(activeStats.byType).length > 0 && (
+                    <div className="text-[9.5px] text-slate-600 font-semibold space-y-0.5">
+                      {typesIn(activeStats.byType).map(t => <div key={t}>{t} : {activeStats.byType[t]!.rounds} v. · {toFixedFr(activeStats.byType[t]!.meters, 1)} m</div>)}
+                    </div>
+                  )}
                 </div>
 
                 {/* Estimation d'Achèvement */}
                 <div className="chantiers-flat-card p-4 space-y-1.5">
                   <div className="flex items-center justify-between text-slate-400">
-                    <span className="text-[10px] font-black uppercase tracking-wider">Projection Fin</span>
+                    <span className="text-[10px] font-black uppercase tracking-wider">Volées restantes</span>
                     <Clock className="w-4 h-4 text-amber-500" />
                   </div>
                   <div className="text-2xl font-black text-amber-700 font-mono">
-                    {progress >= 100 ? '0' : `~${estRoundsLeft}`}
-                    <span className="text-xs font-bold text-slate-400 ml-1">volées</span>
+                    {remainingMeterage <= 0 ? '0' : estRoundsLeft === null ? '—' : `≈ ${fmtNum(estRoundsLeft)}`}
                   </div>
                   <div className="text-[9.5px] text-slate-500 pt-1 border-t border-slate-100 font-medium">
-                    {progress >= 100 ? 'Chantier achevé' : `Pour forer les ${toFixedFr(remainingMeterage, 1)} m`}
+                    {focusedPlanned <= 0 ? 'Objectif non renseigné' : remainingMeterage <= 0 ? 'Objectif atteint' : estRoundsLeft === null ? 'Pas encore de volée pour estimer' : `Pour les ${toFixedFr(remainingMeterage, 1)} m restants`}
                   </div>
                 </div>
               </div>
@@ -1733,40 +2149,145 @@ export const Chantiers: React.FC = () => {
                       <Zap className="w-4 h-4" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-black uppercase text-slate-900 tracking-wider">Explosifs Consommés</h4>
-                      <p className="text-[10px] text-slate-500 font-medium">Registre des tirs pour ce chantier</p>
+                      <h4 className="text-xs font-black uppercase text-slate-900 tracking-wider">Explosifs consommés</h4>
+                      <p className="text-[10px] text-slate-500 font-medium">{selectedMonth === 'all' ? 'Tout l\'historique' : formatMonthLabel(selectedMonth)}</p>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[9px] font-black uppercase text-slate-400 block">Ratio ANFO</span>
+                    <span className="text-[9px] font-black uppercase text-slate-400 block">ANFO au mètre</span>
                     <span className="text-xs font-black text-amber-800 font-mono">{fmtNum(anfoPerMeter)} kg/m</span>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 pt-1">
                   <div className="bg-white/90 backdrop-blur-xs p-2.5 rounded-xl border border-amber-200/70 text-center">
-                    <span className="text-[8.5px] font-black text-slate-400 uppercase block">ANFO (Nylate)</span>
+                    <span className="text-[8.5px] font-black text-slate-400 uppercase block">ANFO</span>
                     <span className="text-sm font-black text-amber-800 font-mono">{fmtKg(activeStats.totalAnfo)}</span>
                     <span className="text-[9px] font-bold text-slate-400 ml-0.5">kg</span>
                   </div>
                   <div className="bg-white/90 backdrop-blur-xs p-2.5 rounded-xl border border-amber-200/70 text-center">
                     <span className="text-[8.5px] font-black text-slate-400 uppercase block">TOVEX</span>
                     <span className="text-sm font-black text-rose-700 font-mono">{fmtTovexKg(activeStats.totalTovex)}</span>
-                    <span className="text-[9px] font-bold text-slate-400 ml-0.5">cart.</span>
+                    <span className="text-[9px] font-bold text-slate-400 ml-0.5">kg</span>
                   </div>
                   <div className="bg-white/90 backdrop-blur-xs p-2.5 rounded-xl border border-amber-200/70 text-center">
                     <span className="text-[8.5px] font-black text-slate-400 uppercase block">Détonateurs</span>
                     <span className="text-sm font-black text-slate-800 font-mono">{fmtNum(activeStats.totalAmorces)}</span>
-                    <span className="text-[9px] font-bold text-slate-400 ml-0.5">u</span>
                   </div>
                 </div>
               </div>
+
+              {/* Répartition par poste et par mineur (période affichée) */}
+              {(() => {
+                const recs = selectedMonth === 'all' ? fullStats.records : monthStats.records;
+                const shifts = byShift(recs);
+                const miners = byMiner(recs);
+                const maxShift = Math.max(...shifts.map(r => r.meters), 1);
+                return (
+                  <div className="chantiers-flat-card p-5 space-y-4">
+                    <div>
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552] block mb-2">Métrage par poste • {selectedMonth === 'all' ? 'tout l\'historique' : formatMonthLabel(selectedMonth)}</span>
+                      {shifts.length === 0 ? <p className="text-[11px] text-[#B3A480] italic">Aucun tir sur la période</p> : shifts.map(r => (
+                        <div key={r.key} className="flex items-center gap-2 text-[11px] mb-1">
+                          <span className="w-14 font-bold text-[#5B4A2A]">{r.label}</span>
+                          <div className="flex-1 h-2 bg-[#F1EEE6] rounded-full overflow-hidden"><div className="h-full rounded-full bg-gradient-to-r from-[#b8860b] to-[#e0b83a]" style={{ width: `${(r.meters / maxShift) * 100}%` }} /></div>
+                          <span className="w-28 text-right font-mono text-[#1B2A44]">{fmtNum(r.meters, 1)} m <span className="text-[#9C8552]">({r.rounds} v.)</span></span>
+                        </div>
+                      ))}
+                    </div>
+                    <div>
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552] block mb-1">Mineurs</span>
+                      <p className="text-[10px] text-[#B3A480] mb-1.5">Métrage des lignes tirées où le mineur est inscrit au registre (même lecture que le dossier RH).</p>
+                      {miners.length === 0 ? <p className="text-[11px] text-[#B3A480] italic">Aucun tir sur la période</p> : (
+                        <div className="divide-y divide-[#F1EAD6]">
+                          {miners.slice(0, 8).map((r, i) => (
+                            <div key={r.key} className="flex items-center justify-between text-[11px] py-1">
+                              <span className={`font-bold ${r.key === '__none__' ? 'text-[#B3A480] italic' : 'text-[#3A3226]'}`}>{r.key === '__none__' ? '' : `${i + 1}. `}{minerLabel(r)}{r.key !== '__none__' && personnelNames.has(r.key) && <span className="font-normal text-[#9C8552]"> • {r.key}</span>}</span>
+                              <span className="font-mono text-[#1B2A44]">{fmtNum(r.meters, 1)} m <span className="text-[#9C8552]">• {r.rounds} v.</span></span>
+                            </div>
+                          ))}
+                          {miners.length > 8 && <p className="text-[10px] text-[#9C8552] pt-1">… et {miners.length - 8} autre{miners.length - 8 > 1 ? 's' : ''} (voir la fiche PDF)</p>}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* 6 derniers mois clôturés */}
+              {(() => {
+                const months = monthlyByChantier.get(focusedChantier.id) || [];
+                if (months.every(m => m.meters <= 0)) return null;
+                const maxM = Math.max(...months.map(m => m.meters), 1);
+                return (
+                  <div className="chantiers-flat-card p-5">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552] block mb-2">6 derniers mois clôturés</span>
+                    <div className="space-y-1">
+                      {months.map(m => {
+                        const a18 = avgPerRound(m.meters18, m.rounds18);
+                        const a24 = avgPerRound(m.meters24, m.rounds24);
+                        return (
+                          <button key={m.month} type="button" onClick={() => setSelectedMonth(m.month)} className="w-full grid grid-cols-[52px_1fr_auto] items-center gap-2 text-[11px] px-1 py-0.5 rounded hover:bg-[#FCF3E3] cursor-pointer text-left" title={`Voir ${formatMonthLabel(m.month)}`}>
+                            <span className="font-bold text-[#5B4A2A]">{monthShortLabel(m.month)}</span>
+                            <div className="h-2 bg-[#F1EEE6] rounded-full overflow-hidden"><div className="h-full rounded-full bg-[#C9962E]" style={{ width: `${(m.meters / maxM) * 100}%` }} /></div>
+                            <span className="font-mono text-[#1B2A44] whitespace-nowrap">
+                              {fmtNum(m.meters, 1)} m
+                              <span className="text-[#9C8552]">
+                                {a18 !== null ? ` • 1,8 : ${toFixedFr(a18, 2)}` : ''}{a24 !== null ? ` • 2,4 : ${toFixedFr(a24, 2)}` : ''}
+                                {m.meters > 0 ? ` • ${toFixedFr(m.anfo / m.meters, 1)} kg/m` : ''}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-[#B3A480] mt-1.5">Métrage • rendement par barre (m/volée) • ANFO au mètre. Cliquer un mois pour l'ouvrir.</p>
+                  </div>
+                );
+              })()}
+
+              {/* Cycles précédents du même nom */}
+              {(() => {
+                const cycles = cyclesOf(focusedChantier);
+                if (cycles.length < 2) return null;
+                const idx = cycles.findIndex(x => x.c.id === focusedChantier.id);
+                const prev = idx > 0 ? cycles[idx - 1] : null;
+                const me = cycles[idx];
+                const cmp = (a: number | null, b: number | null) => (a === null || b === null ? null : a - b);
+                const d18 = prev ? cmp(me.avg18, prev.avg18) : null;
+                const d24 = prev ? cmp(me.avg24, prev.avg24) : null;
+                return (
+                  <div className="chantiers-flat-card p-5 space-y-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552] block">Cycles du chantier « {focusedChantier.name} »</span>
+                    {cycles.map((cy, i) => (
+                      <button key={cy.c.id} type="button" onClick={() => setFocusedChantier(cy.c)} className={`w-full text-left rounded-xl border px-3 py-2 text-[11px] cursor-pointer ${cy.c.id === focusedChantier.id ? 'border-[#E2C675] bg-[#FFF8E1]' : 'border-[#ECE4D3] bg-white hover:bg-[#FCF3E3]'}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-black text-[#1B2A44]">Cycle {i + 1}{cy.c.id === focusedChantier.id ? ' • cette fiche' : ''}</span>
+                          <span className="font-mono text-[#1B2A44]">{fmtNum(cy.meters, 1)} m</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#7C6A3E]">
+                          <span>{fmtDayFr(cy.start)} → {cy.end ? fmtDayFr(cy.end) : 'en cours'}</span>
+                          <span>{cy.avg18 !== null ? `1,8 : ${toFixedFr(cy.avg18, 2)}` : ''}{cy.avg18 !== null && cy.avg24 !== null ? ' • ' : ''}{cy.avg24 !== null ? `2,4 : ${toFixedFr(cy.avg24, 2)}` : ''}</span>
+                        </div>
+                      </button>
+                    ))}
+                    {prev && (d18 !== null || d24 !== null) && (
+                      <p className="text-[10.5px] font-bold text-[#5B4A2A]">
+                        Par rapport au cycle précédent :
+                        {d18 !== null && <span className={d18 >= 0 ? ' text-[#3B8F5C]' : ' text-[#C1633F]'}> barre 1,8 m {d18 >= 0 ? '+' : ''}{toFixedFr(d18, 2)} m/volée</span>}
+                        {d18 !== null && d24 !== null && ' •'}
+                        {d24 !== null && <span className={d24 >= 0 ? ' text-[#3B8F5C]' : ' text-[#C1633F]'}> barre 2,4 m {d24 >= 0 ? '+' : ''}{toFixedFr(d24, 2)} m/volée</span>}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Optional Croquis Technique */}
               {focusedChantier.croquisUrl && (
                 <div className="chantiers-flat-card p-4 space-y-2">
                   <span className="text-[10px] font-black uppercase tracking-wider text-[#9C8552] block relative">
-                    Croquis Technique de Coupe
+                    Croquis technique
                   </span>
                   <div className="rounded-xl overflow-hidden border border-dashed border-[#E4D5A8] max-h-48 flex items-center justify-center bg-[#FCF9F1] relative">
                     <img
@@ -1783,17 +2304,18 @@ export const Chantiers: React.FC = () => {
             <div className="p-5 bg-white border-t border-slate-200 space-y-2">
               <button
                 onClick={() => {
+                  setJournalFocusDate(null);
                   setSelectedChantierForVolees(focusedChantier);
                 }}
                 className="w-full bg-gradient-to-r from-[#C9962E] to-[#E0BC6E] hover:from-[#B9862A] hover:to-[#D0AC5E] text-white py-3 px-4 rounded-xl font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-sm border border-[#B9862A] cursor-pointer"
               >
                 <Flame className="w-4 h-4 text-slate-950" />
-                <span>Ouvrir le Journal Chronologique des Tirs ({fullStats.records.length})</span>
+                <span>Ouvrir le journal des tirs ({fullStats.records.length} lignes)</span>
                 <ArrowRight className="w-4 h-4 ml-auto text-slate-950" />
               </button>
 
               <p className="text-center text-[9.5px] font-bold uppercase tracking-wider text-slate-400 pt-1">
-                Fiche en lecture seule — modification depuis l'onglet Gestion des Chantiers
+                {canManage ? 'Modification depuis l\'onglet Gestion des chantiers' : 'Consultation seule'}
               </p>
             </div>
           </aside>
@@ -1804,8 +2326,11 @@ export const Chantiers: React.FC = () => {
 
   const curveSeries = useMemo(
     () => selectedMonth === 'all' ? buildMeterageSeries('month', curveYear) : buildMeterageSeries('day', selectedMonth),
-    [selectedMonth, curveYear, activeProductionDocs, activeChantiers, platformSettings, closuresMap]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedMonth, curveYear, rawByChantier, plannedSite, closuresMap]
   );
+  // Objectif de la courbe annuelle : le PRÉVU de l'année dans la Planification (jamais l'objectif total des projets)
+  const curveYearPlanned = useMemo(() => curveSeries.reduce((a, p) => a + (p.planned || 0), 0), [curveSeries]);
 
   // Segments du donut secteur — calcul indépendant, synchronisé sur le filtre temporel
   const sectorDonutSegments = SECTOR_CONFIG.map(cfg => {
@@ -1823,7 +2348,7 @@ export const Chantiers: React.FC = () => {
       color: cfg.color,
       meterage: Number(meterage.toFixed(1)),
       plannedMeterage: Number(planned.toFixed(1)),
-      progressPercent: planned > 0 ? Math.min(100, Math.round((meterage / planned) * 100)) : 0
+      progressPercent: planned > 0 ? Math.round((meterage / planned) * 100) : 0
     };
   });
 
@@ -1834,10 +2359,13 @@ export const Chantiers: React.FC = () => {
       const data = selectedMonth === 'all'
         ? getChantierVoleeData(c.id, c.plannedTotalMeterage)
         : getChantierMonthBreakdown(c.id, selectedMonth);
-      // Trouver la dernière volée réelle avec un métrage minier strictement positif (> 0)
-      const validRecords = data.records.filter(r => r.realMeterage > 0);
+      // Dernière VRAIE volée réalisée avec des mètres (une ligne sans explosif n'est pas une volée)
+      const validRecords = data.records.filter(r => countsInYieldAverage(r.realMeterage, r.realRounds, r.isRatee));
       const last = validRecords[0];
-      return last ? { chantier: c, last, classification: classifyVolee(last.realMeterage, last.barType) } : null;
+      // rendement PAR volée : une ligne de 2 volées pour 2,4 m vaut 1,2 m par volée, pas 2,4 m
+      const perRound = last ? last.realMeterage / Math.max(1, Number(last.realRounds) || 1) : 0;
+      const classification = last ? classifyVolee(perRound, last.barType) : null;
+      return last && classification ? { chantier: c, last, classification } : null;
     })
     .filter((x): x is { chantier: Chantier; last: VoleeRecord; classification: 'green' | 'orange' | 'red' } => x !== null);
 
@@ -1850,17 +2378,17 @@ export const Chantiers: React.FC = () => {
     .filter(c => c.status === 'ouvert')
     .map(c => {
       const stats = getChantierMonthBreakdown(c.id, selectedMonth);
-      const deltaPercent = stats.plannedMeterage > 0
-        ? Math.round(((stats.totalMeterage - stats.plannedMeterage) / stats.plannedMeterage) * 100)
-        : 0;
-      return { id: c.id, name: c.name, ...stats, deltaPercent };
+      // Même base que la carte : objectif du chantier (vue globale) ou prévu du mois (planning)
+      const pct = stats.plannedMeterage > 0 ? Math.round((stats.totalMeterage / stats.plannedMeterage) * 100) : 0;
+      const deltaPercent = pct - 100;
+      return { id: c.id, name: c.name, ...stats, pct, deltaPercent };
     })
     .filter(c => c.plannedMeterage > 0)
     .sort((a, b) => a.deltaPercent - b.deltaPercent);
   const worstGapChantier = chantierGapList.length > 0 ? chantierGapList[0] : null;
 
   return (
-    <div ref={cockpitRef} className={`bg-white border border-gray-200 rounded-2xl p-6 md:p-8 shadow-sm space-y-8 relative ${isFullscreen ? 'fixed inset-0 z-50 overflow-y-auto rounded-none border-none p-4 md:p-6' : ''}`}>
+    <div className="bg-white border border-gray-200 rounded-2xl p-6 md:p-8 shadow-sm space-y-8 relative">
 
       {/* Unified Executive Header Banner (Slim & Prestige Design) */}
       <div 
@@ -1895,15 +2423,15 @@ export const Chantiers: React.FC = () => {
             {/* Comparaison active (centrée) */}
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1.5">
               {selectedMonth !== 'all' && previousMonth && (
-                <div className="inline-flex items-center gap-1.5 bg-slate-900/80 backdrop-blur-md border border-emerald-400/40 px-3 py-1.5 rounded-xl text-emerald-400 text-[9.5px] font-black uppercase tracking-wider shadow-md">
-                  <TrendingUp className="w-3.5 h-3.5" />
-                  <span>Comparaison active : {formatMonthLabel(selectedMonth)} vs {formatMonthLabel(previousMonth)}</span>
+                <div className="inline-flex items-center gap-1.5 bg-white/90 backdrop-blur-md border border-[#E2C675] px-3 py-1.5 rounded-xl text-[#7C6A3E] text-[9.5px] font-black uppercase tracking-wider shadow-sm">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#C9962E]" />
+                  <span>{formatMonthLabel(selectedMonth)} comparé à {formatMonthLabel(previousMonth)}</span>
                 </div>
               )}
               {selectedMonth === 'all' && (
-                <div className="inline-flex items-center gap-1.5 bg-slate-900/80 backdrop-blur-md border border-amber-400/30 px-3 py-1.5 rounded-xl text-amber-200 text-[9.5px] font-black uppercase tracking-wider shadow-md">
-                  <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Vue Globale : Tout l'historique d'exploitation</span>
+                <div className="inline-flex items-center gap-1.5 bg-white/90 backdrop-blur-md border border-[#E2C675] px-3 py-1.5 rounded-xl text-[#7C6A3E] text-[9.5px] font-black uppercase tracking-wider shadow-sm">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#C9962E]" />
+                  <span>Vue globale : tout l'historique</span>
                 </div>
               )}
             </div>
@@ -1926,7 +2454,7 @@ export const Chantiers: React.FC = () => {
               onClick={() => setActiveTab('dashboard')}
               className={`px-5 py-2 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'dashboard'
-                  ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-md border border-[#b8860b]/30 scale-[1.02]'
+                  ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-md border border-[#b8860b]/30'
                   : 'text-[#5B4A2A] hover:text-[#1B2A44] hover:bg-white/80'
               }`}
             >
@@ -1937,7 +2465,7 @@ export const Chantiers: React.FC = () => {
               onClick={() => setActiveTab('gestion')}
               className={`px-5 py-2 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'gestion'
-                  ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-md border border-[#b8860b]/30 scale-[1.02]'
+                  ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-md border border-[#b8860b]/30'
                   : 'text-[#5B4A2A] hover:text-[#1B2A44] hover:bg-white/80'
               }`}
             >
@@ -1951,8 +2479,44 @@ export const Chantiers: React.FC = () => {
         <div className="hidden md:flex items-center justify-end flex-1" />
       </div>
 
+      {/* À surveiller : n'apparaît que s'il y a quelque chose à signaler (chantiers ouverts, dernier registre scellé) */}
+      {watchList.length > 0 && (
+        <div className="rounded-2xl border border-[#F0D9CC] bg-[#FFFAF6] px-4 py-3 flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-black uppercase tracking-wider text-[#A0634A] flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4" /> À surveiller ({watchList.length})
+            </span>
+            <span className="text-[10px] font-bold text-[#B3A480]">
+              Au dernier registre scellé ({fmtDayFr(refDate)}) • seuils réglables dans Administration › Paramètres opérationnels
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {watchList.map(({ c, a }, i) => (
+              <button
+                key={`${c.id}-${a.kind}-${i}`}
+                type="button"
+                onClick={() => setFocusedChantier(c)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-[#F0D9CC] hover:border-[#C1633F] text-[11px] text-[#3A3226] cursor-pointer transition-colors text-left"
+                title="Ouvrir la fiche du chantier"
+              >
+                {a.kind === 'inactive' ? <Clock className="w-3.5 h-3.5 text-[#B7791F] shrink-0" /> : a.kind === 'failed' ? <AlertTriangle className="w-3.5 h-3.5 text-[#C1633F] shrink-0" /> : <TrendingDown className="w-3.5 h-3.5 text-[#C1633F] shrink-0" />}
+                <strong>{chantierLabel(c)}</strong>
+                <span className="text-[#7C6A3E]">{alertText(a)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {activeTab === 'dashboard' && (
-        <>
+        <div className={presentation.on ? PRESENTATION_WRAPPER : 'contents'}>
+          {presentation.on && (
+            <PresentationBar
+              title="Répertoire des chantiers"
+              subtitle={`${selectedMonth === 'all' ? 'Vue globale' : formatMonthLabel(selectedMonth)} • ${presSector === null ? 'tous les secteurs' : SECTOR_CONFIG[presSector].label} • ← → secteurs`}
+              onExit={presentation.exit}
+            />
+          )}
           {/* Filtre Maître Temporel — Pilier Central de Synchronisation de la Page */}
           <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-[#fdfcfa] border border-[#E4D5A8] shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative overflow-hidden">
             <div className="flex items-center gap-3.5 relative">
@@ -1962,23 +2526,22 @@ export const Chantiers: React.FC = () => {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-black text-[#8B6B23] uppercase tracking-widest">
-                    Période d'Analyse Maître
+                    Période analysée
                   </span>
                   <span className="text-[9.5px] font-mono font-black px-2 py-0.5 rounded bg-white text-[#5B4A2A] border border-[#E4D5A8] shadow-2xs">
                     {selectedMonth === 'all' ? 'VUE GLOBALE' : formatMonthLabel(selectedMonth)}
                   </span>
                 </div>
                 <h3 className="text-sm sm:text-base font-black text-[#1B2A44] tracking-tight mt-0.5">
-                  {selectedMonth === 'all' 
-                    ? "Statistiques d'Exploitation Cumulées" 
-                    : `Statistiques d'Exploitation : ${formatMonthLabel(selectedMonth)}`}
+                  {selectedMonth === 'all'
+                    ? 'Cumul de tout l\'historique'
+                    : `Mois de ${formatMonthLabel(selectedMonth)}`}
                 </h3>
                 {selectedMonth !== 'all' && (() => {
                   const per = getMonthPeriod(selectedMonth, closuresMap);
-                  const fmt = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
                   return (
                     <p className="text-[10px] font-bold text-[#9C8552] mt-0.5">
-                      Période de clôture : du {fmt(per.start)} au {fmt(per.end)}{!per.endIsClosure ? ' (mois en cours, non clôturé)' : ''}
+                      Période de clôture : du {fmtDayFr(per.start)} au {fmtDayFr(per.end)}{!per.endIsClosure ? ' (mois en cours, non clôturé)' : ''}
                     </p>
                   );
                 })()}
@@ -2041,17 +2604,25 @@ export const Chantiers: React.FC = () => {
                 </button>
               )}
 
-              {/* All-time toggle button */}
+              {/* Bascule : mois en cours (horloge serveur) ↔ vue globale */}
               <button
                 type="button"
-                onClick={() => setSelectedMonth(selectedMonth === 'all' ? (availableMonths[0] || '2026-07') : 'all')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${
-                  selectedMonth === 'all'
-                    ? 'bg-amber-400 text-slate-950 border-amber-500/50 shadow-xs'
-                    : 'bg-white hover:bg-slate-50 text-slate-700 border-[#E4D5A8]'
-                }`}
+                onClick={() => setSelectedMonth(selectedMonth === 'all' ? monthKeyOfDate(serverTodayStr()) : 'all')}
+                className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border bg-white hover:bg-[#FCF3E3] text-[#5B4A2A] border-[#E4D5A8]"
               >
-                {selectedMonth === 'all' ? 'Vue Globale' : 'Voir Tout l\'Historique'}
+                {selectedMonth === 'all' ? 'Mois en cours' : 'Vue globale'}
+              </button>
+
+              {!presentation.on && <PresentationButton onClick={() => { setPresSector(null); presentation.enter(); }} />}
+
+              {/* Rapport imprimable de la période affichée */}
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(true)}
+                className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border border-[#b8860b]/30 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm inline-flex items-center gap-1.5"
+                title="Aperçu, impression et téléchargement du rapport de la période"
+              >
+                <Printer className="w-3.5 h-3.5" /> Rapport
               </button>
             </div>
           </div>
@@ -2063,19 +2634,21 @@ export const Chantiers: React.FC = () => {
             <KpiCard
               label={<>Avancement métrage {selectedMonth !== 'all' && `(${formatMonthLabel(selectedMonth)})`}</>}
               value={<CountUp value={siteMetrics.totalMeterage} decimals={0} suffix=" m" />}
-              unit={`(${siteMetrics.progressPercent} %)`}
+              unit={siteMetrics.effectivePlanned > 0 ? `(${siteMetrics.progressPercent} %)` : undefined}
               note={selectedMonth === 'all'
-                ? `Objectif total projet : ${fmtNum(siteMetrics.totalPlanned)} m`
-                : `Objectif du mois : ${fmtNum(siteMetrics.plannedMeterageMonth)} m (projet : ${fmtNum(siteMetrics.totalPlanned)} m)`}
+                ? `Objectif cumulé des chantiers : ${fmtNum(siteMetrics.totalPlanned)} m`
+                : siteMetrics.plannedMeterageMonth > 0
+                  ? `Prévu du mois (planning) : ${fmtNum(siteMetrics.plannedMeterageMonth)} m`
+                  : 'Aucun prévu dans la planification ce mois'}
               icon={<Target className="w-5 h-5" />}
             >
-              {selectedMonth !== 'all' && (
+              {selectedMonth !== 'all' && siteMetrics.prevTotalMeterage > 0 && (
                 <span className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-md ${siteMetrics.deltaPercent >= 0 ? 'bg-[#F1F7F1] text-[#3B8F5C]' : 'bg-[#FBF1EC] text-[#C1633F]'}`}>
-                  {siteMetrics.deltaPercent >= 0 ? '+' : ''}{siteMetrics.deltaPercent} % vs mois -1
+                  {siteMetrics.deltaPercent >= 0 ? '+' : ''}{siteMetrics.deltaPercent} % vs mois précédent{selectedMonth === monthKeyOfDate(serverTodayStr()) ? ' (mois non terminé)' : ''}
                 </span>
               )}
               {(() => {
-                const vals = curveSeries.map(p => p.meterage);
+                const vals = curveSeries.filter(p => p.meterage !== null).map(p => p.meterage as number);
                 if (vals.length < 2) return null;
                 const max = Math.max(...vals, 1);
                 const min = Math.min(...vals, 0);
@@ -2093,7 +2666,9 @@ export const Chantiers: React.FC = () => {
             {(() => {
               const kpiAvg18 = avgPerRound(siteMetrics.meterage18m, siteMetrics.rounds18m);
               const kpiAvg24 = avgPerRound(siteMetrics.meterage24m, siteMetrics.rounds24m);
-              const empty = kpiAvg18 === null && kpiAvg24 === null;
+              // Autres barres (cheminée) : moyenne à part, neutre si aucun seuil n'est réglé
+              const otherBars = barsIn(siteMetrics.byBar).filter(b => b !== '1.8m' && b !== '2.4m');
+              const empty = kpiAvg18 === null && kpiAvg24 === null && otherBars.length === 0;
               return (
                 <KpiCard
                   label="Moyenne de rendement"
@@ -2120,6 +2695,19 @@ export const Chantiers: React.FC = () => {
                           <span className="text-[#3B8F5C] bg-[#F1F7F1] border border-[#DCEBDD] px-2 py-0.5 rounded-md text-[10px] font-black">{siteMetrics.rounds24m} × 2,4 m</span>
                         </div>
                       )}
+                      {otherBars.map(b => {
+                        const v = siteMetrics.byBar[b]!;
+                        const avg = avgPerRound(v.meters, v.rounds);
+                        if (avg === null) return null;
+                        const lvl = classifyYieldOrNull(avg, b);
+                        return (
+                          <div key={b} className="flex items-baseline flex-wrap gap-1.5">
+                            <span className={`text-base font-black font-mono ${lvl === 'performant' ? 'text-[#3B8F5C]' : lvl === 'faible' ? 'text-[#C1633F]' : lvl === 'acceptable' ? 'text-[#D97706]' : 'text-slate-700'}`}>{toFixedFr(avg, 2)}</span>
+                            <span className="text-xs font-bold text-[#9C8552]">m/volée</span>
+                            <span className="text-[#7C6A3E] bg-[#FCF3E3] border border-[#E2C675] px-2 py-0.5 rounded-md text-[10px] font-black">{v.rounds} × {barLabelOf(b)}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </KpiCard>
@@ -2137,12 +2725,15 @@ export const Chantiers: React.FC = () => {
 
             {/* KPI 4: bascule Explosif au mètre <-> Taux de réussite */}
             <KpiCard
-              label={kpi4Alt ? 'Taux de réussite' : 'Explosif au mètre'}
+              label={kpi4Alt ? 'Réussite des tirs' : 'ANFO au mètre'}
               value={kpi4Alt
-                ? <CountUp value={siteMetrics.successRate} decimals={0} suffix=" %" />
+                ? (siteMetrics.successRate === null ? '—' : <CountUp value={siteMetrics.successRate} decimals={0} suffix=" %" />)
                 : <CountUp value={siteMetrics.anfoPerMeter} decimals={1} />}
               unit={kpi4Alt ? undefined : 'kg/m'}
-              note={kpi4Alt ? `${siteMetrics.totalRounds} tirs / ${siteMetrics.totalTirs}` : `${fmtKg(siteMetrics.totalAnfo)} kg ANFO cumulé`}
+              tone={kpi4Alt && siteMetrics.successRate !== null ? (siteMetrics.successRate >= 100 ? 'ok' : siteMetrics.successRate >= RED_BELOW_PCT ? 'warn' : 'bad') : 'neutral'}
+              note={kpi4Alt
+                ? `${fmtNum(siteMetrics.totalRounds)} volées réussies sur ${fmtNum(siteMetrics.totalTirs)} tirs`
+                : `${fmtKg(siteMetrics.totalAnfo)} kg d'ANFO sur la période`}
               icon={kpi4Alt ? <CheckCircle2 className="w-5 h-5" /> : <Flame className="w-5 h-5" />}
             >
               <button
@@ -2159,14 +2750,10 @@ export const Chantiers: React.FC = () => {
 
           {/* Courbe d'avancement (Phase 5/8) — habillage marbre/or (Phase 3/7 style) */}
           <div className="chantiers-flat-card p-5 mb-8">
-            <svg viewBox="0 0 680 260" className="absolute inset-0 w-full h-full opacity-30 pointer-events-none" aria-hidden="true">
-              <path d="M -20 200 Q 150 120 300 180 T 700 90" fill="none" stroke="#D9AE4E" strokeWidth="0.6" />
-              <path d="M -20 40 Q 200 90 400 30 T 700 110" fill="none" stroke="#D9AE4E" strokeWidth="0.5" />
-            </svg>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4 relative">
               <div>
                 <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest">
-                  Courbe d'Avancement {selectedMonth === 'all' ? `— Année ${curveYear}` : `— ${formatMonthLabel(selectedMonth)}`}
+                  Courbe d'avancement {selectedMonth === 'all' ? `— année ${curveYear}` : `— ${formatMonthLabel(selectedMonth)}`}
                 </h3>
                 <div className="flex flex-wrap items-center gap-3 mt-1 text-[10px] font-bold text-[#9C8552]">
                   <span className="flex items-center gap-1.5">
@@ -2176,15 +2763,17 @@ export const Chantiers: React.FC = () => {
                   {selectedMonth !== 'all' && (
                     <span className="flex items-center gap-1.5">
                       <span className="w-3.5 h-0.5 border-t-2 border-dashed border-[#B3A480]" />
-                      Planifié ({fmtNum(siteMetrics.plannedMeterageMonth)} m)
+                      Prévu par jour (planning)
                     </span>
                   )}
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3.5 h-0.5 border-t border-dotted border-[#B3A480]" />
-                    {selectedMonth === 'all' 
-                      ? `Progression vers objectif annuel (${fmtNum(siteMetrics.totalPlanned)} m)` 
-                      : `Progression vers objectif du mois (${fmtNum(siteMetrics.plannedMeterageMonth)} m)`}
-                  </span>
+                  {(selectedMonth === 'all' ? curveYearPlanned : siteMetrics.plannedMeterageMonth) > 0 && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3.5 h-0.5 border-t border-dotted border-[#B3A480]" />
+                      {selectedMonth === 'all'
+                        ? `Cumul vs prévu de l'année (planning : ${fmtNum(curveYearPlanned)} m)`
+                        : `Cumul vs prévu du mois (planning : ${fmtNum(siteMetrics.plannedMeterageMonth)} m)`}
+                    </span>
+                  )}
                 </div>
               </div>
               {selectedMonth !== 'all' && (
@@ -2203,14 +2792,17 @@ export const Chantiers: React.FC = () => {
                 <ProgressCurve
                   series={curveSeries}
                   granularity={selectedMonth === 'all' ? 'month' : 'day'}
-                  target={selectedMonth === 'all' ? siteMetrics.totalPlanned : siteMetrics.plannedMeterageMonth}
-                  targetLabel={selectedMonth === 'all' ? "Cumul vers l'objectif annuel" : `Cumul vers l'objectif ${formatMonthLabel(selectedMonth)}`}
+                  target={selectedMonth === 'all' ? curveYearPlanned : siteMetrics.plannedMeterageMonth}
+                  targetLabel={selectedMonth === 'all' ? "Cumul vs prévu de l'année" : 'Cumul vs prévu du mois'}
                   onPointClick={(point) => {
                     if (selectedMonth === 'all') {
                       setSelectedMonth(point.key);
                     }
                   }}
                 />
+                {selectedMonth === 'all' && curveYear === serverTodayStr().substring(0, 4) && (
+                  <p className="text-[10px] font-bold text-[#9C8552] mt-1 px-1">* Mois en cours, pas encore clôturé : son métrage n'est que partiel.</p>
+                )}
               </div>
               {selectedMonth === 'all' && (
                 <div className="w-full lg:w-40 flex-shrink-0">
@@ -2223,20 +2815,19 @@ export const Chantiers: React.FC = () => {
                       <option key={y} value={y}>{y}</option>
                     ))}
                   </select>
-                  <div className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible lg:max-h-[210px] lg:overflow-y-auto pb-1 lg:pb-0">
+                  <div className="grid grid-cols-6 lg:grid-cols-2 gap-1">
                     {Array.from({ length: 12 }, (_, i) => {
                       const mKey = `${curveYear}-${String(i + 1).padStart(2, '0')}`;
-                      const label = new Date(Number(curveYear), i, 1).toLocaleDateString('fr-FR', { month: 'short' });
+                      const label = new Date(Date.UTC(Number(curveYear), i, 1, 12)).toLocaleDateString('fr-FR', { month: 'short', timeZone: 'UTC' });
+                      const isFuture = mKey > monthKeyOfDate(serverTodayStr());
                       return (
                         <button
                           type="button"
                           key={mKey}
+                          disabled={isFuture}
                           onClick={() => setSelectedMonth(mKey)}
-                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold text-left whitespace-nowrap transition-colors cursor-pointer ${
-                            selectedMonth === mKey
-                              ? 'bg-amber-400 text-slate-950'
-                              : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-                          }`}
+                          className="px-2 py-1.5 rounded-lg text-[11px] font-bold text-center whitespace-nowrap transition-colors cursor-pointer bg-[#FAF7F0] text-[#5B4A2A] border border-[#ECE4D3] hover:bg-[#FCF3E3] disabled:opacity-35 disabled:cursor-not-allowed"
+                          title={isFuture ? 'Mois à venir' : `Voir ${formatMonthLabel(mKey)}`}
                         >
                           {label.charAt(0).toUpperCase() + label.slice(1)}
                         </button>
@@ -2251,45 +2842,58 @@ export const Chantiers: React.FC = () => {
 {/* 3 grandes cartes (Phase 6/8) — habillage marbre/or (Phase 4/7 style) */}
 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
 
-  {/* Carte 1: Réalisé vs Planifié */}
+  {/* Carte 1 : Réalisé vs prévu — un seul chiffre global masque les écarts, d'où le détail par chantier */}
   <div className="chantiers-flat-card p-5">
-    <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest mb-4 relative">Réalisé vs Planifié</h3>
-    <div className="flex items-end justify-between mb-3 relative">
+    <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest mb-4">
+      {selectedMonth === 'all' ? 'Réalisé vs objectif' : 'Réalisé vs prévu'}
+    </h3>
+    <div className="flex items-end justify-between mb-3 gap-3">
       <div>
         <span className="text-[10px] font-black text-[#9C8552] uppercase tracking-wide block mb-0.5">Réalisé</span>
         <span className="text-xl font-black text-[#1B2A44] font-mono">{fmtNum(siteMetrics.totalMeterage)} m</span>
       </div>
-      <svg width="18" height="34" viewBox="0 0 18 34" aria-hidden="true">
-        <line x1="9" y1="0" x2="9" y2="34" stroke="#D9AE4E" strokeWidth="0.8" strokeDasharray="2,3" />
-      </svg>
       <div className="text-right">
         <span className="text-[10px] font-black text-[#9C8552] uppercase tracking-wide block mb-0.5">
-          Planifié ({selectedMonth === 'all' ? 'global' : 'période'})
+          {selectedMonth === 'all' ? 'Objectif cumulé' : 'Prévu (planning)'}
         </span>
         <span className="text-xl font-black text-[#B3A480] font-mono">
-          {selectedMonth === 'all' ? fmtNum(siteMetrics.totalPlanned) : toFixedFr(siteMetrics.plannedMeterageMonth, 0)} m
+          {siteMetrics.effectivePlanned > 0 ? `${fmtNum(siteMetrics.effectivePlanned)} m` : '—'}
         </span>
       </div>
     </div>
+    {siteMetrics.effectivePlanned > 0 ? (
+      <span className={`inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-1 rounded-lg bg-white border border-[#ECE4D3] ${rateTextClass(siteMetrics.progressPercent)}`}>
+        {siteMetrics.progressPercent >= 100 ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
+        {siteMetrics.progressPercent} % {selectedMonth === 'all' ? 'de l\'objectif cumulé' : 'du prévu'}
+      </span>
+    ) : (
+      <span className="text-[11px] font-bold text-[#B3A480] italic">Aucun prévu dans la planification pour cette période</span>
+    )}
     {(() => {
-      const targetPlanned = selectedMonth === 'all' ? siteMetrics.totalPlanned : siteMetrics.plannedMeterageMonth;
-      const delta = targetPlanned > 0
-        ? Math.round(((siteMetrics.totalMeterage - targetPlanned) / targetPlanned) * 100)
-        : 0;
-      const positive = delta >= 0;
+      // Détail par chantier ouvert : le total peut être « dans la cible » alors qu'un chantier dépasse et un autre est à l'arrêt
+      const open = chantierGapList;
+      const above = open.filter(c => c.totalMeterage >= c.plannedMeterage).length;
+      const below = open.filter(c => c.totalMeterage > 0 && c.totalMeterage < c.plannedMeterage).length;
+      const zero = open.filter(c => c.totalMeterage <= 0).length;
+      if (open.length === 0) return null;
       return (
-        <span className={`relative inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-1 rounded-lg ${positive ? 'bg-[#F1F7F1] text-[#3B8F5C] border border-[#DCEBDD]' : 'bg-[#FBF1EC] text-[#C1633F] border border-[#F0D9CC]'}`}>
-          {positive ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
-          {positive ? '+' : ''}{delta}% vs cible
-        </span>
+        <div className="mt-3 grid grid-cols-3 gap-1.5 text-center">
+          <div className="rounded-lg bg-[#F1F7F1] border border-[#DCEBDD] py-1.5"><div className="text-sm font-black text-[#3B8F5C] font-mono">{above}</div><div className="text-[9px] font-bold text-[#5B7F63] uppercase">{selectedMonth === 'all' ? 'Objectif atteint' : 'Prévu atteint'}</div></div>
+          <div className="rounded-lg bg-[#FDF6E7] border border-[#F1E0B8] py-1.5"><div className="text-sm font-black text-[#B7791F] font-mono">{below}</div><div className="text-[9px] font-bold text-[#9C7A3A] uppercase">En dessous</div></div>
+          <div className="rounded-lg bg-[#FBF1EC] border border-[#F0D9CC] py-1.5"><div className="text-sm font-black text-[#C1633F] font-mono">{zero}</div><div className="text-[9px] font-bold text-[#A0634A] uppercase">Sans avancement</div></div>
+        </div>
       );
     })()}
-    {worstGapChantier && (
-      <div className="mt-4 pt-3 border-t border-dashed border-[#ECE0C4] relative">
-        <span className="text-[10px] font-black text-[#B3A480] uppercase tracking-wide block mb-1">Plus gros écart</span>
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-[#3A3226]">{chantierLabel(worstGapChantier)}</span>
-          <span className="text-xs font-black text-[#C1633F]">{worstGapChantier.deltaPercent}%</span>
+    {worstGapChantier && worstGapChantier.deltaPercent < 0 && (
+      <div className="mt-3 pt-3 border-t border-dashed border-[#ECE0C4]">
+        <span className="text-[10px] font-black text-[#B3A480] uppercase tracking-wide block mb-1">
+          {selectedMonth === 'all' ? 'Chantier ouvert le moins avancé' : 'Plus gros retard sur le prévu'}
+        </span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[#3A3226] truncate">{chantierLabel(worstGapChantier)}</span>
+          <span className={`text-xs font-black whitespace-nowrap ${rateTextClass(worstGapChantier.pct)}`}>
+            {fmtNum(worstGapChantier.totalMeterage)} / {fmtNum(worstGapChantier.plannedMeterage)} m ({worstGapChantier.pct} %)
+          </span>
         </div>
       </div>
     )}
@@ -2297,16 +2901,16 @@ export const Chantiers: React.FC = () => {
 
   {/* Carte 2: Métrage par Secteur */}
   <div className="chantiers-flat-card p-5">
-    <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest mb-2 relative">Métrage par Secteur</h3>
+    <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest mb-2 relative">Métrage par secteur</h3>
     <div className="relative">
-      <SectorDonut segments={sectorDonutSegments} totalMeterage={siteMetrics.totalMeterage} />
+      <SectorDonut segments={sectorDonutSegments} totalMeterage={siteMetrics.totalMeterage} planLabel={selectedMonth === 'all' ? "de l'objectif" : 'du prévu'} />
     </div>
   </div>
 
   {/* Carte 3: État des Chantiers */}
   <div className="chantiers-flat-card p-5">
     <div className="flex items-center justify-between mb-3">
-      <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest relative">État des Chantiers</h3>
+      <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest relative">État des chantiers</h3>
       <span className="text-[10px] font-bold text-[#8C7A5B] bg-[#F4EFE6] px-2 py-0.5 rounded-full">Dernière volée</span>
     </div>
     {(() => {
@@ -2367,7 +2971,7 @@ export const Chantiers: React.FC = () => {
             >
               <span className="flex items-center gap-2 text-xs font-bold text-[#3A3226]">
                 <TrendingDown className="w-4 h-4 text-[#C1633F]" />
-                Avancement Faible <span className="text-[10px] font-medium text-[#8C7A5B] hidden sm:inline">(&le;{fmtNum(YIELD_THRESHOLDS['1.8m'].faible, 2)} m / &le;{fmtNum(YIELD_THRESHOLDS['2.4m'].faible, 2)} m)</span>
+                Avancement faible <span className="text-[10px] font-medium text-[#8C7A5B] hidden sm:inline">(&le;{fmtNum(YIELD_THRESHOLDS['1.8m'].faible, 2)} m / &le;{fmtNum(YIELD_THRESHOLDS['2.4m'].faible, 2)} m)</span>
               </span>
               <span className="text-sm font-black text-[#C1633F] font-mono">{faibleChantiers.length}</span>
             </button>
@@ -2383,7 +2987,7 @@ export const Chantiers: React.FC = () => {
       <div className="mt-3 pt-3 border-t border-dashed border-[#ECE0C4] space-y-1.5 max-h-[220px] overflow-y-auto relative pr-1">
         <div className="text-[10px] font-black uppercase tracking-wider text-[#8C7A5B] px-1 mb-1 flex items-center justify-between">
           <span>
-            {etatChantiersOpen === 'performant' ? 'Chantiers Performants' : etatChantiersOpen === 'acceptable' ? 'Chantiers Conformes / Acceptables' : 'Chantiers Avancement Faible'}
+            {etatChantiersOpen === 'performant' ? 'Chantiers performants' : etatChantiersOpen === 'acceptable' ? 'Chantiers acceptables' : 'Chantiers à avancement faible'}
           </span>
           <span className="font-mono">
             {etatChantiersOpen === 'performant' ? performantChantiers.length : etatChantiersOpen === 'acceptable' ? acceptableChantiers.length : faibleChantiers.length}
@@ -2398,9 +3002,9 @@ export const Chantiers: React.FC = () => {
         ).map(x => (
           <div key={x.chantier.id} className="flex items-center justify-between text-[11px] px-2 py-1.5 rounded-lg bg-[#FAF8F5] border border-[#EFE8DC]/80 hover:bg-[#F4EFE6] transition-colors">
             <div className="flex items-center gap-1.5">
-              <span className="font-bold text-[#1B2A44]">Chantier {chantierLabel(x.chantier)}</span>
+              <span className="font-bold text-[#1B2A44]">{chantierLabel(x.chantier)}</span>
               <span className="text-[10px] font-semibold text-[#8C7A5B] bg-[#ECE4D3] px-1.5 py-0.5 rounded">
-                (Barre {x.last.barType})
+                barre {x.last.barType ? barLabelOf(x.last.barType) : '—'} • {fmtDayFr(x.last.date)}
               </span>
             </div>
             <span className={`font-black px-2 py-0.5 rounded-md font-mono text-[11px] ${
@@ -2408,7 +3012,7 @@ export const Chantiers: React.FC = () => {
               x.classification === 'orange' ? 'bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A]' :
               'bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA]'
             }`}>
-              {toFixedFr(x.last.realMeterage, 1)} m
+              {toFixedFr(x.last.realMeterage, 1)} m{(Number(x.last.realRounds) || 1) > 1 ? ` (${Number(x.last.realRounds)} vol. · ${toFixedFr(x.last.realMeterage / Number(x.last.realRounds), 2)} m/vol.)` : ''}
             </span>
           </div>
         ))}
@@ -2439,10 +3043,10 @@ export const Chantiers: React.FC = () => {
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input 
                 type="text"
-                placeholder="Rechercher par nom ou secteur..."
+                placeholder="Rechercher un chantier…"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="w-full bg-white border border-gray-200 focus:border-[#00BFFF] focus:ring-1 focus:ring-[#00BFFF]/30 rounded-xl pl-10 pr-4 py-2.5 text-xs font-semibold outline-none transition-all placeholder:text-slate-400 text-slate-700"
+                className="w-full bg-white border border-gray-200 focus:border-[#C9962E] focus:ring-1 focus:ring-[#C9962E]/30 rounded-xl pl-10 pr-4 py-2.5 text-xs font-semibold outline-none transition-all placeholder:text-slate-400 text-slate-700"
               />
               {searchQuery && (
                 <button 
@@ -2457,53 +3061,67 @@ export const Chantiers: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
               {/* Sector Filter */}
               <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-3 py-2 shadow-2xs">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Secteur:</span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Secteur :</span>
                 <select
                   value={sectorFilter}
                   onChange={e => setSectorFilter(e.target.value)}
                   className="text-xs font-bold text-slate-700 outline-none bg-transparent cursor-pointer"
                 >
                   <option value="all">Tous les secteurs</option>
-                  <option value="imiter_est">Imiter Est & Bure</option>
-                  <option value="imiter_2">Imiter 2</option>
-                  <option value="imiter_1">Imiter 1</option>
+                  {SECTOR_CONFIG.map(cfg => <option key={cfg.id} value={cfg.id}>{cfg.label}</option>)}
                 </select>
               </div>
 
               {/* Status Filter */}
               <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-3 py-2 shadow-2xs">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Statut:</span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Statut :</span>
                 <select
                   value={statusFilter}
                   onChange={e => setStatusFilter(e.target.value as any)}
                   className="text-xs font-bold text-slate-700 outline-none bg-transparent cursor-pointer"
                 >
                   <option value="all">Tous</option>
-                  <option value="ouvert">Actifs</option>
-                  <option value="fermé">Clôturés</option>
+                  <option value="ouvert">Ouverts</option>
+                  <option value="fermé">Fermés</option>
                 </select>
               </div>
 
               {/* Size Filter */}
               <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-3 py-2 shadow-2xs">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Gabarit:</span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Section :</span>
                 <select
                   value={sizeFilter}
                   onChange={e => setSizeFilter(e.target.value as any)}
                   className="text-xs font-bold text-slate-700 outline-none bg-transparent cursor-pointer"
                 >
-                  <option value="all">Tous</option>
-                  <option value="9m2">9 m²</option>
-                  <option value="12m2">12 m²</option>
+                  <option value="all">Toutes</option>
+                  <option value="4">4 m²</option>
+                  <option value="9">9 m²</option>
+                  <option value="12">12 m²</option>
                 </select>
               </div>
 
-              {(searchQuery || statusFilter !== 'all' || sizeFilter !== 'all' || sectorFilter !== 'all') && (
+              {/* Filtre par type d'avancement */}
+              <div className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-3 py-2 shadow-2xs">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Type :</span>
+                <select
+                  value={typeFilter}
+                  onChange={e => setTypeFilter(e.target.value as any)}
+                  className="text-xs font-bold text-slate-700 outline-none bg-transparent cursor-pointer"
+                >
+                  <option value="all">Tous</option>
+                  {ADVANCE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                  <option value="annexes">Travaux annexes seulement</option>
+                </select>
+              </div>
+
+              {(searchQuery || statusFilter !== 'all' || sizeFilter !== 'all' || typeFilter !== 'all' || sectorFilter !== 'all') && (
                 <button
                   onClick={() => {
                     setSearchQuery('');
                     setStatusFilter('all');
                     setSizeFilter('all');
+                    setTypeFilter('all');
                     setSectorFilter('all');
                   }}
                   className="text-[10px] text-rose-500 hover:text-rose-700 font-extrabold uppercase tracking-wider py-2 px-3 rounded-xl hover:bg-rose-50 transition-colors cursor-pointer"
@@ -2522,7 +3140,7 @@ export const Chantiers: React.FC = () => {
                   onClick={() => setTableSortBy('meterage')}
                   className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                     tableSortBy === 'meterage'
-                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-xs'
                       : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                   }`}
                   title="Trier par métrage réalisé sur la période"
@@ -2534,7 +3152,7 @@ export const Chantiers: React.FC = () => {
                   onClick={() => setTableSortBy('progress')}
                   className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                     tableSortBy === 'progress'
-                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-xs'
                       : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                   }`}
                   title="Trier par pourcentage d'avancement"
@@ -2546,7 +3164,7 @@ export const Chantiers: React.FC = () => {
                   onClick={() => setTableSortBy('cadence18')}
                   className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                     tableSortBy === 'cadence18'
-                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-xs'
                       : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                   }`}
                   title="Trier par cadence moyenne m/volée en barre 1,8 m"
@@ -2558,7 +3176,7 @@ export const Chantiers: React.FC = () => {
                   onClick={() => setTableSortBy('cadence24')}
                   className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                     tableSortBy === 'cadence24'
-                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-xs'
                       : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                   }`}
                   title="Trier par cadence moyenne m/volée en barre 2,4 m"
@@ -2570,7 +3188,7 @@ export const Chantiers: React.FC = () => {
                   onClick={() => setTableSortBy('name')}
                   className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                     tableSortBy === 'name'
-                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-xs'
                       : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                   }`}
                   title="Trier par identifiant de chantier"
@@ -2586,7 +3204,9 @@ export const Chantiers: React.FC = () => {
           </div>
 
           {/* Tableau détaillé groupé par secteur — enrichi (Phase B) */}
-          {SECTOR_CONFIG.map(cfg => {
+          {SECTOR_CONFIG.map((cfg, cfgIdx) => {
+            // Mode présentation : un secteur par écran (flèches ← →)
+            if (presentation.on && presSector !== null && presSector !== cfgIdx) return null;
             const secChantiers = filteredChantiers.filter(c => cfg.matches(c.sector));
             if (secChantiers.length === 0) return null;
 
@@ -2638,22 +3258,23 @@ export const Chantiers: React.FC = () => {
                     <thead>
                       <tr className="bg-[#FCF9F1]">
                         <th className="text-left px-4 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Chantier</th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Gabarit</th>
+                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Section</th>
                         <th className="text-right px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
-                          {selectedMonth === 'all' ? 'Planifié Projet' : 'Planifié Mois'}
+                          {selectedMonth === 'all' ? 'Objectif' : 'Prévu mois'}
                         </th>
                         <th className="text-right px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
-                          {selectedMonth === 'all' ? 'Réalisé Cumulé' : 'Réalisé Mois'}
+                          {selectedMonth === 'all' ? 'Réalisé cumulé' : 'Réalisé mois'}
                         </th>
-                        <th className="text-left px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap w-[16%]">
-                          {selectedMonth === 'all' ? 'Avancement Total' : 'Taux Réalisation'}
+                        <th className="text-left px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap w-[18%]">
+                          {selectedMonth === 'all' ? 'Galerie • % de l\'objectif' : '% du prévu'}
                         </th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">1,8 m</th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">2,4 m</th>
+                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title={`Métrage par mois clôturé, de ${monthShortLabel(lastClosedMonths[0])} à ${monthShortLabel(lastClosedMonths[lastClosedMonths.length - 1])}`}>
+                          6 derniers mois
+                        </th>
+                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title="Volées réalisées avec des mètres, par barre (cheminée comprise)">Volées par barre</th>
                         <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Ratées</th>
                         <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Succès</th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Cad. 1,8 m</th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Cad. 2,4 m</th>
+                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title="Mètres par volée, chaque barre avec ses propres seuils">Cadence par barre</th>
                         <th className="text-center px-4 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Activité</th>
                       </tr>
                     </thead>
@@ -2665,9 +3286,10 @@ export const Chantiers: React.FC = () => {
                         const plannedValue = isMonthView
                           ? stats.plannedMeterage
                           : (c.plannedTotalMeterage || stats.plannedMeterage);
+                        // Pourcentage réel (non plafonné) ; seule la barre graphique est limitée à sa largeur
                         const progressPct = plannedValue > 0
-                          ? Math.min(100, Math.round((stats.totalMeterage / plannedValue) * 100))
-                          : 0;
+                          ? Math.round((stats.totalMeterage / plannedValue) * 100)
+                          : null;
                         return (
                           <tr
                             key={c.id}
@@ -2682,46 +3304,45 @@ export const Chantiers: React.FC = () => {
                                 )}
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5 text-center text-[#9C8552] whitespace-nowrap">{c.galleryType}</td>
+                            <td className="px-2.5 py-2.5 text-center text-[#9C8552] whitespace-nowrap">{sectionLabelTxt(chantierSection(c))}</td>
                             <td className="px-2.5 py-2.5 text-right text-[#9C8552] font-mono whitespace-nowrap">
-                              {plannedValue > 0 ? `${fmtNum(plannedValue)} m` : (isMonthView ? '-' : '0 m')}
+                              {plannedValue > 0 ? `${fmtNum(plannedValue)} m` : '—'}
                             </td>
                             <td className="px-2.5 py-2.5 text-right text-[#3A3226] font-mono font-semibold whitespace-nowrap">
                               {stats.totalMeterage > 0 ? `${fmtNum(stats.totalMeterage)} m` : '0 m'}
                             </td>
                             <td className="px-2.5 py-2.5">
-                              {hasActivity || !isMonthView ? (
+                              {!isMonthView && insightsByChantier.get(c.id) ? (
+                                <div className="flex items-center gap-2">
+                                  <GalleryRibbon data={insightsByChantier.get(c.id)!.ribbon} className="flex-1 min-w-[90px]" />
+                                  <span className={`text-[10px] font-black w-11 text-right font-mono ${rateTextClass(progressPct)}`}>{progressPct === null ? '—' : `${progressPct} %`}</span>
+                                </div>
+                              ) : progressPct !== null ? (
                                 <div className="flex items-center gap-2">
                                   <div className="flex-1 h-1.5 bg-[#F1EEE6] rounded-full overflow-hidden min-w-[50px]">
-                                    <div className="h-full rounded-full transition-all" style={{ width: `${progressPct}%`, background: `linear-gradient(90deg, ${cfg.color}, ${cfg.lightColor})` }} />
+                                    <div className="h-full rounded-full transition-all" style={{ width: `${Math.min(100, progressPct)}%`, background: progressPct > 100 ? 'linear-gradient(90deg,#3B8F5C,#6DBB8A)' : `linear-gradient(90deg, ${cfg.color}, ${cfg.lightColor})` }} />
                                   </div>
-                                  <span className="text-[10px] font-black text-[#5B4A2A] w-8 text-right font-mono">{progressPct}%</span>
+                                  <span className={`text-[10px] font-black w-11 text-right font-mono ${rateTextClass(progressPct)}`}>{progressPct} %</span>
                                 </div>
                               ) : (
                                 <span className="text-[9.5px] font-bold text-slate-400 italic">
-                                  Inactif ce mois
+                                  {isMonthView ? (hasActivity ? 'Sans prévu ce mois' : 'Inactif ce mois') : 'Objectif non renseigné'}
                                 </span>
                               )}
                             </td>
-                            <td className="px-2.5 py-2.5 text-center font-semibold text-[#5B4A2A]">{hasActivity || !isMonthView ? stats.rounds18m : '-'}</td>
-                            <td className="px-2.5 py-2.5 text-center font-semibold text-[#5B4A2A]">{hasActivity || !isMonthView ? stats.rounds24m : '-'}</td>
-                            <td className="px-2.5 py-2.5 text-center font-semibold text-[#C1633F]">{hasActivity || stats.failedRounds > 0 || !isMonthView ? stats.failedRounds : '-'}</td>
-                            <td className="px-2.5 py-2.5 text-center font-bold text-[#3B8F5C]">{hasActivity || stats.failedRounds > 0 || !isMonthView ? `${stats.successRate}%` : '-'}</td>
-                            <td className="px-2.5 py-2.5 text-center font-mono">
-                              {(() => {
-                                const cellAvg = avgPerRound(stats.meterage18m, stats.rounds18m);
-                                return hasActivity && cellAvg !== null
-                                  ? <span className={`font-bold ${yieldColorClass(cellAvg, '1.8m')}`}>{toFixedFr(cellAvg, 2)}</span>
-                                  : <span className="text-[#5B4A2A]">-</span>;
-                              })()}
+                            <td className="px-2.5 py-2.5 text-center">
+                              <MonthSparkline
+                                points={(monthlyByChantier.get(c.id) || []).map(p => ({ month: p.month, label: formatMonthLabel(p.month), meters: p.meters }))}
+                                onPick={mk => setSelectedMonth(mk)}
+                              />
                             </td>
+                            <td className="px-2.5 py-2.5 text-center font-semibold text-[#5B4A2A] whitespace-nowrap text-[11px]">{hasActivity || !isMonthView ? barCountsText(stats.byBar) : '-'}</td>
+                            <td className="px-2.5 py-2.5 text-center font-semibold text-[#C1633F]">{hasActivity || stats.failedRounds > 0 || !isMonthView ? stats.failedRounds : '-'}</td>
+                            <td className={`px-2.5 py-2.5 text-center font-bold ${rateTextClass(stats.successRate)}`}>{fmtRate(stats.successRate)}</td>
                             <td className="px-2.5 py-2.5 text-center font-mono">
-                              {(() => {
-                                const cellAvg = avgPerRound(stats.meterage24m, stats.rounds24m);
-                                return hasActivity && cellAvg !== null
-                                  ? <span className={`font-bold ${yieldColorClass(cellAvg, '2.4m')}`}>{toFixedFr(cellAvg, 2)}</span>
-                                  : <span className="text-[#5B4A2A]">-</span>;
-                              })()}
+                              {hasActivity && barsIn(stats.byBar).length > 0
+                                ? <YieldByBar byBar={stats.byBar} size="sm" showCount={false} />
+                                : <span className="text-[#5B4A2A]">-</span>}
                             </td>
                             <td className="px-4 py-2.5 text-center">
                               {isMonthView ? (
@@ -2749,7 +3370,7 @@ export const Chantiers: React.FC = () => {
           })}
         </div>
       )}
-        </>
+        </div>
       )}
 
       {activeTab === 'gestion' && (
@@ -2760,19 +3381,23 @@ export const Chantiers: React.FC = () => {
               <div>
                 <h2 className="text-base font-black text-[#1B2A44] uppercase tracking-wide flex items-center gap-2">
                   <Layers className="w-4 h-4 text-[#C9962E]" />
-                  Gestion des Chantiers par Secteur
+                  Gestion des chantiers par secteur
                 </h2>
                 <p className="text-[11px] font-bold text-[#9C8552] mt-0.5">
-                  Visualisation par cartes techniques avec croquis géométrique, gabarit, avancement et actions d'administration.
+                  {canManage
+                    ? 'Création, modification, clôture et suppression — chaque action est tracée dans le journal d\'audit.'
+                    : 'Consultation : la gestion des chantiers est réservée au secrétariat, aux responsables et à l\'administrateur.'}
                 </p>
               </div>
 
-              <button
+              {canManage && <button
                 onClick={() => {
                   setFormData({
                     name: '',
-                    sector: 'Bure Imiter Est',
-                    galleryType: '12m2',
+                    sector: 'Imiter Est',
+                    section: 12,
+                    advanceTypes: ['Avancement'],
+                    annexOnly: false,
                     plannedTotalMeterage: 0,
                     durationMonths: 0,
                     startDate: serverTodayStr(),
@@ -2780,11 +3405,11 @@ export const Chantiers: React.FC = () => {
                   });
                   setShowAdd(true);
                 }}
-                className="px-4 py-2.5 rounded-xl text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shadow-md cursor-pointer hover:scale-[1.02] active:scale-[0.98] bg-gradient-to-r from-[#b8860b] to-[#ffd700] hover:from-[#a07409] hover:to-[#e5bf4e] border border-[#b8860b]/30"
+                className="px-4 py-2.5 rounded-xl text-white font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shadow-md cursor-pointer bg-gradient-to-r from-[#b8860b] to-[#e0b83a] border border-[#b8860b]/30"
               >
-                <Plus className="w-4 h-4 text-slate-950" />
-                <span>Nouveau Chantier</span>
-              </button>
+                <Plus className="w-4 h-4" />
+                <span>Nouveau chantier</span>
+              </button>}
             </div>
 
             {/* Filters Row */}
@@ -2812,7 +3437,7 @@ export const Chantiers: React.FC = () => {
                 <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Rechercher par identifiant, nom..."
+                  placeholder="Rechercher un chantier…"
                   value={gestionSearch}
                   onChange={e => setGestionSearch(e.target.value)}
                   className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:bg-white focus:border-amber-400 outline-none transition-all"
@@ -2896,22 +3521,17 @@ export const Chantiers: React.FC = () => {
                 const matchesSearch = !gestionSearch.trim() || 
                   c.name.toLowerCase().includes(gestionSearch.toLowerCase()) || 
                   c.sector.toLowerCase().includes(gestionSearch.toLowerCase());
-                const matchesStatus = gestionStatus === 'all' || c.status === gestionStatus;
+                const matchesStatus = gestionStatus === 'all' || (gestionStatus === 'ouvert' ? c.status === 'ouvert' : c.status !== 'ouvert');
                 return matchesSearch && matchesStatus;
               });
 
               const totalCount = allSecChantiers.length;
               const activeCount = allSecChantiers.filter(c => c.status === 'ouvert').length;
               // Objectif et réalisé calculés selon le contexte temporel actif (mois sélectionné ou cumul annuel)
-              const totalPlanned = allSecChantiers.reduce((sum, c) => {
-                if (selectedMonth === 'all') {
-                  return sum + (c.plannedTotalMeterage || 0);
-                }
-                const stats = getChantierMonthBreakdown(c.id, selectedMonth);
-                return sum + (stats.plannedMeterage || 0);
-              }, 0);
+              const totalPlanned = allSecChantiers.reduce((sum, c) => sum + getChantierMonthBreakdown(c.id, selectedMonth).plannedMeterage, 0);
               const totalRealized = allSecChantiers.reduce((sum, c) => sum + getChantierMonthBreakdown(c.id, selectedMonth).totalMeterage, 0);
-              const globalSecPercent = totalPlanned > 0 ? Math.min(100, Math.round((totalRealized / totalPlanned) * 100)) : 0;
+              // Pourcentage réel (non plafonné) ; seule la barre est limitée à sa largeur
+              const globalSecPercent: number | null = totalPlanned > 0 ? Math.round((totalRealized / totalPlanned) * 100) : null;
 
               return (
                 <div key={sec.id} className="space-y-4">
@@ -2932,7 +3552,10 @@ export const Chantiers: React.FC = () => {
                           </span>
                         </div>
                         <p className="text-[11px] font-bold text-[#9C8552] mt-0.5">
-                          {selectedMonth === 'all' ? 'Cumul historique' : `Période ${formatMonthLabel(selectedMonth)}`} : <strong className="text-[#5B4A2A]">{fmtNum(totalRealized)} m</strong> réalisés / {fmtNum(totalPlanned)} m planifiés ({globalSecPercent}%)
+                          {selectedMonth === 'all' ? 'Cumul historique' : formatMonthLabel(selectedMonth)} : <strong className="text-[#5B4A2A]">{fmtNum(totalRealized)} m</strong> réalisés
+                          {globalSecPercent !== null
+                            ? <> / {fmtNum(totalPlanned)} m {selectedMonth === 'all' ? 'd\'objectif' : 'prévus'} (<span className={rateTextClass(globalSecPercent)}>{globalSecPercent} %</span>)</>
+                            : selectedMonth === 'all' ? '' : ' — aucun prévu ce mois'}
                         </p>
                       </div>
                     </div>
@@ -2942,7 +3565,7 @@ export const Chantiers: React.FC = () => {
                         <div className="h-2 bg-white/60 rounded-full overflow-hidden border border-[#E4D5A8]">
                           <div
                             className="h-full rounded-full transition-all duration-500"
-                            style={{ width: `${globalSecPercent}%`, background: `linear-gradient(90deg, ${sec.color}, ${sec.lightColor})` }}
+                            style={{ width: `${Math.min(100, globalSecPercent ?? 0)}%`, background: `linear-gradient(90deg, ${sec.color}, ${sec.lightColor})` }}
                           />
                         </div>
                       </div>
@@ -2960,13 +3583,15 @@ export const Chantiers: React.FC = () => {
                         // Métrage réel et planifié synchronisés avec la période active (mois sélectionné ou global)
                         const stats = getChantierMonthBreakdown(c.id, selectedMonth);
                         const liveMeterage = stats.totalMeterage;
-                        const effectivePlanned = selectedMonth === 'all'
-                          ? (c.plannedTotalMeterage || 0)
-                          : (stats.plannedMeterage || 0);
-                        const progress = effectivePlanned > 0
-                          ? Math.min(100, Math.round((liveMeterage / effectivePlanned) * 100))
-                          : 0;
-                        const remaining = Math.max(0, effectivePlanned - liveMeterage);
+                        const effectivePlanned = stats.plannedMeterage || 0;
+                        // Pourcentage réel (non plafonné) ; la barre graphique seule est limitée à 100 %
+                        const progress: number | null = effectivePlanned > 0
+                          ? Math.round((liveMeterage / effectivePlanned) * 100)
+                          : null;
+                        // Reste / dépassement : toujours sur l'objectif TOTAL du chantier et le cumul réel
+                        const objective = Number(c.plannedTotalMeterage) || 0;
+                        const cumul = getChantierMonthBreakdown(c.id, 'all').totalMeterage;
+                        const remaining = objective - cumul;
 
                         return (
                           <div
@@ -2974,26 +3599,25 @@ export const Chantiers: React.FC = () => {
                             className="chantiers-flat-card hover:shadow-md transition-all flex flex-col group"
                           >
                             {/* Emplacement Croquis Géométrique */}
-                            <div className="relative h-44 w-full bg-slate-900/5 overflow-hidden border-b border-slate-100 flex items-center justify-center">
+                            <div className="relative h-44 w-full bg-[#FAF7F0] overflow-hidden border-b border-slate-100 flex items-center justify-center">
                               {c.croquisUrl ? (
                                 <>
                                   <img
                                     src={c.croquisUrl}
                                     alt={`Croquis géométrique ${c.name}`}
                                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105 cursor-pointer"
-                                    onClick={() => setPreviewCroquis({ url: c.croquisUrl!, name: c.name, sector: c.sector })}
+                                    onClick={() => setPreviewCroquis({ url: c.croquisUrl!, name: chantierLabel(c), sector: sectorLabel(c.sector) })}
                                   />
-                                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-black/30 pointer-events-none" />
 
-                                  <span className="absolute top-2.5 left-2.5 text-[9px] font-black uppercase tracking-wider bg-slate-900/80 text-amber-300 px-2 py-0.5 rounded-md backdrop-blur-xs flex items-center gap-1 border border-amber-400/20">
-                                    <ImageIcon className="w-3 h-3 text-amber-400" />
-                                    Croquis Géométrique
+                                  <span className="absolute top-2.5 left-2.5 text-[9px] font-black uppercase tracking-wider bg-white/90 text-[#7C6A3E] px-2 py-0.5 rounded-md flex items-center gap-1 border border-[#E2C675]">
+                                    <ImageIcon className="w-3 h-3 text-[#C9962E]" />
+                                    Croquis
                                   </span>
 
                                   <button
                                     type="button"
-                                    onClick={() => setPreviewCroquis({ url: c.croquisUrl!, name: c.name, sector: c.sector })}
-                                    className="absolute top-2.5 right-2.5 p-1.5 bg-slate-900/80 hover:bg-slate-900 text-white rounded-lg backdrop-blur-xs transition-colors cursor-pointer"
+                                    onClick={() => setPreviewCroquis({ url: c.croquisUrl!, name: chantierLabel(c), sector: sectorLabel(c.sector) })}
+                                    className="absolute top-2.5 right-2.5 p-1.5 bg-white/90 hover:bg-white text-[#7C6A3E] border border-[#E2C675] rounded-lg transition-colors cursor-pointer"
                                     title="Agrandir le croquis"
                                   >
                                     <Maximize2 className="w-3.5 h-3.5" />
@@ -3005,15 +3629,17 @@ export const Chantiers: React.FC = () => {
                                     <ImageIcon className="w-5 h-5 text-slate-300" />
                                   </div>
                                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
-                                    Croquis Géométrique
+                                    Pas de croquis
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => startEditing(c)}
-                                    className="mt-2 text-[10px] font-bold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-md transition-colors cursor-pointer"
-                                  >
-                                    + Ajouter un croquis
-                                  </button>
+                                  {canManage && (
+                                    <button
+                                      type="button"
+                                      onClick={() => startEditing(c)}
+                                      className="mt-2 text-[10px] font-bold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-md transition-colors cursor-pointer"
+                                    >
+                                      + Ajouter un croquis
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -3034,69 +3660,123 @@ export const Chantiers: React.FC = () => {
                                     </h4>
                                     <span className="block text-[10px] font-bold text-slate-400 tracking-wide">{chantierPeriodText(c)}</span>
                                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                                      Gabarit : <strong className="text-slate-700">{c.galleryType}</strong>
+                                      Section : <strong className="text-slate-700">{sectionLabelTxt(chantierSection(c))}</strong>
+                                      {' • '}<strong className="text-slate-700">{chantierAdvanceTypes(c).length ? chantierAdvanceTypes(c).join(', ') : 'Travaux annexes seulement'}</strong>
                                     </span>
                                     <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                                      Secteur : <strong className="text-slate-700">{c.sector}</strong>
+                                      Secteur : <strong className="text-slate-700">{sectorLabel(c.sector)}</strong>
                                     </span>
                                   </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleStatus(c.id, c.status)}
-                                    className={`text-[9.5px] font-black uppercase px-2.5 py-1 rounded-md cursor-pointer transition-colors border ${
+                                  <span
+                                    className={`text-[9.5px] font-black uppercase px-2.5 py-1 rounded-md border ${
                                       c.status === 'ouvert'
-                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                        : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-slate-100 text-slate-500 border-slate-200'
                                     }`}
-                                    title="Cliquer pour changer le statut"
                                   >
                                     {c.status === 'ouvert' ? 'Ouvert' : 'Fermé'}
-                                  </button>
+                                  </span>
                                 </div>
 
                                 {/* Progression métrique */}
                                 <div className="mt-3 space-y-1.5">
-                                  <div className="flex items-baseline justify-between text-xs">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                      Avancement
+                                  <div className="text-xs">
+                                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                      {selectedMonth === 'all' ? 'Avancement' : 'Ce mois'}
                                     </span>
-                                    <div className="flex items-baseline gap-1">
+                                    <div className="flex items-baseline flex-wrap gap-x-1">
                                       <span className="font-mono font-black text-slate-900">
                                         {fmtNum(liveMeterage)} m
                                       </span>
                                       <span className="text-slate-400 text-[10px]">
-                                        / {fmtNum(effectivePlanned)} m
+                                        / {effectivePlanned > 0 ? `${fmtNum(effectivePlanned)} m${selectedMonth === 'all' ? '' : ' prévus'}` : (selectedMonth === 'all' ? '—' : 'aucun prévu')}
                                       </span>
-                                      <span className="text-[10px] font-black text-amber-700 ml-1">
-                                        ({progress}%)
-                                      </span>
+                                      {progress !== null && (
+                                        <span className={`text-[10px] font-black ml-1 ${rateTextClass(progress)}`}>
+                                          ({progress} %)
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
 
-                                  {/* Barre de progression */}
+                                  {/* Vue globale : ruban de galerie ; vue mensuelle : barre du mois */}
+                                  {selectedMonth === 'all' && insightsByChantier.get(c.id) ? (
+                                    <GalleryRibbon data={insightsByChantier.get(c.id)!.ribbon} />
+                                  ) : (
                                   <div className="w-full h-2 bg-[#F1EEE6] rounded-full overflow-hidden border border-[#ECE4D3]">
                                     <div
                                       className="h-full rounded-full transition-all duration-500"
-                                      style={{ width: `${progress}%`, background: progress >= 100 ? 'linear-gradient(90deg,#3B8F5C,#6DBB8A)' : `linear-gradient(90deg, ${sec.color}, ${sec.lightColor})` }}
+                                      style={{ width: `${Math.min(100, progress ?? 0)}%`, background: (progress ?? 0) >= 100 ? 'linear-gradient(90deg,#3B8F5C,#6DBB8A)' : `linear-gradient(90deg, ${sec.color}, ${sec.lightColor})` }}
                                     />
                                   </div>
+                                  )}
 
                                   <div className="flex justify-between items-center text-[9px] text-slate-400 font-semibold pt-0.5">
-                                    <span>Reste : <strong className="text-slate-600">{toFixedFr(remaining, 1)} m</strong> • Objectif total : <strong className="text-slate-600">{fmtNum(c.plannedTotalMeterage || 0)} m</strong></span>
-                                    <span className="text-slate-400">
+                                    <span>
+                                      {objective <= 0
+                                        ? 'Objectif non renseigné'
+                                        : remaining >= 0
+                                          ? <>Reste : <strong className="text-slate-600">{toFixedFr(remaining, 1)} m</strong></>
+                                          : <>Dépassement : <strong className="text-[#3B8F5C]">+{toFixedFr(-remaining, 1)} m</strong></>}
+                                      {selectedMonth !== 'all' && objective > 0 && <> • Objectif : <strong className="text-slate-600">{fmtNum(objective)} m</strong></>}
+                                    </span>
+                                    <span className="text-slate-400 whitespace-nowrap">
                                       {c.status === 'ouvert'
                                         ? 'En exploitation'
                                         : c.closedAt
-                                          ? `Clôturé le ${new Date(c.closedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}`
-                                          : 'Clôturé'}
+                                          ? `Clôturé le ${fmtDayFr(c.closedAt)}`
+                                          : 'Fermé'}
                                     </span>
                                   </div>
+
+                                  {/* Fin estimée (chantier ouvert) */}
+                                  {c.status === 'ouvert' && (() => {
+                                    const ins = insightsByChantier.get(c.id);
+                                    const f = ins?.finish;
+                                    if (!f || f.status !== 'ok') return null;
+                                    return (
+                                      <p className="text-[10px] font-bold text-[#7C6A3E]" title={finishText(f, null).detail}>
+                                        Fin estimée vers le <strong className="text-[#1B2A44]">{fmtDayFr(f.finish)}</strong>
+                                        {f.weeksVsPlanned !== null && (
+                                          <span className={f.weeksVsPlanned > 0 ? 'text-[#C1633F]' : 'text-[#3B8F5C]'}>
+                                            {f.weeksVsPlanned > 0 ? ` • ${f.weeksVsPlanned} sem. de retard` : f.weeksVsPlanned < 0 ? ` • ${-f.weeksVsPlanned} sem. d'avance` : ' • dans les temps'}
+                                          </span>
+                                        )}
+                                      </p>
+                                    );
+                                  })()}
+
+                                  {/* Objectif atteint mais chantier encore ouvert : proposer la clôture (gestionnaires seulement) */}
+                                  {canManage && c.status === 'ouvert' && insightsByChantier.get(c.id)?.reachedOn && (
+                                    <div className="mt-1 rounded-xl border border-[#DCEBDD] bg-[#F1F7F1] px-3 py-2 flex items-center justify-between gap-2">
+                                      <span className="text-[10.5px] font-bold text-[#2E6B47]">
+                                        Objectif atteint le {fmtDayFr(insightsByChantier.get(c.id)!.reachedOn!)}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => openClose(c, insightsByChantier.get(c.id)!.reachedOn!)}
+                                        className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg bg-white border border-[#B9DCC3] text-[#2E6B47] hover:bg-[#E7F3E7] cursor-pointer whitespace-nowrap"
+                                      >
+                                        Clôturer ?
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
 
                               {/* Barre d'actions */}
                               <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setFocusedChantier(c)}
+                                  className="px-3 py-1.5 rounded-lg text-[#5B4A2A] hover:bg-[#FCF3E3] border border-[#ECE4D3] text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
+                                  title="Ouvrir la fiche du chantier"
+                                >
+                                  <Target className="w-3.5 h-3.5 text-[#B3A480]" />
+                                  <span>Fiche</span>
+                                </button>
+                                {canManage && <>
                                 <button
                                   type="button"
                                   onClick={() => startEditing(c)}
@@ -3126,6 +3806,7 @@ export const Chantiers: React.FC = () => {
                                     <Trash2 className="w-4 h-4" />
                                   </button>
                                 </div>
+                                </>}
                               </div>
                             </div>
                           </div>
@@ -3142,7 +3823,7 @@ export const Chantiers: React.FC = () => {
 
       {/* Modern High-contrast Custom Addition Form Modal */}
       {showAdd && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm z-[320] flex items-center justify-center p-4">
           <div 
             className="bg-white w-full max-w-lg rounded-2xl border border-gray-200 p-8 shadow-2xl relative"
           >
@@ -3152,8 +3833,10 @@ export const Chantiers: React.FC = () => {
                 setShowAdd(false);
                 setFormData({
                   name: '',
-                  sector: 'Bure Imiter Est',
-                  galleryType: '12m2',
+                  sector: 'Imiter Est',
+                  section: 12,
+                  advanceTypes: ['Avancement'],
+                  annexOnly: false,
                   plannedTotalMeterage: 0,
                   durationMonths: 0,
                   startDate: serverTodayStr(),
@@ -3167,8 +3850,8 @@ export const Chantiers: React.FC = () => {
 
             {/* Title block */}
             <div className="mb-6 text-center sm:text-left">
-              <h3 className="text-2xl font-black tracking-tight uppercase text-slate-900">Ouverture d'un Chantier</h3>
-              <p className="text-[10px] font-bold uppercase text-[#00BFFF] tracking-widest mt-0.5">Cahier d'enregistrement technique SMI</p>
+              <h3 className="text-2xl font-black tracking-tight uppercase text-slate-900">Nouveau chantier</h3>
+              <p className="text-[10px] font-bold uppercase text-[#9C8552] tracking-widest mt-0.5">Le chantier sera ouvert et proposé dans la planification</p>
             </div>
 
             {/* Input Form structure */}
@@ -3176,7 +3859,7 @@ export const Chantiers: React.FC = () => {
               <div className="space-y-4">
                 {/* Chantier Name */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Identifiant / Nom du Chantier (ex: CH-101)</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Nom du chantier (ex. : TB 340 Nord)</label>
                   <input 
                     required 
                     type="text"
@@ -3184,49 +3867,35 @@ export const Chantiers: React.FC = () => {
                     placeholder="Saisir identifiant unique..." 
                     value={formData.name} 
                     onChange={e => setFormData({...formData, name: e.target.value})} 
-                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold uppercase outline-none transition-all" 
+                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold uppercase outline-none transition-all" 
                   />
                 </div>
                 
                 {/* Sector and gallery config */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Secteur Géo-SMI</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Secteur</label>
                     <select 
                       value={formData.sector} 
                       onChange={e => setFormData({...formData, sector: e.target.value})} 
-                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] rounded-xl px-3 py-3 text-xs font-extrabold uppercase outline-none cursor-pointer transition-all"
+                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] rounded-xl px-3 py-3 text-xs font-extrabold uppercase outline-none cursor-pointer transition-all"
                     >
-                      <option value="Bure Imiter Est">Bure Imiter Est</option>
-                      <option value="Imiter Est">Imiter Est</option>
-                      <option value="Imiter 2">Imiter 2</option>
-                      <option value="Imiter 1">Imiter 1</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Type Volume m²</label>
-                    <select 
-                      value={formData.galleryType} 
-                      onChange={e => setFormData({...formData, galleryType: e.target.value as any})} 
-                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] rounded-xl px-3 py-3 text-xs font-extrabold uppercase outline-none cursor-pointer transition-all"
-                    >
-                      <option value="9m2">9 m²</option>
-                      <option value="12m2">12 m²</option>
+                      {SECTOR_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </div>
                 </div>
+                <ChantierTypeFields value={formData} onChange={v => setFormData(prev => ({ ...prev, ...v }))} />
 
                 {/* Total Avancement Objective */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Objectif de Métrage Planifié (m)</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Objectif total du chantier (m)</label>
                   <input 
-                    required 
                     type="number" 
-                    min="1"
-                    placeholder="Entrez la cible de creusement..." 
+                    min="0"
+                    placeholder="Facultatif (ex. : 500)" 
                     value={formData.plannedTotalMeterage === 0 ? '' : formData.plannedTotalMeterage} 
                     onChange={e => setFormData({...formData, plannedTotalMeterage: Number(e.target.value)})} 
-                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
+                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
                   />
                 </div>
 
@@ -3239,27 +3908,27 @@ export const Chantiers: React.FC = () => {
                     max={serverTodayStr()}
                     value={formData.startDate} 
                     onChange={e => setFormData({...formData, startDate: e.target.value})} 
-                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
+                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
                   />
                 </div>
 
                 {/* Durée prévisionnelle (optionnelle) — sert à répartir l'objectif par mois */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Durée prévue en mois (Optionnel)</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Durée prévue en mois (facultatif, pour information)</label>
                   <input 
                     type="number" 
                     min="1"
                     placeholder="Ex : 3 — laissez vide si inconnue" 
                     value={formData.durationMonths === 0 ? '' : formData.durationMonths} 
                     onChange={e => setFormData({...formData, durationMonths: Number(e.target.value)})} 
-                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
+                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
                   />
                 </div>
 
                 {/* Optional Front Profile Image upload with rich feedback */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Croquis Technique de Coupe (Optionnel)</label>
-                  <div className="relative border border-dashed border-gray-200 p-6 text-center hover:border-[#00BFFF] rounded-xl transition-all cursor-pointer bg-slate-50/50 hover:bg-slate-100/40 group">
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Croquis technique (facultatif)</label>
+                  <div className="relative border border-dashed border-gray-200 p-6 text-center hover:border-[#C9962E] rounded-xl transition-all cursor-pointer bg-slate-50/50 hover:bg-slate-100/40 group">
                     <input 
                       type="file" 
                       accept="image/*" 
@@ -3274,15 +3943,15 @@ export const Chantiers: React.FC = () => {
                           className="w-12 h-12 object-cover border border-slate-200 rounded-lg shadow-xs" 
                         />
                         <div className="text-left">
-                          <span className="text-[9px] font-bold uppercase text-[#00BFFF] block">Image Chargée avec succès</span>
+                          <span className="text-[9px] font-bold uppercase text-[#3B8F5C] block">Croquis chargé</span>
                           <span className="text-[8px] text-gray-400 block font-semibold">Cliquez pour modifier</span>
                         </div>
                       </div>
                     ) : (
                       <div className="flex flex-col items-center gap-1.5">
-                        <Upload className="w-6 h-6 text-slate-300 group-hover:text-[#00BFFF] transition-colors" />
+                        <Upload className="w-6 h-6 text-slate-300 group-hover:text-[#C9962E] transition-colors" />
                         <span className="text-[9px] font-bold uppercase text-slate-400">Cliquez pour téléverser un fichier</span>
-                        <span className="text-[8px] text-gray-400 font-semibold uppercase">Format PNG, JPG • Max 1.5M</span>
+                        <span className="text-[8px] text-gray-400 font-semibold uppercase">Format PNG ou JPG • 700 Ko maximum</span>
                       </div>
                     )}
                   </div>
@@ -3293,9 +3962,9 @@ export const Chantiers: React.FC = () => {
               <button 
                 type="submit" 
                 disabled={loading} 
-                className="w-full bg-slate-900 hover:bg-[#00BFFF] text-white py-4 rounded-xl font-bold uppercase tracking-wider shadow-md hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center text-xs cursor-pointer"
+                className="w-full bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white py-4 rounded-xl font-black uppercase tracking-wider shadow-md transition-all disabled:opacity-50 flex items-center justify-center text-xs cursor-pointer"
               >
-                {loading ? 'OUVERTURE EN COURS...' : 'ENREGISTRER TECHNIQUEMENT'}
+                {loading ? 'Enregistrement…' : 'Ouvrir le chantier'}
               </button>
             </form>
           </div>
@@ -3304,7 +3973,7 @@ export const Chantiers: React.FC = () => {
 
       {/* Fenêtre de clôture : choix de la date effective */}
       {closingChantier && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm z-[320] flex items-center justify-center p-4">
           <div className="bg-white w-full max-w-md rounded-2xl border border-gray-200 p-7 shadow-2xl relative">
             <button
               type="button"
@@ -3328,9 +3997,12 @@ export const Chantiers: React.FC = () => {
               onChange={e => setCloseDate(e.target.value)}
               className="w-full bg-slate-50 border border-gray-200 focus:border-[#C9962E] rounded-xl px-4 py-3 text-sm font-extrabold outline-none"
             />
+            {insightsByChantier.get(closingChantier.id)?.reachedOn === closeDate && (
+              <p className="text-[10.5px] font-bold text-[#2E6B47] mt-1.5">Date proposée : jour où l'objectif de {fmtNum(closingChantier.plannedTotalMeterage)} m a été atteint. Vous pouvez la changer.</p>
+            )}
             <div className="flex gap-3 mt-6">
               <button type="button" onClick={() => setClosingChantier(null)} className="w-1/3 border border-slate-200 hover:bg-slate-50 text-slate-600 py-3 rounded-xl font-bold uppercase tracking-wider text-[10px] cursor-pointer">Annuler</button>
-              <button type="button" onClick={confirmClose} className="flex-1 bg-slate-900 hover:bg-[#b8860b] text-white py-3 rounded-xl font-bold uppercase tracking-wider text-[10px] cursor-pointer">Confirmer la clôture</button>
+              <button type="button" onClick={confirmClose} className="flex-1 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white py-3 rounded-xl font-black uppercase tracking-wider text-[10px] cursor-pointer">Confirmer la clôture</button>
             </div>
           </div>
         </div>
@@ -3338,7 +4010,7 @@ export const Chantiers: React.FC = () => {
 
       {/* Modern High-contrast Custom Modification Form Modal */}
       {editingChantier && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm z-[320] flex items-center justify-center p-4">
           <div 
             className="bg-white w-full max-w-lg rounded-2xl border border-gray-200 p-8 shadow-2xl relative"
           >
@@ -3355,9 +4027,9 @@ export const Chantiers: React.FC = () => {
             {/* Title block */}
             <div className="mb-6 text-center sm:text-left">
               <h3 className="text-2xl font-black tracking-tight uppercase text-slate-900 flex items-center gap-2">
-                <Edit2 className="w-5 h-5 text-[#00BFFF]" /> Modification du Chantier
+                <Edit2 className="w-5 h-5 text-[#C9962E]" /> Modifier le chantier
               </h3>
-              <p className="text-[10px] font-bold uppercase text-[#00BFFF] tracking-widest mt-0.5">Administration &amp; Ajustements Techniques SMI</p>
+              <p className="text-[10px] font-bold uppercase text-[#9C8552] tracking-widest mt-0.5">Chaque modification est tracée dans le journal d'audit</p>
             </div>
 
             {/* Input Form structure */}
@@ -3365,7 +4037,7 @@ export const Chantiers: React.FC = () => {
               <div className="space-y-4">
                 {/* Chantier Name */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Identifiant / Nom du Chantier</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Nom du chantier</label>
                   <input 
                     required 
                     type="text"
@@ -3373,50 +4045,45 @@ export const Chantiers: React.FC = () => {
                     placeholder="Saisir identifiant unique..." 
                     value={editFormData.name} 
                     onChange={e => setEditFormData({...editFormData, name: e.target.value})} 
-                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold uppercase outline-none transition-all" 
+                    className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold uppercase outline-none transition-all" 
                   />
                 </div>
                 
                 {/* Sector and gallery config */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Secteur Géo-SMI</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Secteur</label>
                     <select 
                       value={editFormData.sector} 
                       onChange={e => setEditFormData({...editFormData, sector: e.target.value})} 
-                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] rounded-xl px-3 py-3 text-xs font-extrabold uppercase outline-none cursor-pointer transition-all"
+                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] rounded-xl px-3 py-3 text-xs font-extrabold uppercase outline-none cursor-pointer transition-all"
                     >
-                      <option value="Bure Imiter Est">Bure Imiter Est</option>
-                      <option value="Imiter Est">Imiter Est</option>
-                      <option value="Imiter 2">Imiter 2</option>
-                      <option value="Imiter 1">Imiter 1</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Type Volume m²</label>
-                    <select 
-                      value={editFormData.galleryType} 
-                      onChange={e => setEditFormData({...editFormData, galleryType: e.target.value as any})} 
-                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] rounded-xl px-3 py-3 text-xs font-extrabold uppercase outline-none cursor-pointer transition-all"
-                    >
-                      <option value="9m2">9 m²</option>
-                      <option value="12m2">12 m²</option>
+                      {SECTOR_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </div>
                 </div>
+                <ChantierTypeFields value={editFormData} onChange={v => setEditFormData(prev => ({ ...prev, ...v }))} />
+                {editingChantier && (
+                  <SondagesEditor
+                    sondages={editFormData.sondages}
+                    onChange={sondages => setEditFormData(prev => ({ ...prev, sondages }))}
+                    chantierId={editingChantier.id}
+                    sealedRegisters={activeProductionDocs}
+                    todayStr={serverTodayStr()}
+                  />
+                )}
 
                 {/* Meterage Adjustment Configuration Grid */}
                 <div className="grid grid-cols-1 gap-4">
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Objectif Planifié (m)</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Objectif total du chantier (m)</label>
                     <input 
-                      required 
                       type="number" 
-                      min="1"
-                      placeholder="Cible..." 
+                      min="0"
+                      placeholder="Facultatif" 
                       value={editFormData.plannedTotalMeterage === 0 ? '' : editFormData.plannedTotalMeterage} 
                       onChange={e => setEditFormData({...editFormData, plannedTotalMeterage: Number(e.target.value)})} 
-                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
+                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
                     />
                   </div>
 
@@ -3425,21 +4092,22 @@ export const Chantiers: React.FC = () => {
                     <input 
                       required
                       type="date" 
+                      max={editingChantier.closedAt ? editingChantier.closedAt.substring(0, 10) : serverTodayStr()}
                       value={editFormData.startDate} 
                       onChange={e => setEditFormData({...editFormData, startDate: e.target.value})} 
-                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
+                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
                     />
                   </div>
 
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Durée prévue en mois (Optionnel)</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Durée prévue en mois (facultatif, pour information)</label>
                     <input 
                       type="number" 
                       min="1"
                       placeholder="Laissez vide si inconnue" 
                       value={editFormData.durationMonths === 0 ? '' : editFormData.durationMonths} 
                       onChange={e => setEditFormData({...editFormData, durationMonths: Number(e.target.value)})} 
-                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#00BFFF] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
+                      className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] focus:bg-white rounded-xl px-4 py-3 text-sm font-extrabold outline-none transition-all" 
                     />
                   </div>
 
@@ -3448,7 +4116,7 @@ export const Chantiers: React.FC = () => {
                 {/* Optional Front Profile Image upload with rich feedback */}
                 <div>
                   <div className="flex justify-between items-center mb-1.5">
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">Croquis Technique de Coupe</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">Croquis technique</label>
                     {editFormData.croquisUrl && (
                       <button
                         type="button"
@@ -3459,7 +4127,7 @@ export const Chantiers: React.FC = () => {
                       </button>
                     )}
                   </div>
-                  <div className="relative border border-dashed border-gray-200 p-5 text-center hover:border-[#00BFFF] rounded-xl transition-all cursor-pointer bg-slate-50/50 hover:bg-slate-100/40 group">
+                  <div className="relative border border-dashed border-gray-200 p-5 text-center hover:border-[#C9962E] rounded-xl transition-all cursor-pointer bg-slate-50/50 hover:bg-slate-100/40 group">
                     <input 
                       type="file" 
                       accept="image/*" 
@@ -3474,15 +4142,15 @@ export const Chantiers: React.FC = () => {
                           className="w-12 h-12 object-cover border border-slate-200 rounded-lg shadow-xs" 
                         />
                         <div className="text-left">
-                          <span className="text-[9px] font-bold uppercase text-emerald-600 block">Croquis Technique Chargé</span>
+                          <span className="text-[9px] font-bold uppercase text-emerald-600 block">Croquis chargé</span>
                           <span className="text-[8px] text-gray-400 block font-semibold">Cliquez pour modifier le fichier</span>
                         </div>
                       </div>
                     ) : (
                       <div className="flex flex-col items-center gap-1">
-                        <Upload className="w-5 h-5 text-slate-300 group-hover:text-[#00BFFF] transition-colors" />
+                        <Upload className="w-5 h-5 text-slate-300 group-hover:text-[#C9962E] transition-colors" />
                         <span className="text-[9px] font-bold uppercase text-slate-400">Cliquez pour importer un croquis</span>
-                        <span className="text-[8px] text-slate-400 font-semibold uppercase">Format PNG, JPG • Max 1.5M</span>
+                        <span className="text-[8px] text-slate-400 font-semibold uppercase">Format PNG ou JPG • 700 Ko maximum</span>
                       </div>
                     )}
                   </div>
@@ -3501,9 +4169,9 @@ export const Chantiers: React.FC = () => {
                 <button 
                   type="submit" 
                   disabled={loading} 
-                  className="flex-1 bg-slate-900 hover:bg-[#00BFFF] text-white py-3 rounded-xl font-bold uppercase tracking-wider shadow-md hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center text-[10px] cursor-pointer whitespace-nowrap"
+                  className="flex-1 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white py-3 rounded-xl font-black uppercase tracking-wider shadow-md transition-all disabled:opacity-50 flex items-center justify-center text-[10px] cursor-pointer whitespace-nowrap"
                 >
-                  {loading ? 'MODIFICATION...' : 'METTRE À JOUR LE CHANTIER'}
+                  {loading ? 'Enregistrement…' : 'Enregistrer les modifications'}
                 </button>
               </div>
             </form>
@@ -3511,223 +4179,44 @@ export const Chantiers: React.FC = () => {
         </div>
       )}
 
-      {/* Consolidated Executive Print & Export Preview Modal (100% Light/White Theme) */}
+      {/* Rapport de la période : l'aperçu EST le document imprimé (même HTML), donc aucune différence possible */}
       {showPrintModal && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-6">
+        <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm z-[320] flex items-center justify-center p-3 sm:p-6" onClick={() => setShowPrintModal(false)}>
           <div
-            className="bg-white w-full max-w-5xl max-h-[92vh] rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden text-slate-800"
+            className="bg-white w-full max-w-5xl h-[92vh] rounded-2xl border border-[#ECE4D3] shadow-2xl flex flex-col overflow-hidden text-slate-800"
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
           >
-            {/* Modal Action Header */}
-            <div className="bg-slate-50/90 border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+            <div className="bg-[#FFF8E1] border-b border-[#E2C675] px-6 py-4 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-amber-100 text-amber-800 border border-amber-300 rounded-xl">
+                <div className="p-2.5 bg-white text-[#B8860B] border border-[#E2C675] rounded-xl">
                   <Printer className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black uppercase tracking-tight text-slate-900">
-                    Rapport Exécutif &amp; Impression PDF
-                  </h3>
-                  <p className="text-[11px] font-bold text-slate-500">
-                    Période : <span className="text-amber-700 font-extrabold">{selectedMonth === 'all' ? 'Historique Global Complet' : formatMonthLabel(selectedMonth)}</span>
-                  </p>
+                  <h3 className="text-base font-black uppercase tracking-tight text-[#1B2A44]">Rapport d'avancement des chantiers</h3>
+                  <p className="text-[11px] font-bold text-[#7C6A3E]">Période : {reportPeriodLabel()}</p>
                 </div>
               </div>
-
-              {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    try {
-                      window.print();
-                    } catch (e) {
-                      console.warn("Direct window.print blocked:", e);
-                    }
-                  }}
-                  className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-xs flex items-center gap-2 cursor-pointer"
-                  title="Déclencher l'impression standard"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Imprimer</span>
+                <button type="button" onClick={handlePrintReport} className="px-3.5 py-2 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-sm flex items-center gap-2 cursor-pointer">
+                  <Printer className="w-4 h-4" /> Imprimer / PDF
                 </button>
-
-                <button
-                  type="button"
-                  onClick={handleOpenReportTab}
-                  className="px-3.5 py-2 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
-                  title="Ouvrir dans un nouvel onglet plein écran"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>Nouvel onglet</span>
+                <button type="button" onClick={handleOpenReportTab} className="px-3.5 py-2 bg-white hover:bg-[#FCF3E3] text-[#5B4A2A] border border-[#E2C675] font-bold text-xs uppercase tracking-wider rounded-xl flex items-center gap-1.5 cursor-pointer">
+                  <ExternalLink className="w-4 h-4" /> Nouvel onglet
                 </button>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadReportHtml}
-                  className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
-                  title="Télécharger le fichier HTML/PDF autonome pour archivage"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Télécharger HTML/PDF</span>
+                <button type="button" onClick={handleDownloadReportHtml} className="px-3.5 py-2 bg-white hover:bg-[#FCF3E3] text-[#5B4A2A] border border-[#E2C675] font-bold text-xs uppercase tracking-wider rounded-xl flex items-center gap-1.5 cursor-pointer">
+                  <Download className="w-4 h-4" /> Télécharger
                 </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopySummary}
-                  className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-bold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
-                  title="Copier le texte récapitulatif pour message ou email"
-                >
-                  <Copy className="w-4 h-4" />
-                  <span>Copier</span>
+                <button type="button" onClick={handleCopySummary} className="px-3 py-2 bg-white hover:bg-[#FCF3E3] text-[#5B4A2A] border border-[#E2C675] font-bold text-xs uppercase tracking-wider rounded-xl flex items-center gap-1.5 cursor-pointer" title="Copier un résumé texte (message, e-mail)">
+                  <Copy className="w-4 h-4" /> Copier
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowPrintModal(false)}
-                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-                >
+                <button type="button" onClick={() => setShowPrintModal(false)} className="p-2 text-[#7C6A3E] hover:bg-white rounded-xl cursor-pointer" title="Fermer (Échap)">
                   <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
-
-            {/* Printable Document Preview Canvas (100% Light/White Design) */}
-            <div className="flex-1 overflow-y-auto p-6 sm:p-8 bg-slate-100/50">
-              <div className="bg-white border border-slate-200 rounded-xl p-8 shadow-xs max-w-4xl mx-auto print-clean">
-                {/* Document Header */}
-                <div className="border-b-2 border-amber-500 pb-4 mb-6 flex flex-col sm:flex-row justify-between sm:items-end gap-3">
-                  <div>
-                    <span className="text-[10px] font-black uppercase tracking-widest text-amber-700 bg-amber-50 px-2.5 py-1 rounded-md border border-amber-200 inline-block mb-1.5">
-                      Rapport Officiel SMI • Fond
-                    </span>
-                    <h2 className="text-xl font-black uppercase text-slate-900 tracking-tight">
-                      Cockpit Exécutif — Avancement Chantiers
-                    </h2>
-                    <p className="text-xs text-slate-500 font-semibold mt-1">
-                      Période d'analyse : <strong className="text-slate-800">{selectedMonth === 'all' ? 'Historique Global Complet' : formatMonthLabel(selectedMonth)}</strong>
-                    </p>
-                  </div>
-                  <div className="text-left sm:text-right text-[11px] text-slate-500 font-medium">
-                    <div>Date d'émission : <span className="font-bold text-slate-700">{new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}</span></div>
-                    <div>Site opérationnel : <span className="font-bold text-slate-700">Imiter SMI</span></div>
-                  </div>
-                </div>
-
-                {/* KPI Overview Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">Avancement Global</span>
-                    <p className="text-xl font-black text-slate-900 mt-1">{fmtNum(siteMetrics.totalMeterage)} m</p>
-                    <span className="text-[11px] font-bold text-slate-500">sur {fmtNum(siteMetrics.totalPlanned)} m ({siteMetrics.progressPercent}%)</span>
-                  </div>
-
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">Volées Réalisées</span>
-                    <p className="text-xl font-black text-slate-900 mt-1">{siteMetrics.totalRounds}</p>
-                    <span className="text-[11px] font-bold text-slate-500">{siteMetrics.rounds18m} × 1,8 m | {siteMetrics.rounds24m} × 2,4 m</span>
-                  </div>
-
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">Qualité &amp; Succès</span>
-                    <p className="text-xl font-black text-emerald-700 mt-1">{siteMetrics.successRate}%</p>
-                    <span className="text-[11px] font-bold text-slate-500">{siteMetrics.failedRounds} volée(s) ratée(s)</span>
-                  </div>
-
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">Rendement Moyen</span>
-                    <div className="mt-1"><YieldByBar meterage18={siteMetrics.meterage18m} rounds18={siteMetrics.rounds18m} meterage24={siteMetrics.meterage24m} rounds24={siteMetrics.rounds24m} size="lg" layout="row" /></div>
-                    <span className="text-[11px] font-bold text-slate-500">{fmtNum(siteMetrics.anfoPerMeter)} kg ANFO/m</span>
-                  </div>
-                </div>
-
-                {/* Detailed Sectors and Chantiers Tables */}
-                <div className="space-y-6">
-                  {['Bure Imiter Est', 'Imiter 2', 'Imiter 1'].map(secName => {
-                    const { secChs, secStats } = getSectorBlockData(secName, activeChantiers, sectorSummaries);
-
-                    return (
-                      <div key={secName} className="border border-slate-200 rounded-xl overflow-hidden">
-                        <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 flex flex-wrap justify-between items-center gap-2">
-                          <span className="text-xs font-black uppercase tracking-wide text-slate-900 flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
-                            {secName} ({secChs.length} chantier{secChs.length > 1 ? 's' : ''})
-                          </span>
-                          <span className="text-xs font-extrabold text-slate-600 font-mono">
-                            {fmtNum(secStats?.totalMeterage || 0)} m / {fmtNum(secStats?.totalPlanned || 0)} m ({secStats?.progressPercent || 0}%) • <YieldByBar meterage18={secStats?.meterage18m || 0} rounds18={secStats?.rounds18m || 0} meterage24={secStats?.meterage24m || 0} rounds24={secStats?.rounds24m || 0} size="sm" layout="row" showCount={false} />
-                          </span>
-                        </div>
-
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left text-xs border-collapse">
-                            <thead>
-                              <tr className="bg-slate-100/70 border-b border-slate-200 text-[10px] font-black uppercase text-slate-600">
-                                <th className="py-2.5 px-3">Chantier</th>
-                                <th className="py-2.5 px-3">Gabarit</th>
-                                <th className="py-2.5 px-3 text-right">Réalisé (m)</th>
-                                <th className="py-2.5 px-3 text-right">Objectif (m)</th>
-                                <th className="py-2.5 px-3 text-right">Avancement</th>
-                                <th className="py-2.5 px-3 text-center">Volées</th>
-                                <th className="py-2.5 px-3 text-right">Cadence</th>
-                                <th className="py-2.5 px-3 text-center">Statut</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {secChs.map(c => {
-                                const cs = getChantierMonthBreakdown(c.id, selectedMonth);
-                                // Métrage réel de la période affichée, même source que les autres colonnes de ce tableau
-                                const p = c.plannedTotalMeterage > 0 ? Math.round((cs.totalMeterage / c.plannedTotalMeterage) * 100) : 0;
-                                return (
-                                  <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
-                                    <td className="py-2.5 px-3 font-extrabold text-slate-900">{chantierLabel(c)}</td>
-                                    <td className="py-2.5 px-3 font-semibold text-slate-600">{c.galleryType}</td>
-                                    <td className="py-2.5 px-3 text-right font-black text-slate-900">{fmtNum(cs.totalMeterage)} m</td>
-                                    <td className="py-2.5 px-3 text-right font-semibold text-slate-500">{fmtNum(c.plannedTotalMeterage)} m</td>
-                                    <td className="py-2.5 px-3 text-right font-black text-amber-700">{p}%</td>
-                                    <td className="py-2.5 px-3 text-center font-bold text-slate-700">{cs.totalRounds}</td>
-                                    <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-800"><YieldByBar meterage18={cs.meterage18m} rounds18={cs.rounds18m} meterage24={cs.meterage24m} rounds24={cs.rounds24m} size="sm" showCount={false} /></td>
-                                    <td className="py-2.5 px-3 text-center">
-                                      <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase ${
-                                        c.status === 'fermé' 
-                                          ? 'bg-rose-50 text-rose-700 border border-rose-200' 
-                                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      }`}>
-                                        {c.status === 'fermé' ? 'Clôturé' : 'Actif'}
-                                      </span>
-                                      {c.status === 'fermé' && c.closedAt && (
-                                        <div className="text-[8px] text-slate-400 font-semibold mt-0.5">
-                                          {new Date(c.closedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
-                                        </div>
-                                      )}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Footer notice */}
-                <div className="mt-8 pt-4 border-t border-slate-200 text-center text-[10px] text-slate-400 font-semibold">
-                  Direction Technique SMI • Rapport de Contrôle &amp; Avancement Chantiers Fond • Données temps réel synchronisées
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Bottom Helper Bar */}
-            <div className="bg-slate-50 border-t border-slate-200 px-6 py-3 flex flex-wrap justify-between items-center gap-3 text-xs text-slate-500 font-medium">
-              <span className="inline-flex items-center gap-1.5"><Lightbulb className="w-3.5 h-3.5 text-amber-500" /> Format adapté pour l'impression A4 et l'export PDF haute résolution.</span>
-              <button
-                type="button"
-                onClick={() => setShowPrintModal(false)}
-                className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-lg text-xs uppercase tracking-wider transition-colors cursor-pointer"
-              >
-                Fermer
-              </button>
-            </div>
+            <iframe title="Aperçu du rapport" srcDoc={buildPrintHTML()} className="flex-1 w-full bg-white border-0" />
           </div>
         </div>
       )}
@@ -3738,6 +4227,8 @@ export const Chantiers: React.FC = () => {
           isOpen={!!selectedChantierForVolees}
           onClose={() => setSelectedChantierForVolees(null)}
           chantier={selectedChantierForVolees}
+          label={chantierLabel(selectedChantierForVolees)}
+          focusDate={journalFocusDate}
           {...getChantierVoleeData(
             selectedChantierForVolees.id,
             selectedChantierForVolees.plannedTotalMeterage
@@ -3750,49 +4241,33 @@ export const Chantiers: React.FC = () => {
         {focusedChantier && renderChantierSlideOver()}
       </>
 
-      {/* Lightbox Aperçu Croquis Géométrique */}
+      {/* Aperçu du croquis (fond clair) */}
       {previewCroquis && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm z-[340] flex items-center justify-center p-4" onClick={() => setPreviewCroquis(null)}>
           <div
-            className="bg-white w-full max-w-4xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden relative flex flex-col max-h-[90vh]"
+            className="bg-white w-full max-w-4xl rounded-2xl border border-[#ECE4D3] shadow-2xl overflow-hidden relative flex flex-col max-h-[90vh]"
+            onClick={e => e.stopPropagation()}
           >
-            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between flex-shrink-0">
+            <div className="bg-[#FFF8E1] border-b border-[#E2C675] px-6 py-4 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-3">
-                <div className="p-2 bg-amber-500/20 text-amber-400 rounded-xl border border-amber-500/30">
+                <div className="p-2 bg-white text-[#B8860B] rounded-xl border border-[#E2C675]">
                   <ImageIcon className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black uppercase tracking-tight text-white">
-                    Croquis Géométrique — Chantier {previewCroquis.name}
-                  </h3>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Secteur : {previewCroquis.sector}
-                  </p>
+                  <h3 className="text-base font-black uppercase tracking-tight text-[#1B2A44]">Croquis — {previewCroquis.name}</h3>
+                  <p className="text-[10px] font-bold text-[#7C6A3E] uppercase tracking-wider">Secteur : {previewCroquis.sector}</p>
                 </div>
               </div>
-              <button
-                onClick={() => setPreviewCroquis(null)}
-                className="p-1.5 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-slate-400 hover:text-white"
-                title="Fermer"
-              >
+              <button onClick={() => setPreviewCroquis(null)} className="p-1.5 hover:bg-white rounded-lg transition-colors cursor-pointer text-[#7C6A3E]" title="Fermer (Échap)">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 bg-slate-950 flex items-center justify-center overflow-auto flex-1">
+            <div className="p-6 bg-[#FDFBF6] flex items-center justify-center overflow-auto flex-1">
               <img
                 src={previewCroquis.url}
-                alt={`Croquis géométrique ${previewCroquis.name}`}
-                className="max-h-[70vh] w-auto object-contain rounded-xl shadow-2xl border border-slate-800"
+                alt={`Croquis ${previewCroquis.name}`}
+                className="max-h-[70vh] w-auto object-contain rounded-xl border border-[#ECE4D3] bg-white"
               />
-            </div>
-            <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-between items-center text-xs text-slate-500">
-              <span>Croquis officiel d'implantation &amp; géométrie du front</span>
-              <button
-                onClick={() => setPreviewCroquis(null)}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer"
-              >
-                Fermer
-              </button>
             </div>
           </div>
         </div>

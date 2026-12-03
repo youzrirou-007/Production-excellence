@@ -1,4 +1,6 @@
 import React from 'react';
+import { YIELD_THRESHOLDS } from '../../lib/yieldClassification';
+import { toFixedFr } from '../../lib/formatNumber';
 import { Calendar, ClipboardList, ShieldCheck, Unlock, AlertTriangle, RefreshCw, Mail, Lock, Compass, Info, CheckCircle2, Map as MapIcon, LifeBuoy, BookA, ArrowUpRight, Eye, Keyboard, Users } from 'lucide-react';
 
 /** Ouvre une page de la plateforme (même événement que le reste de l'application). */
@@ -182,7 +184,7 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
               [<>Directives & Messages</>, 'Consignes de la Direction et vos réponses.'],
               [<>Volées Ratées</>, 'Liste des volées ratées, remplie automatiquement.'],
               [<>Technique Minière, Formations, Le Mineur Parfait</>, 'Fiches techniques et formation : pour apprendre et réviser.'],
-              [<>Analytique et pages d'analyse, Suivi du Boulonnage</>, 'Tableaux de bord de performance : lecture seule.']
+              [<>Analytique et pages d'analyse, Travaux annexes</>, 'Tableaux de bord de performance : lecture seule.']
             ]}
           />
         }
@@ -206,7 +208,7 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
         link={{ tab: 'planning', label: 'Ouvrir la Planification' }}
         see={[
           <>En haut : la date « Plan théorique du », et les boutons <B>Traces d'audit</B>, <B>Dupliquer J-1</B>, <B>Recharger</B> et <B>Graver</B>.</>,
-          <>Cinq onglets : <B>1 · Forage et minage</B>, <B>2 · Déblayage</B>, <B>3 · Boulonnage et soutènement</B>, <B>4 · Extraction</B>, <B>5 · Maintenance</B>.</>,
+          <>Cinq onglets : <B>1 · Forage et minage</B>, <B>2 · Déblayage</B>, <B>3 · Travaux annexes</B>, <B>4 · Extraction</B>, <B>5 · Maintenance</B>.</>,
           <>Dans chaque onglet, trois blocs l'un sous l'autre : <B>Poste 1</B> (07h - 14h), <B>Poste 2</B> (15h - 22h) et <B>Poste 3</B> (23h - 06h).</>
         ]}
         steps={[
@@ -422,7 +424,7 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
         link={{ tab: 'production', label: 'Ouvrir le Registre Journalier' }}
         see={[
           <>La date « Registre du », et un bandeau qui dit si le registre est <B>Scellé & Gravé</B> ou non.</>,
-          <>Cinq onglets : <B>1 · Forage et minage</B>, <B>2 · Déblayage LHD</B>, <B>3 · Boulonnage et soutènement</B>, <B>4 · Extraction</B>, <B>5 · Maintenance</B>.</>,
+          <>Cinq onglets : <B>1 · Forage et minage</B>, <B>2 · Déblayage LHD</B>, <B>3 · Travaux annexes</B>, <B>4 · Extraction</B>, <B>5 · Maintenance</B>.</>,
           <>Pour chaque poste, des lignes déjà remplies : le mineur, son aide, la section, la barre, les trous, une volée, l'ANFO, le Tovex et les amorces du plan.</>
         ]}
         steps={[
@@ -621,7 +623,7 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
             rows={[
               ['1 · Forage et minage', 'Mineur, aide-mineur, section, trous, trous chargés et vides, volées, métrage, ANFO, Tovex, amorces. Le « Rendement & Écart » s\'affiche.'],
               ['2 · Déblayage LHD', 'Conducteur, engin assigné, godets, volume (m³), heures, durée. Les colonnes « Norme » et « Écart » comparent au maximum théorique.'],
-              ['3 · Boulonnage et soutènement', 'Type de soutènement, mineur, aide-mineur, boulons planifiés et réalisés, grillage planifié et réalisé (m²).'],
+              ['3 · Travaux annexes', 'Type de travail (boulonnage, soutènement, sondage T28, trou d’ancrage, mise à disposition, relevage et rectification), mineur, aide-mineur, prévu et réalisé, Fait ou Non fait.'],
               ['4 · Extraction', 'Wagons chargés, objectif du poste, écart en pourcentage.'],
               ['5 · Maintenance', 'Matricule et nom du spécialiste, machine concernée, durée (h), description du diagnostic et de la remise en route.']
             ]}
@@ -654,12 +656,12 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
         extra={
           <div className="space-y-5">
             <div className="space-y-2">
-              <p className="text-xs font-black text-slate-800">Quand faut-il expliquer ? (seuil d'explication)</p>
+              <p className="text-xs font-black text-slate-800">Quand faut-il expliquer ? (seuil « Faible » de l'Administration)</p>
               <MiniTable
                 head={['Barre', 'Rendement à expliquer']}
                 rows={[
-                  ['1,8 m', '1,3 m ou moins, par volée'],
-                  ['2,4 m', '1,9 m ou moins, par volée'],
+                  ['1,8 m', `${toFixedFr(YIELD_THRESHOLDS['1.8m'].faible, 1)} m ou moins, par volée`],
+                  ['2,4 m', `${toFixedFr(YIELD_THRESHOLDS['2.4m'].faible, 1)} m ou moins, par volée`],
                   ['Volée ratée (V.R)', 'toujours, quel que soit le métrage']
                 ]}
               />
@@ -668,12 +670,13 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
               <p className="text-xs font-black text-slate-800">Comment la Direction classe un rendement (analyses)</p>
               <MiniTable
                 head={['Barre', 'Performant', 'Acceptable', 'Faible']}
-                rows={[
-                  ['1,8 m', '1,6 m et plus', 'entre 1,2 m et 1,6 m', '1,2 m et moins'],
-                  ['2,4 m', '2,2 m et plus', 'entre 1,8 m et 2,2 m', '1,8 m et moins']
-                ]}
+                rows={(['1.8m', '2.4m'] as const).map(bar => {
+                  const t = YIELD_THRESHOLDS[bar];
+                  const f = (v: number) => `${toFixedFr(v, 1)} m`;
+                  return [bar === '1.8m' ? '1,8 m' : '2,4 m', `${f(t.performant)} et plus`, `entre ${f(t.faible)} et ${f(t.performant)}`, `${f(t.faible)} et moins`];
+                })}
               />
-              <p className="text-[12px] text-slate-500 font-medium leading-relaxed">Les deux règles sont différentes : un tir à 1,3 m est « Acceptable » dans les analyses, mais il doit quand même être expliqué.</p>
+              <p className="text-[12px] text-slate-500 font-medium leading-relaxed">C'est la même règle : une volée « Faible » dans les analyses est une volée à expliquer. Les seuils se règlent dans Administration → Paramètres.</p>
             </div>
             <div className="space-y-2">
               <p className="text-xs font-black text-slate-800">Causes proposées dans la liste</p>

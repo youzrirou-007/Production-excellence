@@ -1,4 +1,6 @@
 import React from 'react';
+import { ANNEX_TYPES, readAnnexType } from '../lib/operationTypes';
+import { annexDetailText } from '../lib/annexPlanRow';
 import { FileSpreadsheet } from 'lucide-react';
 import logoImg from '../assets/images/excellence_logo.png';
 import { infoDialog } from './ConfirmHost';
@@ -18,11 +20,12 @@ interface ExcelMinage {
   minerName?: string;
   assistantMatricule: string;
   assistantName?: string;
-  gallerySize: 9 | 12;
+  gallerySize: number | null;
+  advanceType?: string;
   plannedHoles?: number;
   plannedRounds?: number;
   realRounds?: number;
-  barType?: '1.8m' | '2.4m';
+  barType?: string;
   meterage: number;
   anfo: number;
   tovex: number;
@@ -74,7 +77,7 @@ interface ExcelBoulonnage {
   minerName?: string;
   assistantMatricule: string;
   assistantName?: string;
-  type: 'Boulonnage' | 'Soutenement';
+  type: string;
   plannedBolts: number;
   hasGrillage?: boolean;
   grillageQuantity?: number;
@@ -160,6 +163,8 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
 
   const getChantierName = (id: string) => {
     if (id && id.startsWith('stock_')) return id.replace('stock_', 'STOCK : ');
+    if (id === 'goulotte_BURE') return 'Remplissage de la goulotte';
+    if (id === 'fosse_BURE') return 'Déblayage de la fosse';
     const ch = chantiers.find(c => c.id === id);
     return ch ? ch.name : id || '—';
   };
@@ -193,7 +198,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
       const hasAny = POSTS.some(p =>
         (minageRowsByPost[p] || []).some(r => r.chantierId?.trim() || r.minerMatricule?.trim() || r.assistantMatricule?.trim()) ||
         (deblayageRowsByPost[p] || []).some(r => r.driverMatricule?.trim() || r.chantierId?.trim() || r.engineId?.trim()) ||
-        (extractionRowsByPost[p] || []).some(r => r.treuilliste?.trim() || r.treuilliste1?.trim() || r.equipier1?.trim()) ||
+        (extractionRowsByPost[p] || []).some(r => r.treuilliste?.trim() || r.treuilliste1?.trim() || r.equipier1?.trim() || r.equipier2?.trim() || r.equipier3?.trim() || r.equipier4?.trim()) ||
         (maintenanceRowsByPost[p] || []).some(r => r.agentMatricule?.trim() || r.engineId?.trim()) ||
         (ctxBoulonnage[p] || []).some(r => r.chantierId?.trim() || r.minerMatricule?.trim() || r.assistantMatricule?.trim())
       );
@@ -439,9 +444,10 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
       {
         const cols: Col[] = [
           { header: 'Chantier', width: 14 },
+          { header: "Type d'avancement", width: 20 },
           { header: 'Mineur', width: 26, align: 'left' },
           { header: 'Aide-Mineur', width: 26, align: 'left' },
-          { header: 'Gabarit', width: 10 },
+          { header: 'Section', width: 10 },
           { header: 'Barre', width: 9 },
           { header: 'Volées prévues', width: 10 },
           { header: 'Métrage prévu (m)', width: 12 },
@@ -471,10 +477,11 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
               tM += num(r.meterage); tA += num(r.anfo); tT += num(r.tovex); tAm += num(r.amorces); tV += rounds;
               dataRow(ws, [
                 chantierCell(r.chantierId),
+                r.advanceType || '—',
                 getEmployeeName(r.minerMatricule, r.minerName),
                 getEmployeeName(r.assistantMatricule, r.assistantName),
-                `${r.gallerySize} m²`,
-                r.barType || '—',
+                r.gallerySize ? `${r.gallerySize} m²` : '—',
+                r.barType ? `${String(r.barType).replace('m', '').replace('.', ',')} m` : '—',
                 rounds,
                 Number(num(r.meterage).toFixed(1)),
                 Number(num(r.anfo).toFixed(1)),
@@ -482,7 +489,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
                 num(r.amorces),
               ], cols);
             });
-            totalRow(ws, ['Total secteur', '', '', '', '', tV, Number(tM.toFixed(1)), Number(tA.toFixed(1)), Number(tT.toFixed(1)), tAm], cols, THEMES.minage);
+            totalRow(ws, ['Total secteur', '', '', '', '', '', tV, Number(tM.toFixed(1)), Number(tA.toFixed(1)), Number(tT.toFixed(1)), tAm], cols, THEMES.minage);
             ws.addRow([]).height = 8;
           });
         });
@@ -537,33 +544,40 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
           { header: 'Chantier', width: 14 },
           { header: 'Mineur', width: 28, align: 'left' },
           { header: 'Aide-Mineur', width: 28, align: 'left' },
-          { header: 'Nature des travaux', width: 26 },
+          { header: 'Type de travail', width: 26 },
           { header: 'Boulons prévus', width: 13 },
           { header: 'Grillage (m²)', width: 12 },
+          { header: 'Détail', width: 40, align: 'left' },
         ];
-        const ws = createSheet('BOULONNAGE', THEMES.boulonnage, 'SHEET 3 — BOULONNAGE : boulonnage et soutènement', cols);
+        const ws = createSheet('TRAVAUX ANNEXES', THEMES.boulonnage, 'SHEET 3 — TRAVAUX ANNEXES', cols);
         hydroTitle(ws, cols.length, 3);
         const n = cols.length;
         POSTS.forEach(post => {
           const rows = (ctxBoulonnage[post] || []).filter(r => r.chantierId?.trim() || r.minerMatricule?.trim() || r.assistantMatricule?.trim());
-          postBand(ws, n, post, 'Boulonnage');
-          if (rows.length === 0) { emptyNote(ws, n, 'Aucun boulonnage planifié pour ce poste.'); ws.addRow([]).height = 8; return; }
+          postBand(ws, n, post, 'Travaux annexes');
+          if (rows.length === 0) { emptyNote(ws, n, 'Aucun travail annexe planifié pour ce poste.'); ws.addRow([]).height = 8; return; }
           bySector<ExcelBoulonnage>(rows).forEach(({ sec, rows: secRows }) => {
             sectorBand(ws, n, sec, '');
             headerRow(ws, cols, THEMES.boulonnage);
             let tB = 0, tG = 0;
             secRows.forEach(r => {
-              tB += num(r.plannedBolts); tG += r.hasGrillage ? num(r.grillageQuantity) : 0;
+              // Boulons et grillage : seulement Boulonnage et Soutènement (les autres types n'en ont pas)
+              const type = readAnnexType(r, [...ANNEX_TYPES, String(r.type || '')]);
+              const withBolts = type === 'Boulonnage' || type === 'Soutènement';
+              const grill = type === 'Soutènement' ? num(r.grillageQuantity) : 0;
+              if (withBolts) tB += num(r.plannedBolts);
+              tG += grill;
               dataRow(ws, [
                 chantierCell(r.chantierId),
                 getEmployeeName(r.minerMatricule, r.minerName),
                 getEmployeeName(r.assistantMatricule, r.assistantName),
-                r.type === 'Soutenement' ? 'Soutènement & grillage' : 'Boulonnage',
-                num(r.plannedBolts),
-                r.hasGrillage ? num(r.grillageQuantity) : 0,
+                type,
+                withBolts ? num(r.plannedBolts) : '—',
+                type === 'Soutènement' ? Math.round(grill * 10) / 10 : '—',
+                withBolts ? '' : annexDetailText(r),
               ], cols);
             });
-            totalRow(ws, ['Total secteur', '', '', '', tB, tG], cols, THEMES.boulonnage);
+            totalRow(ws, ['Total secteur', '', '', '', tB, Math.round(tG * 10) / 10, ''], cols, THEMES.boulonnage);
             ws.addRow([]).height = 8;
           });
         });
@@ -587,7 +601,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
         const n = cols.length;
         let grandTarget = 0;
         POSTS.forEach(post => {
-          const rows = (extractionRowsByPost[post] || []).filter(r => r.treuilliste?.trim() || r.treuilliste1?.trim() || r.equipier1?.trim());
+          const rows = (extractionRowsByPost[post] || []).filter(r => r.treuilliste?.trim() || r.treuilliste1?.trim() || r.equipier1?.trim() || r.equipier2?.trim() || r.equipier3?.trim() || r.equipier4?.trim());
           postBand(ws, n, post, 'Extraction');
           if (rows.length === 0) { emptyNote(ws, n, 'Aucune extraction planifiée pour ce poste.'); ws.addRow([]).height = 8; return; }
           headerRow(ws, cols, THEMES.extraction);
@@ -595,7 +609,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
           rows.forEach(r => {
             tW += num(r.wagonsTarget);
             dataRow(ws, [
-              r.chantierName || 'Bure N340 Imiter Est',
+              r.chantierName || 'Extraction Bure N340 Imiter Est',
               getEmployeeName(r.treuilliste || r.treuilliste1),
               getEmployeeName(r.equipier1),
               getEmployeeName(r.equipier2),

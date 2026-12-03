@@ -1,5 +1,6 @@
 import { recordSectorOf } from './sectorAggregates';
-import { normalizeBarType, countsInYieldAverage } from './yieldClassification';
+import { countsInYieldAverage } from './yieldClassification';
+import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, barOfRow, type BarTotalsMap, type TypeTotals } from './operationTypes';
 import { plannedMeterageOf, planningIdForProductionDate, productionDateForPlanningId, type AdvanceSettings } from './plannedMeterage';
 import { readWagonsTarget } from './wagonsTarget';
 import { isSealedRegister } from './registerStatus';
@@ -136,13 +137,15 @@ export interface MinageTotals {
   anfo: number;
   tovex: number;
   amorces: number;
-  /** Cumuls par barre : 1,8 m et 2,4 m ne sont JAMAIS mélangées dans une moyenne. */
+  /** Cumuls par barre : 1,8 m et 2,4 m ne sont JAMAIS mélangées dans une moyenne (toutes les barres dans `byBar`). */
   meterage18: number; rounds18: number; meterage24: number; rounds24: number;
+  byBar: BarTotalsMap;
+  byType: TypeTotals;
 }
 
 export const emptyMinageTotals = (): MinageTotals => ({
   rows: 0, meterage: 0, planMeterage: 0, rounds: 0, holes: 0, failedRounds: 0, anfo: 0, tovex: 0, amorces: 0,
-  meterage18: 0, rounds18: 0, meterage24: 0, rounds24: 0,
+  meterage18: 0, rounds18: 0, meterage24: 0, rounds24: 0, byBar: {}, byType: {},
 });
 
 export function totalsOfMinage(rows: any[], advances?: AdvanceSettings | null): MinageTotals {
@@ -161,9 +164,12 @@ export function totalsOfMinage(rows: any[], advances?: AdvanceSettings | null): 
     t.tovex += explosiveOf(r, 'tovex');
     t.amorces += explosiveOf(r, 'amorces');
     if (countsInYieldAverage(m, rd, reel.volee_ratee)) {
-      if (normalizeBarType(reel.barType || rowPlan(r).barType) === '2.4m') { t.meterage24 += m; t.rounds24 += rd; }
-      else { t.meterage18 += m; t.rounds18 += rd; }
+      const bar = barOfRow(r);
+      if (bar === '2.4m') { t.meterage24 += m; t.rounds24 += rd; }
+      else if (bar === '1.8m') { t.meterage18 += m; t.rounds18 += rd; }
+      addToBarTotals(t.byBar, bar, m, rd);
     }
+    if (!reel.volee_ratee) addToTypeTotals(t.byType, advanceTypeOfRow(r), m, rd);
   });
   return t;
 }

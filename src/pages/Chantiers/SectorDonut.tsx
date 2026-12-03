@@ -13,6 +13,8 @@ export interface SectorDonutSegment {
 interface SectorDonutProps {
   segments: SectorDonutSegment[];
   totalMeterage: number;
+  /** « de l'objectif » (vue globale) ou « du prévu » (vue mensuelle). */
+  planLabel?: string;
 }
 
 const SIZE = 220;
@@ -21,16 +23,7 @@ const RADIUS = 70;
 const STROKE = 26;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-function pointOnCircle(angleDeg: number, r: number) {
-  // angle measured clockwise from 12 o'clock
-  const rad = (angleDeg * Math.PI) / 180;
-  return {
-    x: CENTER + r * Math.sin(rad),
-    y: CENTER - r * Math.cos(rad)
-  };
-}
-
-export const SectorDonut: React.FC<SectorDonutProps> = ({ segments, totalMeterage }) => {
+export const SectorDonut: React.FC<SectorDonutProps> = ({ segments, totalMeterage, planLabel = "de l'objectif" }) => {
   const [hovered, setHovered] = useState<string | null>(null);
   const total = segments.reduce((acc, s) => acc + s.meterage, 0) || 1;
 
@@ -39,20 +32,14 @@ export const SectorDonut: React.FC<SectorDonutProps> = ({ segments, totalMeterag
     const fraction = seg.meterage / total;
     const startFraction = cumulativeFraction;
     cumulativeFraction += fraction;
-    const midAngle = (startFraction + fraction / 2) * 360;
-    const outerPoint = pointOnCircle(midAngle, RADIUS + STROKE / 2 + 2);
-    const labelPoint = pointOnCircle(midAngle, RADIUS + STROKE / 2 + 18);
-    const dashLength = fraction * CIRCUMFERENCE;
+        const dashLength = fraction * CIRCUMFERENCE;
     const dashOffset = -startFraction * CIRCUMFERENCE;
-    const isRightSide = Math.sin((midAngle * Math.PI) / 180) >= 0;
-    return { ...seg, fraction, dashLength, dashOffset, outerPoint, labelPoint, isRightSide };
+    return { ...seg, fraction, dashLength, dashOffset };
   });
-
-  const hoveredSeg = arcs.find(a => a.id === hovered);
 
   return (
     <div>
-      <svg viewBox={`0 0 ${SIZE} ${SIZE}`} style={{ width: '100%', height: 150 }} role="img" aria-label="Répartition du métrage réalisé entre les secteurs du site">
+      <svg viewBox={`0 0 ${SIZE} ${SIZE}`} style={{ width: '100%', height: 140 }} role="img" aria-label="Répartition du métrage réalisé entre les secteurs du site">
         <g transform={`rotate(-90 ${CENTER} ${CENTER})`}>
           {arcs.map(a => (
             <circle
@@ -75,28 +62,31 @@ export const SectorDonut: React.FC<SectorDonutProps> = ({ segments, totalMeterag
           {fmtNum(totalMeterage)} m
         </text>
         <text x={CENTER} y={CENTER + 13} textAnchor="middle" style={{ fontSize: 10, fill: '#9C8552' }}>
-          total site
+          total
         </text>
-        {arcs.map(a => (
-          <g key={`label-${a.id}`}>
-            <circle cx={a.outerPoint.x} cy={a.outerPoint.y} r={2.5} fill={a.color} />
-            <line x1={a.outerPoint.x} y1={a.outerPoint.y} x2={a.labelPoint.x} y2={a.labelPoint.y} stroke={a.color} strokeWidth={1} />
-            <text
-              x={a.labelPoint.x + (a.isRightSide ? 3 : -3)}
-              y={a.labelPoint.y}
-              textAnchor={a.isRightSide ? 'start' : 'end'}
-              style={{ fontSize: 10, fill: '#5B4A2A', fontWeight: 600 }}
-            >
-              {a.label}
-            </text>
-          </g>
-        ))}
       </svg>
-      <p className="text-[11px] text-[#9C8552] mt-1.5 min-h-[16px]">
-        {hoveredSeg
-          ? `${hoveredSeg.label} — ${hoveredSeg.meterage.toFixed(0)}/${hoveredSeg.plannedMeterage.toFixed(0)} m, avancement ${hoveredSeg.progressPercent}%, ${Math.round(hoveredSeg.fraction * 100)}% du métrage total`
-          : 'Survolez un secteur pour le détail'}
-      </p>
+      {/* Légende toujours visible (le survol ne doit pas être le seul moyen de lire les chiffres) */}
+      <div className="mt-2 space-y-1">
+        {arcs.map(a => (
+          <div
+            key={`legend-${a.id}`}
+            onMouseEnter={() => setHovered(a.id)}
+            onMouseLeave={() => setHovered(null)}
+            className={`flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded-lg transition-colors ${hovered === a.id ? 'bg-[#FCF3E3]' : ''}`}
+          >
+            <span className="flex items-center gap-1.5 font-bold text-[#3A3226] whitespace-nowrap">
+              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: a.color }} />
+              {a.label}
+            </span>
+            <span className="text-right text-[#5B4A2A] leading-tight">
+              <strong className="font-mono">{fmtNum(a.meterage)} m</strong>
+              <span className="block text-[10px] text-[#9C8552]">
+                {Math.round(a.fraction * 100)} % du total{a.plannedMeterage > 0 ? ` • ${a.progressPercent} % ${planLabel}` : ''}
+              </span>
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 };

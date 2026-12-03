@@ -1,3 +1,4 @@
+import { serverTodayStr } from './serverClock';
 /**
  * OBJECTIF DE WAGONS PAR POSTE — avec historique par date d'application.
  *
@@ -36,10 +37,7 @@ export const isDateStr = (s: unknown): s is string => typeof s === 'string' && D
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Date du jour dans le fuseau de l'appareil (jamais en UTC : évite l'erreur d'un jour autour de minuit). */
-export const todayStr = (): string => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+export const todayStr = (): string => serverTodayStr(); // heure du serveur, pas l'horloge du PC
 
 /** Ajoute (ou retire) des jours à une date 'YYYY-MM-DD' sans aucun décalage de fuseau. */
 export const addDaysStr = (dateStr: string, days: number): string => {

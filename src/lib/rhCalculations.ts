@@ -1,5 +1,7 @@
-import { normalizeBarType, countsInYieldAverage } from './yieldClassification';
+import { countsInYieldAverage } from './yieldClassification';
+import { barOfRow } from './operationTypes';
 import { plannedMeterageOf, planningIdForProductionDate, AdvanceSettings } from './plannedMeterage';
+import { chiefsOfPost, rowSectorOf, type RhChantierRef } from './rhDossier';
 
 /**
  * Reusable Calculation Functions for HR Files (Miner, Driver, Chief, Assistant Miner)
@@ -16,8 +18,7 @@ export interface MinerProfileStats {
   rounds24: number; // volées en barre 2.4m
   totalAnfo: number;
   totalTovex: number;
-  totalExplosives: number;
-  specificExplosiveConsumption: number; // kg/meter
+  specificAnfoConsumption: number; // kg d'ANFO par mètre (Tovex et amorces à part)
 }
 
 export interface DriverProfileStats {
@@ -76,10 +77,10 @@ export function calculateMinerStats(matricule: string, productionDocs: any[]): M
             const vMet = Number(r.realMeterage || 0);
             const vRounds = Number(r.realRounds || 0);
             if (countsInYieldAverage(vMet, vRounds, r.volee_ratee)) {
-              if (normalizeBarType(r.barType || row.plan?.barType) === '2.4m') {
+              if (barOfRow(row) === '2.4m') {
                 meters24 += vMet;
                 rounds24 += vRounds;
-              } else {
+              } else if (barOfRow(row) === '1.8m') {
                 meters18 += vMet;
                 rounds18 += vRounds;
               }
@@ -92,8 +93,7 @@ export function calculateMinerStats(matricule: string, productionDocs: any[]): M
     });
   }
 
-  const totalExplosives = totalAnfo + totalTovex;
-  const specificExplosiveConsumption = totalMeters > 0 ? totalExplosives / totalMeters : 0;
+  const specificAnfoConsumption = totalMeters > 0 ? totalAnfo / totalMeters : 0;
 
   return {
     matricule,
@@ -105,8 +105,7 @@ export function calculateMinerStats(matricule: string, productionDocs: any[]): M
     rounds24,
     totalAnfo,
     totalTovex,
-    totalExplosives,
-    specificExplosiveConsumption
+    specificAnfoConsumption
   };
 }
 
@@ -151,7 +150,8 @@ export function calculateChiefStats(
   matricule: string,
   productionDocs: any[],
   planningSheets: any[],
-  advances?: AdvanceSettings | null
+  advances?: AdvanceSettings | null,
+  chantiers: RhChantierRef[] = []
 ): ChiefProfileStats {
   const target = norm(matricule);
   let shiftsLed = 0;
@@ -168,51 +168,22 @@ export function calculateChiefStats(
 
       ['poste1', 'poste2', 'poste3'].forEach(pKey => {
         const realPost = pDoc.postes?.[pKey] || {};
+        // Même règle que le Registre : les chefs saisis par secteur priment ; le « chef du poste » (ancien format)
+        // ne compte que si aucun chef de secteur n'est saisi (ce champ garde la valeur venue de la planification).
+        const scope = chiefsOfPost(realPost).get(target);
+        if (!scope) return;
+        shiftsLed++;
+        const inScope = (row: any) => scope === 'all' || scope.has(rowSectorOf(row, chantiers));
 
-        // Match chief on post level (chiefMatricule or secondChiefMatricule)
-        const isPostChief = norm(realPost.chiefMatricule) === target ||
-                            norm(realPost.secondChiefMatricule) === target;
-
-        // Or match on sector chiefs
-        const ledSectors = new Set<string>();
-        if (realPost.sectorChefs) {
-          Object.entries(realPost.sectorChefs).forEach(([secName, secChef]: [string, any]) => {
-            if (norm(secChef?.chiefMatricule) === target ||
-                norm(secChef?.secondChiefMatricule) === target) {
-              ledSectors.add(secName.toUpperCase());
-            }
-          });
-        }
-
-        const isSectorChief = ledSectors.size > 0;
-
-        if (isPostChief || isSectorChief) {
-          shiftsLed++;
-
-          (realPost.minage || []).forEach((row: any) => {
-            const r = row.reel || row;
-            const rSector = (r.sector || '').toUpperCase();
-            if (isPostChief || ledSectors.has(rSector)) {
-              totalMetersUnderManagement += Number(r.realMeterage || 0);
-            }
-          });
-
-          (realPost.deblayage || []).forEach((row: any) => {
-            const r = row.reel || row;
-            const rSector = (r.sector || '').toUpperCase();
-            if (isPostChief || ledSectors.has(rSector)) {
-              totalVolumeUnderManagement += Number(r.volumeEstimated || 0);
-            }
-          });
-
-          (planSheet?.postes?.[pKey]?.minage || []).forEach((row: any) => {
-            const p = row.plan || row;
-            const pSector = (p.sector || '').toUpperCase();
-            if (isPostChief || ledSectors.has(pSector)) {
-              totalPlannedMetersUnderManagement += plannedMeterageOf(p, advances);
-            }
-          });
-        }
+        (realPost.minage || []).forEach((row: any) => {
+          if (inScope(row)) totalMetersUnderManagement += Number((row.reel || row).realMeterage || 0);
+        });
+        (realPost.deblayage || []).forEach((row: any) => {
+          if (inScope(row)) totalVolumeUnderManagement += Number((row.reel || row).volumeEstimated || 0);
+        });
+        (planSheet?.postes?.[pKey]?.minage || []).forEach((row: any) => {
+          if (inScope(row)) totalPlannedMetersUnderManagement += plannedMeterageOf(row.plan || row, advances);
+        });
       });
     });
   }

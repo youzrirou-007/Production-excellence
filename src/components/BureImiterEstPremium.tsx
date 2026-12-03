@@ -2,7 +2,8 @@ import React, { useMemo } from 'react';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { docDateOf } from '../lib/wagonsTarget';
 import { plannedWagonsOfRow } from '../lib/daySummaries';
-import { normalizeBarType, countsInYieldAverage } from '../lib/yieldClassification';
+import { countsInYieldAverage } from '../lib/yieldClassification';
+import { addToBarTotals, barOfRow, type BarTotalsMap } from '../lib/operationTypes';
 import { YieldByBar } from './YieldByBar';
 import { 
   ArrowRight, 
@@ -44,8 +45,9 @@ interface ShiftAgg {
   extractionReal: number; extractionPlan: number;
   rounds: number; godets: number;
   m18: number; r18: number; m24: number; r24: number;
+  byBar: BarTotalsMap;
 }
-const emptyShift = (): ShiftAgg => ({ forageReal: 0, foragePlan: 0, deblayageReal: 0, deblayagePlan: 0, extractionReal: 0, extractionPlan: 0, rounds: 0, godets: 0, m18: 0, r18: 0, m24: 0, r24: 0 });
+const emptyShift = (): ShiftAgg => ({ forageReal: 0, foragePlan: 0, deblayageReal: 0, deblayagePlan: 0, extractionReal: 0, extractionPlan: 0, rounds: 0, godets: 0, m18: 0, r18: 0, m24: 0, r24: 0, byBar: {} });
 
 /** Taux de réalisation en % — `null` quand rien n'était planifié (jamais un faux 100 %). */
 const rateOf = (real: number, plan: number): number | null => (plan > 0 ? (real / plan) * 100 : null);
@@ -106,8 +108,10 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
           d.rounds += rnds;
           // Cumul par barre : 1,8 m et 2,4 m ne sont jamais mélangées dans une moyenne
           if (countsInYieldAverage(meters, rnds, r.volee_ratee)) {
-            if (normalizeBarType(r.barType || row.plan?.barType) === '2.4m') { d.m24 += meters; d.r24 += rnds; }
-            else { d.m18 += meters; d.r18 += rnds; }
+            const bar = barOfRow(row);
+            if (bar === '2.4m') { d.m24 += meters; d.r24 += rnds; }
+            else if (bar === '1.8m') { d.m18 += meters; d.r18 += rnds; }
+            addToBarTotals(d.byBar, bar, meters, rnds);
           }
         });
         (real.deblayage || []).forEach((row: any) => {
@@ -143,7 +147,8 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
     const total = emptyShift();
     SHIFTS.forEach(({ key }) => {
       const d = shiftDetails[key];
-      (Object.keys(total) as (keyof ShiftAgg)[]).forEach(k => { total[k] += d[k]; });
+      (Object.keys(total) as (keyof ShiftAgg)[]).forEach(k => { if (k !== 'byBar') (total as any)[k] += d[k] as number; });
+      Object.entries(d.byBar).forEach(([bar, v]) => addToBarTotals(total.byBar, bar as any, (v as any).meters, (v as any).rounds));
     });
 
     const withRates = (d: ShiftAgg) => ({
@@ -202,19 +207,19 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
   const t = stats.totals;
 
   const getAlertBg = (level: 'success' | 'warning' | 'danger' | 'neutral') => {
-    if (level === 'danger') return 'bg-rose-50 border-rose-200 text-rose-900';
-    if (level === 'warning') return 'bg-amber-50 border-amber-200 text-amber-950';
-    if (level === 'neutral') return 'bg-slate-50 border-slate-200 text-slate-800';
-    return 'bg-emerald-50 border-emerald-200 text-emerald-950';
+    // Carte ivoire de l'Espace DT ; la couleur du statut est portée par le titre et le pictogramme.
+    if (level === 'danger') return 'kpi-card--bad text-rose-900';
+    if (level === 'warning') return 'kpi-card--warn text-amber-900';
+    if (level === 'neutral') return 'text-slate-800';
+    return 'kpi-card--ok text-emerald-900';
   };
 
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Lecture de la chaîne */}
-      <div className={`border border-[#d4af37]/35 p-5 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-5 relative overflow-hidden shadow-2xs ${getAlertBg(stats.level)}`}>
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
-        <div className="flex items-center gap-4 mt-1">
-          <div className="p-3 bg-white/60 rounded-xl">
+      <div className={`kpi-card !p-5 flex-col md:flex-row gap-5 ${getAlertBg(stats.level)}`}>
+        <div className="flex items-center gap-4">
+          <div className="kpi-card__icon !w-14 !h-14">
             <Zap className={`w-8 h-8 ${
               stats.level === 'danger' ? 'text-rose-600' : stats.level === 'warning' ? 'text-amber-600' : stats.level === 'neutral' ? 'text-slate-500' : 'text-emerald-600'
             }`} />
@@ -240,7 +245,7 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
         
         {/* FORAGE */}
-        <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex flex-col justify-between relative overflow-hidden shadow-2xs">
+        <div className="kpi-card kpi-card--stack !p-5 !overflow-visible">
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
           <div className="absolute -right-3 top-1/2 transform -translate-y-1/2 hidden md:block z-10">
             <ArrowRight className="w-5 h-5 text-slate-300 bg-white border border-[#d4af37]/35 rounded-full p-0.5" />
@@ -277,14 +282,14 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
 
               <div className="pt-3 border-t border-slate-100 font-bold">
                 <span className="text-slate-400 text-[8px] uppercase block font-black mb-0.5">Rendement (m / volée)</span>
-                <YieldByBar meterage18={t.m18} rounds18={t.r18} meterage24={t.m24} rounds24={t.r24} size="sm" emptyLabel="—" />
+                <YieldByBar byBar={t.byBar} meterage18={t.m18} rounds18={t.r18} meterage24={t.m24} rounds24={t.r24} size="sm" emptyLabel="—" />
               </div>
             </div>
           </div>
         </div>
 
         {/* DÉBLAYAGE */}
-        <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex flex-col justify-between relative overflow-hidden shadow-2xs">
+        <div className="kpi-card kpi-card--stack !p-5 !overflow-visible">
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
           <div className="absolute -right-3 top-1/2 transform -translate-y-1/2 hidden md:block z-10">
             <ArrowRight className="w-5 h-5 text-slate-300 bg-white border border-[#d4af37]/35 rounded-full p-0.5" />
@@ -328,7 +333,7 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
         </div>
 
         {/* EXTRACTION */}
-        <div className="bg-white border border-[#d4af37]/35 p-5 rounded-2xl flex flex-col justify-between relative overflow-hidden shadow-2xs">
+        <div className="kpi-card kpi-card--stack !p-5 !overflow-visible">
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
           <div className="mt-1">
             <div className="flex justify-between items-center border-b border-slate-100 pb-2.5 mb-4">
@@ -371,7 +376,7 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
       </div>
 
       {/* Détail par poste */}
-      <div className="bg-slate-50 border border-[#d4af37]/35 p-5 rounded-2xl space-y-6 relative overflow-hidden shadow-2xs">
+      <div className="bg-[#FFFEFA] border border-[#E8E4DA] p-5 rounded-2xl space-y-6 relative overflow-hidden shadow-2xs">
         <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#0ea5e9] to-[#ef4444]" />
         <div className="border-b border-slate-200 pb-3 mt-1">
           <h4 className="text-[11.5px] font-black uppercase text-slate-800">Détail par poste</h4>
@@ -423,7 +428,7 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
                   <div className="flex justify-between items-center">
                     <span className="text-slate-400 font-bold text-[8.5px] uppercase">Rendement forage :</span>
                     <span className="font-mono text-slate-800 font-black">
-                      <YieldByBar meterage18={sh.m18} rounds18={sh.r18} meterage24={sh.m24} rounds24={sh.r24} size="sm" layout="row" showCount={false} emptyLabel="—" />
+                      <YieldByBar byBar={sh.byBar} meterage18={sh.m18} rounds18={sh.r18} meterage24={sh.m24} rounds24={sh.r24} size="sm" layout="row" showCount={false} emptyLabel="—" />
                     </span>
                   </div>
                   <div className="flex justify-between items-center">

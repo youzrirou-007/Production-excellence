@@ -6,11 +6,7 @@ import {
   Clock,
   Download,
   HardHat,
-  Bomb,
-  Truck,
-  Cpu,
   AlertTriangle,
-  Gauge,
   Tractor,
   Train,
   Hammer,
@@ -21,6 +17,7 @@ import {
   ChevronRight,
   Lock,
   Loader2,
+  FileText,
 } from 'lucide-react';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -35,7 +32,8 @@ import { buildDaySummaries, type DaySummary } from '../lib/daySummaries';
 import { plannedMeterageOf } from '../lib/plannedMeterage';
 import { rateOf, rateTone, type RateTone } from '../lib/sectorAggregates';
 import { serverNow } from '../lib/serverClock';
-import { classifyYield, barLabel, normalizeBarType, YIELD_LABELS } from '../lib/yieldClassification';
+import { classifyYieldOrNull, barLabelOf, YIELD_LABELS } from '../lib/yieldClassification';
+import { advanceTypeOfRow, barOfRow, sectionOfRow } from '../lib/operationTypes';
 import { fmtNum, fmtKg, fmtTovexKg, toFixedFr } from '../lib/formatNumber';
 import {
   buildPostBlocks,
@@ -59,10 +57,14 @@ import {
   type SheetKey,
 } from '../lib/consolidatedReport';
 import { downloadConsolidatedPdf } from '../lib/consolidatedReportPdf';
+import { typeBreakdown } from '../lib/typeBreakdown';
+import { TypeBreakdownTable } from '../components/reports/TypeBreakdownTable';
 import { YieldByBar } from '../components/YieldByBar';
 import { MonthClosurePanel } from '../components/MonthClosurePanel';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { AnalyseBanner, GoldSegment, FrPeriodField } from '../components/analyse/AnalyseHeader';
 import { KpiCard } from '../components/KpiCard';
+import { CollapsibleSection, SummaryPill } from '../components/dt/VueEnsembleKit';
+import { usePresentationMode, PresentationButton, PresentationBar, PRESENTATION_WRAPPER } from '../components/dt/PresentationMode';
 import { subscribeShared } from '../lib/sharedData';
 import { earliest, shiftDay } from '../lib/dateWindows';
 
@@ -84,6 +86,14 @@ const dateFr = (iso: string): string => {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
 };
 const dateKeyOf = (d: any): string => String(d?.date || d?.id || '').substring(0, 10);
+const DAYS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+/** « mardi 17/11/2026 » (calcul UTC, sans dépendre du fuseau du poste). */
+const dayLongFr = (iso: string): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  if (!m) return iso;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return `${DAYS_FR[d.getUTCDay()]} ${m[3]}/${m[2]}/${m[1]}`;
+};
 
 /** Couleurs d'un taux de réalisation (règle unique de l'ERP : ≥ 100 % vert, 80–99 % orange, < 80 % rouge). */
 const TONE_BADGE: Record<RateTone, string> = {
@@ -113,10 +123,10 @@ const SECTOR_STYLE: Record<string, { border: string; bg: string; text: string; d
   [SECTOR_OTHER]: { border: 'border-slate-400', bg: 'bg-slate-50', text: 'text-slate-800', dot: 'bg-slate-400' },
 };
 
-const TH = 'p-2.5 border-r border-slate-700/50 text-[9.5px] font-extrabold tracking-wider uppercase';
-const HEAD_ROW = 'bg-[#0f172a] text-white border-b-2 border-[#b8860b]';
+const TH = 'p-2.5 border-r border-[#F1E6C6] text-[9.5px] font-extrabold tracking-wider uppercase';
+const HEAD_ROW = 'bg-[#FFF8E1] text-[#7C6A3E] border-b-2 border-[#E2C675]';
 const TD = 'p-3 border-r border-slate-200';
-const TOTAL_ROW = 'bg-slate-100 border-t-2 border-slate-300 font-black text-[10.5px] text-slate-800';
+const TOTAL_ROW = 'bg-[#FFFBF0] border-t-2 border-[#E9D49A] font-black text-[10.5px] text-slate-800';
 
 const EMPTY_SUMMARY: DaySummary = {
   id: '', date: '', status: 'scelle', sealed: true,
@@ -153,6 +163,10 @@ export const DailyReport: React.FC = () => {
   const [activeCalendarMonth, setActiveCalendarMonth] = useState<string>(() => todayIso().substring(0, 7));
   const [isCalendarExpanded, setIsCalendarExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>('minage');
+  // Ouverture : sur le dernier registre SCELLÉ (jamais sur un jour vide), tant que l'utilisateur n'a pas choisi de date.
+  const dateTouched = useRef(false);
+  const [autoOpened, setAutoOpened] = useState(false);
+  const chooseDate = useCallback((d: string) => { dateTouched.current = true; setAutoOpened(false); setFilterDate(d); }, []);
 
   const [dayProduction, setDayProduction] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
@@ -168,6 +182,8 @@ export const DailyReport: React.FC = () => {
   const [allProductionDocs, setAllProductionDocs] = useState<any[]>([]);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState('');
+  const [closedPosts, setClosedPosts] = useState<Record<string, boolean>>({});
+  const presentation = usePresentationMode();
 
   // Le calendrier suit la date choisie.
   useEffect(() => {
@@ -242,6 +258,14 @@ export const DailyReport: React.FC = () => {
       unsubProduction();
     };
   }, [historyFrom]);
+
+  useEffect(() => {
+    if (dateTouched.current || allProductionDocs.length === 0) return;
+    const today = todayIso();
+    const last = allProductionDocs.filter(isSealedRegister).map(dateKeyOf).filter(d => d && d <= today).sort().pop();
+    dateTouched.current = true;
+    if (last) { setFilterDate(last); setAutoOpened(true); }
+  }, [allProductionDocs]);
 
   // Chantiers et personnel (partagés).
   useEffect(() => {
@@ -341,6 +365,13 @@ export const DailyReport: React.FC = () => {
     return m;
   }, [allPlanningSheets]);
 
+  // Détail du mois par type d'avancement (planifié / réalisé) et sondages T28 : registres scellés de la période de clôture
+  const monthBreakdown = useMemo(() => {
+    if (reportType !== 'month') return typeBreakdown([]);
+    const { start, end } = getMonthPeriod(filterMonth, closures);
+    return typeBreakdown(allProductionDocs.filter(d => isSealedRegister(d) && dateKeyOf(d) >= start && dateKeyOf(d) <= end));
+  }, [reportType, filterMonth, closures, allProductionDocs]);
+
   // Vue mensuelle : registres scellés de la période de clôture + jours passés planifiés mais non réalisés.
   const monthSummaries: DaySummary[] = useMemo(() => {
     if (reportType !== 'month') return [];
@@ -437,17 +468,17 @@ export const DailyReport: React.FC = () => {
         <table className="w-full text-left border-collapse border border-slate-200">
           <thead>
             <tr className={HEAD_ROW}>
-              <th className={`${TH} text-center w-12 text-[#ffd700]`}>#</th>
-              <th className={`${TH} text-sky-200`}>Chantier / Galerie</th>
-              <th className={`${TH} text-[#ffd700]`}>Mineur / Aide</th>
-              <th className={`${TH} text-center text-sky-200`}>Trous forés</th>
-              <th className={`${TH} text-center text-rose-200`}>Volées</th>
-              <th className={`${TH} text-center text-amber-200`}>Métrage (m)</th>
-              <th className={`${TH} text-center text-slate-300`}>Objectif (m)</th>
-              <th className={`${TH} text-center text-slate-300`}>Rendement (m/volée)</th>
-              <th className={`${TH} text-center text-rose-200`}>ANFO (kg)</th>
-              <th className={`${TH} text-center text-amber-200`}>Tovex (kg)</th>
-              <th className={`${TH} text-center text-sky-200 border-r-0`}>Amorces (u.)</th>
+              <th className={`${TH} text-center w-12`}>#</th>
+              <th className={`${TH}`}>Chantier / Galerie</th>
+              <th className={`${TH}`}>Mineur / Aide</th>
+              <th className={`${TH} text-center`}>Trous forés</th>
+              <th className={`${TH} text-center`}>Volées</th>
+              <th className={`${TH} text-center`}>Métrage (m)</th>
+              <th className={`${TH} text-center`}>Objectif (m)</th>
+              <th className={`${TH} text-center`}>Rendement (m/volée)</th>
+              <th className={`${TH} text-center`}>ANFO (kg)</th>
+              <th className={`${TH} text-center`}>Tovex (kg)</th>
+              <th className={`${TH} text-center border-r-0`}>Amorces (u.)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-[10.5px] font-bold text-slate-700 bg-white">
@@ -458,7 +489,7 @@ export const DailyReport: React.FC = () => {
               const meters = Number(reel.realMeterage) || 0;
               const failed = isFailedRound(r);
               const planned = plannedMeterageOf(plan, advances);
-              const bar = reel.barType || plan.barType;
+              const bar = barOfRow(r);
 
               let yieldCell: React.ReactNode = <span className="text-slate-300">—</span>;
               if (failed) {
@@ -469,10 +500,10 @@ export const DailyReport: React.FC = () => {
                 );
               } else if (rounds > 0) {
                 const ry = meters / rounds;
-                const level = classifyYield(ry, bar);
+                const level = bar ? classifyYieldOrNull(ry, bar) : null;
                 yieldCell = (
-                  <span className={`inline-flex px-2 py-0.5 border text-[8.5px] font-black uppercase rounded ${YIELD_BADGE[level]}`}>
-                    {toFixedFr(ry, 2)} m/volée — {YIELD_LABELS[level]}
+                  <span className={`inline-flex px-2 py-0.5 border text-[8.5px] font-black uppercase rounded ${level ? YIELD_BADGE[level] : 'bg-slate-50 text-slate-700 border-slate-200'}`}>
+                    {toFixedFr(ry, 2)} m/volée{level ? ` — ${YIELD_LABELS[level]}` : ''}
                   </span>
                 );
               }
@@ -482,7 +513,7 @@ export const DailyReport: React.FC = () => {
                   <td className="p-3 text-center text-slate-500 font-mono text-[10.5px] bg-slate-50/50 border-r border-slate-200 w-12">{idx + 1}</td>
                   <td className={TD}>
                     <div className="text-[11px] font-extrabold text-[#b8860b] uppercase">{getChantierName(reel.chantierId || plan.chantierId)}</div>
-                    <div className="text-[8.5px] text-slate-400 font-normal">Section : {reel.gallerySize || 12} m² • Barre {barLabel(normalizeBarType(bar))}</div>
+                    <div className="text-[8.5px] text-slate-400 font-normal">{advanceTypeOfRow(r) !== 'Avancement' ? `${advanceTypeOfRow(r)} • ` : ''}{sectionOfRow(r) ? `Section : ${sectionOfRow(r)} m² • ` : ''}Barre {bar ? barLabelOf(bar) : '—'}</div>
                   </td>
                   <td className={TD}>
                     <div className="text-slate-900 block truncate max-w-[160px] uppercase font-bold">{getPersonnelName(reel.minerMatricule) || '—'}</div>
@@ -527,14 +558,14 @@ export const DailyReport: React.FC = () => {
         <table className="w-full text-left border-collapse border border-slate-200">
           <thead>
             <tr className={HEAD_ROW}>
-              <th className={`${TH} text-center w-12 text-[#ffd700]`}>#</th>
-              <th className={`${TH} text-sky-200`}>Chantier de charge</th>
-              <th className={`${TH} text-[#ffd700]`}>Conducteur</th>
-              <th className={`${TH} text-center text-sky-200`}>Engin LHD</th>
-              <th className={`${TH} text-center text-slate-300`}>Godets</th>
-              <th className={`${TH} text-center text-amber-200`}>Volume prévu (m³)</th>
-              <th className={`${TH} text-center text-emerald-200`}>Volume réalisé (m³)</th>
-              <th className={`${TH} text-center text-slate-300 border-r-0`}>Écart vs prévu</th>
+              <th className={`${TH} text-center w-12`}>#</th>
+              <th className={`${TH}`}>Chantier de charge</th>
+              <th className={`${TH}`}>Conducteur</th>
+              <th className={`${TH} text-center`}>Engin LHD</th>
+              <th className={`${TH} text-center`}>Godets</th>
+              <th className={`${TH} text-center`}>Volume prévu (m³)</th>
+              <th className={`${TH} text-center`}>Volume réalisé (m³)</th>
+              <th className={`${TH} text-center border-r-0`}>Écart vs prévu</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-[10.5px] font-bold text-slate-700 bg-white">
@@ -547,7 +578,7 @@ export const DailyReport: React.FC = () => {
               const diffPct = target > 0 ? (diff / target) * 100 : 0;
 
               let ecartCls = TONE_BADGE.none;
-              let ecartText = 'Conforme';
+              let ecartText = 'Sans prévu';
               if (target > 0) {
                 ecartCls = TONE_BADGE[rateTone(rateOf(real, target))];
                 ecartText = `${diff >= 0 ? '+' : ''}${toFixedFr(diff, 1)} m³ (${diffPct >= 0 ? '+' : ''}${toFixedFr(diffPct, 1)} %)`;
@@ -601,12 +632,12 @@ export const DailyReport: React.FC = () => {
         <table className="w-full text-left border-collapse border border-slate-200">
           <thead>
             <tr className={HEAD_ROW}>
-              <th className={`${TH} text-center w-12 text-[#ffd700]`}>#</th>
-              <th className={`${TH} text-sky-200`}>Installation treuil</th>
-              <th className={`${TH} text-[#ffd700]`}>Équipe (treuilliste / équipiers)</th>
-              <th className={`${TH} text-center text-slate-300`}>Objectif (wagons)</th>
-              <th className={`${TH} text-center text-emerald-200`}>Réalisé (wagons)</th>
-              <th className={`${TH} text-center text-rose-200 border-r-0`}>Écart vs objectif</th>
+              <th className={`${TH} text-center w-12`}>#</th>
+              <th className={`${TH}`}>Installation treuil</th>
+              <th className={`${TH}`}>Équipe (treuilliste / équipiers)</th>
+              <th className={`${TH} text-center`}>Objectif (wagons)</th>
+              <th className={`${TH} text-center`}>Réalisé (wagons)</th>
+              <th className={`${TH} text-center border-r-0`}>Écart vs objectif</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-[10.5px] font-bold text-slate-700 bg-white">
@@ -635,7 +666,7 @@ export const DailyReport: React.FC = () => {
               const treuilliste = reel.treuilliste || r.treuilliste;
               const equipiers = [reel.equipier1 || r.equipier1, reel.equipier2 || r.equipier2, reel.equipier3 || r.equipier3, reel.equipier4 || r.equipier4]
                 .filter(Boolean).map((m: string) => getPersonnelName(m)).join(' / ') || 'N/A';
-              const installation = reel.installationName || reel.chantierName || r.installationName || r.chantierName || 'Bure Imiter Est';
+              const installation = reel.installationName || reel.chantierName || r.installationName || r.chantierName || rowPlan(r).installationName || rowPlan(r).chantierName || 'Installation non précisée';
 
               return (
                 <tr key={idx} className="hover:bg-slate-50/50 transition-colors border-b border-slate-200">
@@ -674,12 +705,12 @@ export const DailyReport: React.FC = () => {
         <table className="w-full text-left border-collapse border border-slate-200">
           <thead>
             <tr className={HEAD_ROW}>
-              <th className={`${TH} text-center w-12 text-[#ffd700]`}>#</th>
-              <th className={`${TH} text-sky-200`}>Rôle</th>
-              <th className={`${TH} text-[#ffd700]`}>Agent</th>
-              <th className={`${TH} text-center text-sky-200`}>Engin affecté</th>
-              <th className={`${TH} text-center text-amber-200`}>Heures</th>
-              <th className={`${TH} text-slate-300 border-r-0`}>Description de l'intervention</th>
+              <th className={`${TH} text-center w-12`}>#</th>
+              <th className={`${TH}`}>Rôle</th>
+              <th className={`${TH}`}>Agent</th>
+              <th className={`${TH} text-center`}>Engin affecté</th>
+              <th className={`${TH} text-center`}>Heures</th>
+              <th className={`${TH} border-r-0`}>Description de l'intervention</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-[10.5px] font-bold text-slate-700 bg-white">
@@ -787,7 +818,7 @@ export const DailyReport: React.FC = () => {
   // ─── Rendu ────────────────────────────────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12 font-sans">
+    <div className="an-theme space-y-6 max-w-7xl mx-auto pb-12 font-sans">
 
       {missing.length > 0 && (
         <div className="bg-amber-50/60 border border-amber-200/80 rounded-2xl p-3.5 flex flex-col md:flex-row gap-4 items-center justify-between">
@@ -823,77 +854,27 @@ export const DailyReport: React.FC = () => {
         </div>
       )}
 
-      {/* Bandeau titre */}
-      <div
+      {/* En-tête au langage de l'Espace DT */}
+      <AnalyseBanner
         id="daily-report-header-banner"
-        className="p-6 md:p-8 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-6"
-      >
-        <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-          style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-        />
-
-        <div className="relative z-10 w-full flex flex-col lg:flex-row items-stretch justify-center gap-6">
-          <div className="flex-1 flex flex-col justify-center items-center text-center space-y-3.5 max-w-2xl px-2">
-            <div className="subtle-glow-line w-full opacity-80" />
-            <h1 className="gold-title my-1 select-none text-[15px] sm:text-lg md:text-[20px] lg:text-[22px] tracking-[0.06em] whitespace-normal sm:whitespace-nowrap leading-none">
-              {reportType === 'day' ? 'RAPPORT CONSOLIDÉ JOURNALIER' : 'RAPPORT CONSOLIDÉ MENSUEL'}
-            </h1>
-            <div className="subtle-glow-line w-full opacity-80" />
-            <p className="uppercase tracking-[0.2em] my-1.5 block text-[9px] md:text-[10px] font-extrabold text-slate-700 text-center">
-              {reportType === 'day'
-                ? "HYDROMINES • Registre scellé du jour"
-                : "HYDROMINES • Synthèse de la période de clôture"}
-            </p>
-          </div>
-
-          <div className="flex flex-col items-center lg:items-end justify-between gap-4 w-full lg:w-auto self-center lg:self-stretch min-h-[140px]">
-            <div className="inline-flex p-1 bg-slate-900/80 backdrop-blur-md rounded-xl border border-amber-400/40 w-full max-w-xs md:max-w-none justify-between shadow-md">
-              {([['day', 'Quotidien'], ['month', 'Mensuel']] as const).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setReportType(id)}
-                  className={`flex-1 text-[10px] font-black uppercase py-1.5 px-3 rounded-lg transition-all cursor-pointer ${
-                    reportType === id
-                      ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm'
-                      : 'text-amber-200 hover:text-white font-bold'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="inline-flex items-center gap-2 bg-slate-900/80 backdrop-blur-md border border-amber-400/40 px-3 py-1.5 rounded-xl shadow-md w-full max-w-xs md:max-w-none justify-center">
-              <Calendar className="w-3.5 h-3.5 text-[#ffd700]" />
-              <span className="text-[10px] font-black uppercase text-[#ffd700] tracking-wider">
-                {reportType === 'day' ? 'Date :' : 'Mois :'}
-              </span>
-              {reportType === 'day' ? (
-                <input
-                  type="date"
-                  value={filterDate}
-                  onChange={e => { if (e.target.value) setFilterDate(e.target.value); }}
-                  className="text-xs font-black uppercase text-white bg-slate-950 border border-amber-500/30 rounded-lg px-2.5 py-1 focus:ring-1 focus:ring-amber-400"
-                />
-              ) : (
-                <input
-                  type="month"
-                  value={filterMonth}
-                  onChange={e => {
-                    if (e.target.value) {
-                      monthTouched.current = true;
-                      setFilterMonth(e.target.value);
-                    }
-                  }}
-                  className="text-xs font-black uppercase text-white bg-slate-950 border border-amber-500/30 rounded-lg px-2.5 py-1 focus:ring-1 focus:ring-amber-400"
-                />
-              )}
-            </div>
-
+        title={reportType === 'day' ? 'Rapport consolidé journalier' : 'Rapport consolidé mensuel'}
+        subtitle={reportType === 'day' ? "HydroMines · Mine d'Imiter (SMI) · registre scellé du jour" : "HydroMines · Mine d'Imiter (SMI) · synthèse de la période de clôture"}
+        icon={<FileText />}
+        controls={
+          <>
+            <GoldSegment
+              ariaLabel="Type de rapport"
+              value={reportType}
+              options={[['day', 'Quotidien'], ['month', 'Mensuel']] as const}
+              onChange={(v) => setReportType(v)}
+            />
+            {reportType === 'day' ? (
+              <FrPeriodField kind="date" label="Date" value={filterDate} onChange={chooseDate} />
+            ) : (
+              <FrPeriodField kind="month" label="Mois" value={filterMonth} onChange={(v) => { monthTouched.current = true; setFilterMonth(v); }} />
+            )}
             {reportType === 'day' && (
-              <div className="w-full max-w-xs md:max-w-none flex flex-col items-center lg:items-end gap-1 mt-auto">
+              <div className="w-full flex flex-col items-stretch gap-1">
                 <button
                   type="button"
                   onClick={handleDownloadPdf}
@@ -911,9 +892,9 @@ export const DailyReport: React.FC = () => {
                 {pdfError && <span className="text-[10px] font-bold text-red-700">{pdfError}</span>}
               </div>
             )}
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {reportType === 'day' && unexplainedGapsForDate > 0 && (
         <div className="bg-amber-50/60 border border-amber-200/80 rounded-2xl p-3.5 flex items-center gap-3">
@@ -1028,7 +1009,7 @@ export const DailyReport: React.FC = () => {
                     <button
                       key={cell.str}
                       type="button"
-                      onClick={() => setFilterDate(cell.str)}
+                      onClick={() => chooseDate(cell.str)}
                       className={`aspect-square flex flex-col items-center justify-between p-1.5 rounded-xl border text-center transition-all cursor-pointer relative ${bgStyle} ${
                         isSelected ? 'ring-2 ring-amber-600 border-transparent shadow-xs scale-105 z-10 font-extrabold' : ''
                       } ${isToday && !isSelected ? 'ring-1 ring-slate-400' : ''}`}
@@ -1113,7 +1094,21 @@ export const DailyReport: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className={presentation.on ? PRESENTATION_WRAPPER : 'space-y-6'}>
+            {presentation.on && <PresentationBar title="Rapport consolidé" subtitle={`Registre du ${dayLongFr(filterDate)}`} onExit={presentation.exit} />}
+
+            {/* Accroche + mode présentation */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <p className="text-[15px] font-medium text-slate-700 leading-relaxed">
+                Registre du <span className="font-black text-slate-900">{dayLongFr(filterDate)}</span>
+                {autoOpened && <span className="text-slate-500"> (dernier registre scellé)</span>} — forage{' '}
+                <span className="font-black text-slate-900">{toFixedFr(summary.totalMeterageRealised, 1)} m</span>
+                {summary.totalMeteragePlanned > 0 && <> sur {toFixedFr(summary.totalMeteragePlanned, 1)} m prévus (<span className={`font-black ${TONE_TEXT[rateTone(rateMet)]}`}>{pctText(rateMet)}</span>)</>}
+                , déblayage <span className="font-black text-slate-900">{toFixedFr(summary.totalDeblayageRealised, 1)} m³</span>
+                , extraction <span className="font-black text-slate-900">{fmtNum(summary.totalWagonsRealised, 0)} wagons</span>.
+              </p>
+              {!presentation.on && <PresentationButton onClick={presentation.enter} />}
+            </div>
 
             {/* Chiffres clés */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1221,7 +1216,7 @@ export const DailyReport: React.FC = () => {
                     onClick={() => setActiveTab(tab.id)}
                     className={`flex-1 py-3 text-[10px] md:text-[11px] font-extrabold uppercase tracking-wider transition-all duration-300 rounded-xl flex items-center justify-center gap-2 cursor-pointer ${
                       activeTab === tab.id
-                        ? 'bg-[#b8860b] text-white shadow-xs font-black'
+                        ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm font-black'
                         : 'text-slate-500 hover:text-[#b8860b] hover:bg-amber-50/40 font-semibold'
                     }`}
                   >
@@ -1232,28 +1227,55 @@ export const DailyReport: React.FC = () => {
               })}
             </div>
 
-            {/* Tableaux par poste */}
-            <div className="space-y-6">
-              {blocks.map(post => (
-                <div key={post.key} className="bg-white border border-slate-100 rounded-2xl shadow-xs overflow-hidden">
-                  <div className="bg-white p-5 flex flex-col items-center justify-center select-none border-b border-slate-100">
-                    <h4 className="text-[12px] font-black uppercase tracking-[0.2em] flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-[#b8860b]" />
-                      <span className="bg-gradient-to-r from-[#8a660d] via-[#b8860b] to-[#8a660d] bg-clip-text text-transparent">
-                        {post.label}
-                      </span>
-                    </h4>
-                    <div className="w-16 h-[1.5px] bg-gradient-to-r from-transparent via-[#b8860b]/35 to-transparent mt-1.5 mb-2.5" />
-                    {post.chiefName && (
-                      <div className="text-[9.5px] font-bold text-[#b8860b] uppercase bg-amber-50/50 px-3 py-1 border border-amber-200/40 rounded-lg flex items-center gap-1.5">
-                        <HardHat className="w-3 h-3 text-[#b8860b]" />
-                        <span>Chef de poste : <strong>{post.chiefName}{post.chiefMatricule ? ` (${post.chiefMatricule})` : ''}</strong></span>
-                      </div>
-                    )}
-                  </div>
-                  {renderPostBody(post)}
+            {/* Tableaux par poste : un bloc repliable par poste */}
+            <div>
+              {!presentation.on && blocks.length > 1 && (
+                <div className="flex justify-end mb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const anyOpen = blocks.some(b => !closedPosts[b.key]);
+                      setClosedPosts(Object.fromEntries(blocks.map(b => [b.key, anyOpen])));
+                    }}
+                    className="text-[10px] font-black uppercase tracking-wider text-[#7C6A3E] px-3 py-1.5 rounded-lg border border-[#E2C675] bg-white hover:bg-[#FFF8E1] cursor-pointer"
+                  >
+                    {blocks.some(b => !closedPosts[b.key]) ? 'Tout replier' : 'Tout déplier'}
+                  </button>
                 </div>
-              ))}
+              )}
+              {blocks.map(post => {
+                const hasSectorChefs = Object.values(post.sectorChefs || {}).some((c: any) => String(c?.chiefMatricule || c?.chiefName || '').trim());
+                const sectorRows = (k: SheetKey) => post.sectors.flatMap(sec => sec[k]);
+                const pill = activeTab === 'minage'
+                  ? `${toFixedFr(sectorRows('minage').reduce((a: number, r: any) => a + (Number(rowReel(r).realMeterage) || 0), 0), 1)} m · ${sectorRows('minage').length} ligne${sectorRows('minage').length > 1 ? 's' : ''}`
+                  : activeTab === 'deblayage'
+                  ? `${toFixedFr(sectorRows('deblayage').reduce((a: number, r: any) => a + (Number(rowReel(r).volumeEstimated) || 0), 0), 1)} m³`
+                  : activeTab === 'extraction'
+                  ? `${fmtNum(post.sectors.flatMap(sec => sec.extraction).reduce((a: number, r: any) => a + wagonsActualOf(r), 0), 0)} wagons`
+                  : `${toFixedFr(post.maintenance.reduce((a: number, r: any) => a + (Number(rowReel(r).hoursSpent) || 0), 0), 1)} h`;
+                return (
+                  <CollapsibleSection
+                    key={post.key}
+                    id={`dr_${post.key}`}
+                    title={post.label}
+                    icon={<Clock />}
+                    summary={<>
+                      <SummaryPill tone="none">{pill}</SummaryPill>
+                      {!hasSectorChefs && post.chiefName && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#7C6A3E]">
+                          <HardHat className="w-3.5 h-3.5" /> Chef de poste : {post.chiefName}{post.chiefMatricule ? ` (${post.chiefMatricule})` : ''}
+                        </span>
+                      )}
+                    </>}
+                    open={presentation.on || !closedPosts[post.key]}
+                    onToggle={(o) => setClosedPosts(c => ({ ...c, [post.key]: !o }))}
+                  >
+                    <div className="bg-white border border-[#EBDDB2] rounded-2xl overflow-hidden pt-4">
+                      {renderPostBody(post)}
+                    </div>
+                  </CollapsibleSection>
+                );
+              })}
             </div>
 
           </div>
@@ -1261,6 +1283,13 @@ export const DailyReport: React.FC = () => {
       )}
 
       {/* ═══ VUE MENSUELLE ═══ */}
+      {reportType === 'month' && monthBreakdown.total.plannedRounds + monthBreakdown.total.realRounds + monthBreakdown.sondage.lines > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 space-y-3">
+          <h3 className="text-[12px] font-black uppercase tracking-wider text-slate-700">Minage par type d'avancement et sondages T28 — {monthLabel(filterMonth)}</h3>
+          <TypeBreakdownTable tb={monthBreakdown} />
+        </div>
+      )}
+
       {reportType === 'month' && (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <div className="p-5 border-b border-slate-100">
@@ -1288,18 +1317,18 @@ export const DailyReport: React.FC = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-[11px]">
                 <thead>
-                  <tr className="bg-[#0f172a] text-white text-[9.5px] font-extrabold uppercase tracking-wider">
-                    <th className="p-3 border-r border-slate-700/50 text-[#ffd700]">Date</th>
-                    <th className="p-3 border-r border-slate-700/50 text-slate-300">Statut</th>
-                    <th className="p-3 border-r border-slate-700/50 text-amber-200 text-center">Métrage prévu (m)</th>
-                    <th className="p-3 border-r border-slate-700/50 text-emerald-200 text-center">Métrage réalisé (m)</th>
-                    <th className="p-3 border-r border-slate-700/50 text-sky-200 text-center">Volume déblayé (m³)</th>
-                    <th className="p-3 border-r border-slate-700/50 text-slate-300 text-center">Wagons prévus</th>
-                    <th className="p-3 border-r border-slate-700/50 text-emerald-200 text-center">Wagons réalisés</th>
-                    <th className="p-3 border-r border-slate-700/50 text-amber-200 text-center">ANFO (kg)</th>
-                    <th className="p-3 border-r border-slate-700/50 text-amber-200 text-center">Tovex (kg)</th>
-                    <th className="p-3 border-r border-slate-700/50 text-slate-300 text-center">Amorces (u.)</th>
-                    <th className="p-3 text-slate-300">Saisi par</th>
+                  <tr className="bg-[#FFF8E1] text-[#7C6A3E] border-b-2 border-[#E2C675] text-[9.5px] font-extrabold uppercase tracking-wider">
+                    <th className="p-3 border-r border-[#F1E6C6]">Date</th>
+                    <th className="p-3 border-r border-[#F1E6C6]">Statut</th>
+                    <th className="p-3 border-r border-[#F1E6C6] text-center">Métrage prévu (m)</th>
+                    <th className="p-3 border-r border-[#F1E6C6] text-center">Métrage réalisé (m)</th>
+                    <th className="p-3 border-r border-[#F1E6C6] text-center">Volume déblayé (m³)</th>
+                    <th className="p-3 border-r border-[#F1E6C6] text-center">Wagons prévus</th>
+                    <th className="p-3 border-r border-[#F1E6C6] text-center">Wagons réalisés</th>
+                    <th className="p-3 border-r border-[#F1E6C6] text-center">ANFO (kg)</th>
+                    <th className="p-3 border-r border-[#F1E6C6] text-center">Tovex (kg)</th>
+                    <th className="p-3 border-r border-[#F1E6C6] text-center">Amorces (u.)</th>
+                    <th className="p-3 ">Saisi par</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1313,7 +1342,7 @@ export const DailyReport: React.FC = () => {
                         <td className="p-3 font-mono font-bold text-slate-800 border-r border-slate-100">
                           <button
                             type="button"
-                            onClick={() => { setFilterDate(day.date); setReportType('day'); }}
+                            onClick={() => { chooseDate(day.date); setReportType('day'); }}
                             className="underline decoration-dotted underline-offset-2 hover:text-[#b8860b] cursor-pointer"
                             title="Ouvrir le rapport de ce jour"
                           >

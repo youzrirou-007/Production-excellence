@@ -1,3 +1,4 @@
+import { parseSection, type SectionM2 } from './operationTypes';
 /**
  * Écart entre l'ANFO réellement consommé et l'ANFO théorique du calcul technique (même règle pour toutes les pages).
  * Au-delà de ± TOLERANCE, l'écart n'est plus « normal » : en excès = surconsommation, en défaut = sous-consommation.
@@ -41,11 +42,23 @@ export const EXPLOSIFS_ECART_LABEL: Record<ExplosifsEcartState, string> = {
  * un gabarit (la ligne est alors exclue de la comparaison avec le théorique).
  */
 export function gabaritOfMinageRow(rec: any, chantiers: any[]): string | null {
+  // Gabarit du calcul technique (getExplosifsData) : seulement 9 et 12 m² (le 4 m² n'a pas de schéma de tir).
+  const s = sectionOfMinageRow(rec, chantiers);
+  return s === 9 ? '9m2' : s === 12 ? '12m2' : null;
+}
+
+/**
+ * Section (4, 9 ou 12 m²) d'une ligne de minage : celle de la LIGNE si le champ est présent (même vide : une ligne
+ * enregistrée sans section reste sans section) ; sinon celle du chantier (`section`, puis l'ancien `galleryType`).
+ * `null` quand elle est inconnue — jamais devinée.
+ */
+export function sectionOfMinageRow(rec: any, chantiers: any[]): SectionM2 | null {
   const row = rec?.reel || rec || {};
-  const size = Number(row.gallerySize ?? rec?.plan?.gallerySize);
-  if (size === 9) return '9m2';
-  if (size === 12) return '12m2';
-  const cId = row.chantierId || rec?.plan?.chantierId;
-  const gt = String((cId && (chantiers || []).find((c: any) => c.id === cId)?.galleryType) || '');
-  return gt.startsWith('9m2') || gt.startsWith('12m2') ? gt : null;
+  const plan = rec?.plan || {};
+  const raw = row.gallerySize !== undefined ? row.gallerySize : plan.gallerySize;
+  if (raw !== undefined) return parseSection(raw);
+  const cId = row.chantierId || plan.chantierId;
+  const c = cId ? (chantiers || []).find((x: any) => x.id === cId) : null;
+  if (!c) return null;
+  return parseSection(c.section) ?? parseSection(c.galleryType);
 }

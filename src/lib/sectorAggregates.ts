@@ -1,4 +1,5 @@
-import { normalizeBarType, countsInYieldAverage } from './yieldClassification';
+import { countsInYieldAverage } from './yieldClassification';
+import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, barOfRow, type BarTotalsMap, type TypeTotals } from './operationTypes';
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
 import type { AlignedDay } from './alignedDays';
 
@@ -22,20 +23,24 @@ export interface SectorAgg {
   planVol: number;
   anfo: number;
   tovex: number;
+  /** Moyennes par barre : 1,8 m et 2,4 m seulement (strict) ; toutes les barres dans `byBar`. */
   m18: number; r18: number; m24: number; r24: number;
+  /** Volées réalisées par barre (cheminée comprise) et par type d'avancement. */
+  byBar: BarTotalsMap;
+  byType: TypeTotals;
 }
 
 export interface SectorStats extends SectorAgg {
   /** Taux de réalisation du forage, en % — `null` si rien n'était planifié (jamais un faux 100 %). */
   metSuccessRate: number | null;
   volSuccessRate: number | null;
-  explosivesTotal: number;
+  anfoTotal: number;
   /** kg d'explosifs par mètre foré. */
-  specificExplosive: number;
+  specificAnfo: number;
 }
 
 const emptyAgg = (name: string): SectorAgg => ({
-  name, realMet: 0, planMet: 0, realRounds: 0, realVol: 0, planVol: 0, anfo: 0, tovex: 0, m18: 0, r18: 0, m24: 0, r24: 0
+  name, realMet: 0, planMet: 0, realRounds: 0, realVol: 0, planVol: 0, anfo: 0, tovex: 0, m18: 0, r18: 0, m24: 0, r24: 0, byBar: {}, byType: {}
 });
 
 export const rateOf = (real: number, plan: number): number | null => (plan > 0 ? (real / plan) * 100 : null);
@@ -94,11 +99,14 @@ export function computeSectorAggregates(
           targets(norm).forEach(t => {
             t.realMet += vMet;
             t.realRounds += vRounds;
-            // Cumul par barre : 1,8 m et 2,4 m ne sont jamais mélangées dans une moyenne ; seules les volées réalisées comptent
+            // Cumul par barre : les barres ne sont jamais mélangées dans une moyenne ; seules les volées réalisées comptent
             if (countsInYieldAverage(vMet, vRounds, reel.volee_ratee)) {
-              if (normalizeBarType(reel.barType || row.plan?.barType) === '2.4m') { t.m24 += vMet; t.r24 += vRounds; }
-              else { t.m18 += vMet; t.r18 += vRounds; }
+              const bar = barOfRow(row);
+              if (bar === '2.4m') { t.m24 += vMet; t.r24 += vRounds; }
+              else if (bar === '1.8m') { t.m18 += vMet; t.r18 += vRounds; }
+              addToBarTotals(t.byBar, bar, vMet, vRounds);
             }
+            if (!reel.volee_ratee) addToTypeTotals(t.byType, advanceTypeOfRow(row), vMet, vRounds);
             t.anfo += Number(reel.anfo || 0);
             t.tovex += Number(reel.tovex || 0);
           });
@@ -134,13 +142,13 @@ export function computeSectorAggregates(
   });
 
   const enrich = (s: SectorAgg): SectorStats => {
-    const explosivesTotal = s.anfo + s.tovex;
+    const anfoTotal = s.anfo; // ANFO seul : Tovex et amorces ne sont jamais additionnés
     return {
       ...s,
       metSuccessRate: rateOf(s.realMet, s.planMet),
       volSuccessRate: rateOf(s.realVol, s.planVol),
-      explosivesTotal,
-      specificExplosive: s.realMet > 0 ? explosivesTotal / s.realMet : 0
+      anfoTotal,
+      specificAnfo: s.realMet > 0 ? anfoTotal / s.realMet : 0
     };
   };
   return {
