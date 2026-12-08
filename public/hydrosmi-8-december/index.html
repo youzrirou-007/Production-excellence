@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Dossier HYDROSMI · Documents partagés</title>
 <link rel="icon" href="/hydrosmi-8-december/a/logo.png">
-<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css?v=20261208d">
+<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css?v=20261208e">
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -17,6 +17,7 @@
 
 <section class="ban photo" style="--photo:url(/hydrosmi-8-december/a/banner-photo.jpg)">
   <div class="ph" aria-hidden="true"></div><div class="shade" aria-hidden="true"></div>
+  <a class="cue" href="#top-dossier" aria-label="Descendre vers les documents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></a>
   <svg class="lines" style="display:none" viewBox="0 0 1440 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1">
     <path d="M-20 430 C 240 380, 420 470, 700 400 S 1180 300, 1460 360"/><path d="M-20 470 C 260 420, 440 510, 720 440 S 1200 340, 1460 400"/>
     <path d="M-20 390 C 220 340, 400 430, 680 360 S 1160 260, 1460 320"/><path d="M-20 350 C 200 300, 380 390, 660 320 S 1140 220, 1460 280"/>
@@ -41,17 +42,20 @@ h.classList.add('go');document.querySelector('.ban').classList.add('go');})();</
   </div>
 </section>
 
-<section class="hero"><div class="wrap">
+<section class="hero" id="top-dossier"><div class="wrap">
   <div>
     <div class="kick">Site SMI Imiter · documents partagés · 8 décembre 2026</div>
     <h2 class="h2">Le dossier HYDROSMI<br><em>du 8 décembre 2026.</em></h2>
     <p class="lead">Les présentations de la plateforme, les analyses du suivi SMI et les classeurs de travail. Chaque document s’ouvre en aperçu dans le navigateur ou se télécharge.</p>
-    <nav class="chips" id="chips"></nav>
   </div>
   <div class="stats" id="stats"></div>
 </div></section>
 
+<nav class="snav" id="snav" aria-label="Sections du dossier"><div class="wrap"><div class="sn" id="chips"></div></div></nav>
+
 <main class="wrap" id="groups"></main>
+
+<button class="totop" id="totop" type="button" aria-label="Remonter en haut"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
 
 <footer class="foot"><div class="wrap">
   <span>Préparé par <b>Ouzrirou Yahya</b> · HydroMines</span>
@@ -63,31 +67,174 @@ h.classList.add('go');document.querySelector('.ban').classList.add('go');})();</
 <script>
 (function () {
   var D = window.DOSSIER, B = D.base;
+  var RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var HOVER = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
   var I = {
     eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
-    dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>'
+    dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>',
+    zoom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M11 8v6M8 11h6"/></svg>'
   };
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var cap = function (s) { return s.charAt(0).toUpperCase() + s.slice(1); };
+  var two = function (n) { return (n < 10 ? '0' : '') + n; };
+  var SLIDES = 5; // pages montrées dans la miniature d'un PDF (page 1 + images t/p/…-2 à -5)
+
   document.getElementById('d').textContent = D.date;
+
+  // Chiffres clés
   var nPdf = 0, nXl = 0, nPg = 0;
   D.groups.forEach(function (g) { g.docs.forEach(function (d) { if (d.type === 'pdf') { nPdf++; nPg += d.pages || 0; } else nXl++; }); });
   document.getElementById('stats').innerHTML =
-    '<div class="dk"><b>' + (nPdf + nXl) + '</b><span>documents</span></div>' +
-    '<div><b>' + nPdf + '</b><span>PDF · ' + nPg + ' pages</span></div>' +
-    '<div><b>' + nXl + '</b><span>classeurs Excel</span></div>';
-  document.getElementById('chips').innerHTML = D.groups.map(function (g) {
-    return '<a href="#' + g.id + '">' + esc(g.title.replace(/^(Les |Le )/, '')) + '<i>' + g.docs.length + '</i></a>';
-  }).join('');
-  document.getElementById('groups').innerHTML = D.groups.map(function (g) {
-    return '<section class="grp" id="' + g.id + '"><h2>' + esc(g.title) + '</h2><p class="gs">' + esc(g.sub) + '</p><div class="grid">' +
+    '<div class="dk"><b data-n="' + (nPdf + nXl) + '">' + (nPdf + nXl) + '</b><span>documents</span></div>' +
+    '<div><b data-n="' + nPdf + '">' + nPdf + '</b><span>PDF · <em data-n="' + nPg + '">' + nPg + '</em> pages</span></div>' +
+    '<div><b data-n="' + nXl + '">' + nXl + '</b><span>classeurs Excel</span></div>';
+
+  // Barre de navigation des sections
+  document.getElementById('chips').innerHTML = D.groups.map(function (g, i) {
+    return '<a href="#' + g.id + '" data-g="' + g.id + '"><span class="no">' + two(i + 1) + '</span>' + esc(cap(g.title.replace(/^(Les |Le )/, ''))) + '<i>' + g.docs.length + '</i></a>';
+  }).join('') + '<span class="ink" aria-hidden="true"></span>';
+
+  // Sections et cartes
+  document.getElementById('groups').innerHTML = D.groups.map(function (g, gi) {
+    var n = g.docs.length;
+    return '<section class="grp" id="' + g.id + '"><div class="gn"><b>' + two(gi + 1) + '</b>' + n + ' document' + (n > 1 ? 's' : '') + '</div><h2>' + esc(g.title) + '</h2><p class="gs">' + esc(g.sub) + '</p><div class="grid">' +
       g.docs.map(function (d) {
         var view = B + 'voir.html?d=' + d.id, file = B + 'f/' + d.file;
-        var meta = d.type === 'pdf' ? 'PDF · ' + d.pages + ' pages' : 'Excel · aperçu feuille par feuille';
-        return '<article class="card"><a class="th" href="' + view + '"><img loading="lazy" src="' + B + 't/' + d.thumb + '?v=20261208b" alt=""><span class="tag ' + d.type + '">' + (d.type === 'pdf' ? 'PDF' : 'EXCEL') + '</span></a>' +
+        var pdf = d.type === 'pdf';
+        var meta = pdf ? 'PDF · ' + d.pages + ' pages' : 'Excel · aperçu feuille par feuille';
+        var th;
+        if (pdf) {
+          var ns = Math.min(SLIDES, d.pages || 1);
+          th = '<a class="th pdf" href="' + view + '" data-base="' + esc(d.file.replace(/\.pdf$/i, '')) + '" data-ns="' + ns + '" data-pages="' + d.pages + '" aria-label="Aperçu : ' + esc(d.title) + '">' +
+            '<img loading="lazy" src="' + B + 't/' + d.thumb + '?v=20261208b" alt="">' +
+            '<span class="tag pdf">PDF</span><span class="pc" aria-hidden="true">1 / ' + d.pages + '</span><span class="pb" aria-hidden="true"><i></i></span></a>';
+        } else {
+          th = '<a class="th xl" href="' + view + '" aria-label="Aperçu : ' + esc(d.title) + '">' +
+            '<img loading="lazy" src="' + B + 't/' + d.thumb + '?v=20261208b" alt="">' +
+            '<span class="tag xlsx">EXCEL</span><span class="zm" aria-hidden="true">' + I.zoom + '</span></a>';
+        }
+        return '<article class="card">' + th +
           '<div class="bd"><h3>' + esc(d.title) + '</h3><p>' + esc(d.desc) + '</p><div class="mt">' + meta + '</div>' +
-          '<div class="ac"><a class="btn dark" href="' + view + '">' + I.eye + 'Aperçu</a><a class="btn gold" href="' + file + '" download="' + esc(d.file) + '">' + I.dl + 'Télécharger</a></div></div></article>';
+          '<div class="ac"><a class="btn dark" href="' + view + '">' + I.eye + '<span>Aperçu</span></a><a class="btn gold" href="' + file + '" download="' + esc(d.file) + '">' + I.dl + '<span>Télécharger</span></a></div></div></article>';
       }).join('') + '</div></section>';
   }).join('');
+
+  var IO = 'IntersectionObserver' in window;
+
+  // ---------- Miniatures PDF : les pages défilent une par une ----------
+  function Slides(th) {
+    var base = th.getAttribute('data-base'), ns = +th.getAttribute('data-ns'), total = +th.getAttribute('data-pages');
+    var imgs = [th.querySelector('img')], pc = th.querySelector('.pc'), bar = th.querySelector('.pb i');
+    var cur = 0, timer = 0, built = false;
+    function build() {
+      if (built) return; built = true;
+      for (var k = 2; k <= ns; k++) {
+        var im = document.createElement('img');
+        im.className = 'pg'; im.alt = ''; im.decoding = 'async';
+        im.src = B + 't/p/' + base + '-' + k + '.jpg?v=20261208';
+        th.insertBefore(im, th.querySelector('.tag'));
+        imgs.push(im);
+      }
+    }
+    function show(i) {
+      var prev = cur; cur = i;
+      for (var k = 1; k < imgs.length; k++) { imgs[k].style.zIndex = k === i ? 3 : (k === prev ? 2 : 1); if (k !== i && k !== prev) imgs[k].classList.remove('on'); }
+      if (i > 0) imgs[i].classList.add('on');
+      if (prev > 0 && prev !== i) { var old = imgs[prev]; setTimeout(function () { if (cur !== prev) old.classList.remove('on'); }, i > 0 ? 560 : 0); }
+      pc.textContent = (i + 1) + ' / ' + total;
+      bar.style.transform = 'scaleX(' + ((i + 1) / imgs.length) + ')';
+    }
+    this.start = function () {
+      if (timer || ns < 2) return;
+      build(); th.classList.add('play'); show(cur);
+      timer = setInterval(function () { show((cur + 1) % imgs.length); }, 1300);
+    };
+    this.stop = function () {
+      if (!timer) return;
+      clearInterval(timer); timer = 0; th.classList.remove('play'); show(0);
+    };
+  }
+
+  var thumbs = [].slice.call(document.querySelectorAll('.th'));
+  thumbs.forEach(function (th) {
+    var s = th.classList.contains('pdf') ? new Slides(th) : null;
+    th._s = s;
+    if (RM) return;
+    if (HOVER) {
+      var card = th.closest('.card');
+      card.addEventListener('mouseenter', function () { if (s) s.start(); else th.classList.add('vis'); });
+      card.addEventListener('mouseleave', function () { if (s) s.stop(); else th.classList.remove('vis'); });
+    }
+  });
+  // Téléphone et tablette : l'animation démarre quand la carte est bien visible à l'écran
+  if (!RM && !HOVER && IO) {
+    var vio = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        var th = e.target, on = e.isIntersecting && e.intersectionRatio >= 0.75;
+        if (th._s) { if (on) th._s.start(); else th._s.stop(); }
+        else th.classList.toggle('vis', on);
+      });
+    }, { threshold: [0, 0.75, 1] });
+    thumbs.forEach(function (th) { vio.observe(th); });
+  }
+
+  // ---------- Cartes qui apparaissent en cascade ----------
+  if (!RM && IO) {
+    document.body.classList.add('rv');
+    var rio = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        [].forEach.call(e.target.querySelectorAll('.card'), function (c, i) { c.style.transitionDelay = (i * 0.09) + 's'; c.classList.add('in'); setTimeout(function () { c.style.transitionDelay = ''; }, 1200 + i * 90); });
+        rio.unobserve(e.target);
+      });
+    }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+    [].forEach.call(document.querySelectorAll('.grid'), function (g) { rio.observe(g); });
+  }
+
+  // ---------- Chiffres clés qui comptent ----------
+  var stats = document.getElementById('stats');
+  if (!RM && IO) {
+    var nums = [].slice.call(stats.querySelectorAll('[data-n]'));
+    nums.forEach(function (el) { el.textContent = '0'; });
+    var sio = new IntersectionObserver(function (es) {
+      if (!es[0].isIntersecting) return; sio.disconnect();
+      var t0 = performance.now(), dur = 1300;
+      (function step(t) {
+        var p = Math.min(1, (t - t0) / dur), k = 1 - Math.pow(1 - p, 3);
+        nums.forEach(function (el) { el.textContent = Math.round(+el.getAttribute('data-n') * k); });
+        if (p < 1) requestAnimationFrame(step);
+      })(t0);
+    }, { threshold: 0.4 });
+    sio.observe(stats);
+  }
+
+  // ---------- Navigation : section active, trait doré, bouton haut ----------
+  var nav = document.getElementById('snav'), sn = document.getElementById('chips'), ink = sn.querySelector('.ink');
+  var links = [].slice.call(sn.querySelectorAll('a')), secs = D.groups.map(function (g) { return document.getElementById(g.id); });
+  var totop = document.getElementById('totop'), active = null, ticking = false;
+  function setActive(a) {
+    if (a === active) return;
+    links.forEach(function (l) { l.classList.toggle('on', l === a); });
+    active = a;
+    if (!a) { ink.style.opacity = 0; return; }
+    ink.style.opacity = 1;
+    ink.style.width = a.offsetWidth + 'px';
+    ink.style.transform = 'translateX(' + a.offsetLeft + 'px)';
+    var target = a.offsetLeft - (sn.clientWidth - a.offsetWidth) / 2;
+    if (sn.scrollWidth > sn.clientWidth) sn.scrollTo ? sn.scrollTo({ left: target, behavior: RM ? 'auto' : 'smooth' }) : (sn.scrollLeft = target);
+  }
+  function onScroll() {
+    ticking = false;
+    var y = nav.getBoundingClientRect().bottom + 24, a = null;
+    secs.forEach(function (s, i) { if (s.getBoundingClientRect().top <= y) a = links[i]; });
+    setActive(a);
+    nav.classList.toggle('stuck', nav.getBoundingClientRect().top <= 67);
+    totop.classList.toggle('show', window.scrollY > window.innerHeight * 1.1);
+  }
+  window.addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(onScroll); } }, { passive: true });
+  window.addEventListener('resize', function () { var a = active; active = null; setActive(a); });
+  onScroll();
+  totop.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); });
 })();
 </script>
 </body>
