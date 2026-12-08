@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useDeferredValue, lazy, Suspense } from 'react';
 import { OperationRulesPanel } from '../components/admin/OperationRulesPanel';
-import { Plus, Search, Trash2, X, HardHat, Filter, Edit2, Check, Users, Briefcase, ChevronDown, Tractor, ClipboardList, Settings, Lock, Unlock, Eraser, AlertTriangle, Ruler, Zap, Bomb, Save, Clock, CheckCircle2, XCircle, Ban } from 'lucide-react';
+import { Plus, Search, Trash2, X, HardHat, Filter, Edit2, Check, Users, Briefcase, ChevronDown, Tractor, ClipboardList, Settings, Lock, Unlock, Eraser, AlertTriangle, Ruler, Zap, Bomb, Save, Clock, CheckCircle2, XCircle, Ban, Activity } from 'lucide-react';
 import { collection, query, onSnapshot, deleteDoc, doc, getDocs, orderBy, limit, updateDoc, setDoc, collectionGroup, deleteField } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -60,6 +60,8 @@ const SECTORS = [
 
 // Onglet « Comptes & accès » : l'ancienne page Configuration (validation des comptes, rôles, suspensions).
 const Configuration = lazy(() => import('./Configuration').then((m) => ({ default: m.Configuration })));
+// Télémétrie du dossier public (super-administrateur seul) : chargée seulement à l'ouverture de l'onglet.
+const DossierTelemetry = lazy(() => import('../components/admin/DossierTelemetry').then((m) => ({ default: m.DossierTelemetry })));
 
 /** Le matricule sert d'identifiant de document : pas de « / », pas de valeurs réservées. */
 const matriculeProblem = (m: string): string | null => {
@@ -69,7 +71,7 @@ const matriculeProblem = (m: string): string | null => {
   return null;
 };
 
-export type AdminSubTab = 'effectifs' | 'parametres' | 'demandes' | 'comptes';
+export type AdminSubTab = 'effectifs' | 'parametres' | 'demandes' | 'comptes' | 'telemetrie';
 
 export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab }) => {
   const { user, profile } = useAuth();
@@ -77,6 +79,8 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
   // Accès par onglet : Effectifs et Paramètres = Superadmin seul ; Demandes et Comptes & accès = Direction + Superadmin.
   const isSuperAdmin = profile?.role === 'admin';
   const canSeeDemandes = profile?.role === 'admin' || profile?.role === 'direction';
+  // Télémétrie du dossier : réservée au super-administrateur (même e-mail que les règles Firestore > isSuperAdmin()).
+  const isOwner = user?.email?.toLowerCase() === 'youzrirou@gmail.com';
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSectorFilter, setSelectedSectorFilter] = useState<string>('Tous');
@@ -178,9 +182,11 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
   // Un lien externe (cloche : « compte en attente ») peut demander l'onglet Comptes & accès, même si la page est déjà ouverte.
   useEffect(() => { if (initialSubTab) setActiveAdminSubTab(initialSubTab); }, [initialSubTab]);
   // Onglet réellement affiché : la Direction n'a que « Comptes & accès » et « Demandes » (jamais Effectifs ni Paramètres).
-  const subTab: AdminSubTab = isSuperAdmin
-    ? activeAdminSubTab
-    : (activeAdminSubTab === 'demandes' ? 'demandes' : 'comptes');
+  const subTab: AdminSubTab = activeAdminSubTab === 'telemetrie'
+    ? (isOwner ? 'telemetrie' : (isSuperAdmin ? 'effectifs' : 'comptes'))
+    : isSuperAdmin
+      ? activeAdminSubTab
+      : (activeAdminSubTab === 'demandes' ? 'demandes' : 'comptes');
 
   // Modification Requests State
   const [requests, setRequests] = useState<any[]>([]);
@@ -899,6 +905,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
               {subTab === 'parametres' ? 'PARAMÈTRES DE LA PLATEFORME'
                 : subTab === 'comptes' ? 'COMPTES ET ACCÈS'
                 : subTab === 'demandes' ? 'DEMANDES À DÉCIDER'
+                : subTab === 'telemetrie' ? 'TÉLÉMÉTRIE DU DOSSIER'
                 : 'GESTION DU PERSONNEL'}
             </h1>
             
@@ -910,6 +917,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
               {subTab === 'parametres' ? 'HYDROMINES • Règles de saisie, explosifs théoriques et clôtures'
                 : subTab === 'comptes' ? 'HYDROMINES • Rôles, activations et suspensions'
                 : subTab === 'demandes' ? 'HYDROMINES • Descellements et réouvertures de mois'
+                : subTab === 'telemetrie' ? 'HYDROMINES • Ce que les visiteurs du dossier ont vu, lu et téléchargé'
                 : 'HYDROMINES • Personnel, affectations et effectifs'}
             </p>
           </div>
@@ -967,6 +975,18 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                       {pendingTotal}
                     </span>
                   )}
+              {isOwner && (
+                <button
+                  onClick={() => setActiveAdminSubTab('telemetrie')}
+                  className={`px-3 py-1.5 font-black text-[10px] uppercase tracking-wider transition-all rounded-lg cursor-pointer ${
+                    subTab === 'telemetrie'
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                  }`}
+                >
+                  <Activity className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Télémétrie
+                </button>
+              )}
                 </button>
               )}
             </div>
@@ -2075,6 +2095,10 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
             )}
           </div>
         </div>
+      ) : subTab === 'telemetrie' ? (
+        <Suspense fallback={<div className="py-16 text-center text-[11px] font-bold uppercase tracking-widest text-slate-400">Chargement de la télémétrie...</div>}>
+          <DossierTelemetry />
+        </Suspense>
       ) : subTab === 'comptes' ? (
         <Suspense fallback={<div className="py-16 text-center text-[11px] font-bold uppercase tracking-widest text-slate-400">Chargement des comptes...</div>}>
           <Configuration embedded />

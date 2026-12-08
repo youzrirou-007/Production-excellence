@@ -18,6 +18,7 @@
 </div></header>
 <div id="view"><div class="load"><div class="spin"></div><span>Ouverture du document…</span></div></div>
 
+<script src="/hydrosmi-8-december/a/telemetry.js?v=20261208d"></script>
 <script src="/hydrosmi-8-december/a/docs.js?v=20261208b"></script>
 <script>
 (function () {
@@ -27,6 +28,7 @@
   var view = document.getElementById('view');
   if (!doc) { view.innerHTML = '<div class="empty">Ce document n’existe pas. <a href="' + B + 'index.html" style="color:#B8862B;font-weight:600">Voir tous les documents</a></div>'; document.getElementById('t').textContent = 'Document introuvable'; return; }
   var url = B + 'f/' + doc.file + '?v=20261208b';
+  function T(k, d, n) { try { if (window.HT) window.HT.log(k, d, n); } catch (e) {} }
   document.title = doc.title + ' · Dossier HYDROSMI';
   document.getElementById('t').textContent = doc.title;
   document.getElementById('s').textContent = doc.group + (doc.type === 'pdf' ? ' · PDF · ' + doc.pages + ' pages' : ' · Excel');
@@ -36,7 +38,7 @@
   s.onload = function () { (doc.type === 'pdf' ? showPdf : showXlsx)(); };
   s.onerror = fail;
   document.body.appendChild(s);
-  function fail() { view.innerHTML = '<div class="empty">L’aperçu n’a pas pu s’ouvrir. Le bouton « Télécharger » reste disponible.</div>'; }
+  function fail() { T('error', doc.id, 0); view.innerHTML = '<div class="empty">L’aperçu n’a pas pu s’ouvrir. Le bouton « Télécharger » reste disponible.</div>'; }
 
   /* ---------- PDF ---------- */
   function showPdf() {
@@ -44,7 +46,7 @@
     lib.GlobalWorkerOptions.workerSrc = B + 'a/lib/pdf.worker.min.js';
     var tools = document.getElementById('tools');
     tools.innerHTML = '<span class="pgi" id="pgi"></span><div class="zoom"><button id="zm" aria-label="Réduire">−</button><span id="zv">100 %</span><button id="zp" aria-label="Agrandir">+</button></div>';
-    var zoom = 1, pdf, items = [], base = 1;
+    var zoom = 1, pdf, items = [], base = 1, lastPg = 0;
     lib.getDocument({ url: url }).promise.then(function (p) {
       pdf = p;
       return p.getPage(1);
@@ -57,7 +59,7 @@
         el.innerHTML = '<span class="n">' + i + ' / ' + pdf.numPages + '</span>';
         box.appendChild(el); items.push({ el: el, w: vp.width, h: vp.height, done: 0 });
       }
-      layout(); watch(); counter();
+      T('loaded', doc.id, pdf.numPages); layout(); watch(); counter();
     }).catch(fail);
     function fitWidth() { return Math.min(window.innerWidth - (window.innerWidth < 640 ? 16 : 64), 1180); }
     function layout() {
@@ -92,12 +94,13 @@
       var mid = window.innerHeight / 2, cur = 1;
       items.forEach(function (it, k) { if (it.el.getBoundingClientRect().top < mid) cur = k + 1; });
       document.getElementById('pgi').textContent = 'Page ' + cur + ' / ' + items.length;
+      if (cur !== lastPg) { lastPg = cur; T('page', doc.id, cur); }
     }
     window.addEventListener('scroll', function () { counter(); render(); }, { passive: true });
     var t; window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(layout, 200); });
     document.addEventListener('click', function (e) {
-      if (e.target.id === 'zp') { zoom = Math.min(2.5, +(zoom + 0.25).toFixed(2)); layout(); }
-      if (e.target.id === 'zm') { zoom = Math.max(0.5, +(zoom - 0.25).toFixed(2)); layout(); }
+      if (e.target.id === 'zp') { zoom = Math.min(2.5, +(zoom + 0.25).toFixed(2)); layout(); T('zoom', doc.id, Math.round(zoom * 100)); }
+      if (e.target.id === 'zm') { zoom = Math.max(0.5, +(zoom - 0.25).toFixed(2)); layout(); T('zoom', doc.id, Math.round(zoom * 100)); }
     });
   }
 
@@ -106,6 +109,7 @@
     fetch(url).then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(function (buf) {
       var wb = XLSX.read(buf, { type: 'array', cellDates: true, cellStyles: true });
       var names = wb.SheetNames;
+      T('loaded', doc.id, names.length); T('sheet', names[0], 1);
       view.innerHTML = '<div class="xbar"><div class="in"><div class="tabs" id="tabs"></div>' +
         '<label class="srch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Rechercher…"></label>' +
         '<span class="cnt" id="cnt"></span></div></div><div class="sheet"><div class="tw" id="tw"></div></div>';
@@ -114,9 +118,10 @@
       tabs.addEventListener('click', function (e) {
         var b = e.target.closest('button'); if (!b) return;
         [].forEach.call(tabs.children, function (x) { x.classList.toggle('on', x === b); });
-        document.getElementById('q').value = ''; draw(wb.Sheets[names[+b.dataset.i]]);
+        document.getElementById('q').value = ''; draw(wb.Sheets[names[+b.dataset.i]]); T('sheet', names[+b.dataset.i], +b.dataset.i + 1);
       });
-      var qt; document.getElementById('q').addEventListener('input', function (e) { clearTimeout(qt); qt = setTimeout(function () { filter(e.target.value); }, 160); });
+      var qt, qlog, qlast = ''; document.getElementById('q').addEventListener('input', function (e) { clearTimeout(qt); qt = setTimeout(function () { filter(e.target.value); }, 160);
+        clearTimeout(qlog); qlog = setTimeout(function () { var v = e.target.value.trim(); if (v.length >= 2 && v !== qlast) { qlast = v; T('search', v, 0); } }, 1200); });
       draw(wb.Sheets[names[0]]);
     }).catch(fail);
   }

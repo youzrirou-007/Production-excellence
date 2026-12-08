@@ -465,5 +465,29 @@ service cloud.firestore {
       );
     }
 
+    // Télémétrie du dossier public « /hydrosmi-8-december/ » (page statique, visiteurs non connectés, aucune IP ni nom).
+    // N'importe qui peut seulement AJOUTER un paquet d'événements, au format strict et limité en taille ;
+    // personne ne peut le modifier. Lecture et suppression : super-administrateur seul (Administration > Télémétrie).
+    match /dossier_telemetry/{batchId} {
+      allow create: if batchId.size() <= 120
+        && request.resource.data.keys().hasOnly(['v', 'dossier', 'sid', 'did', 'internal', 'page', 'doc', 'seq', 'dev', 'ref', 'events', 'clientAt', 'receivedAt'])
+        && request.resource.data.keys().hasAll(['v', 'dossier', 'sid', 'did', 'internal', 'page', 'doc', 'seq', 'dev', 'ref', 'events', 'clientAt', 'receivedAt'])
+        && request.resource.data.v == 1
+        && request.resource.data.dossier is string && request.resource.data.dossier.size() <= 40
+        && request.resource.data.sid is string && request.resource.data.sid.size() <= 40
+        && request.resource.data.did is string && request.resource.data.did.size() <= 40
+        && request.resource.data.internal is bool
+        && request.resource.data.page in ['index', 'voir']
+        && request.resource.data.doc is string && request.resource.data.doc.size() <= 40
+        && request.resource.data.seq is int && request.resource.data.seq >= 1 && request.resource.data.seq <= 10000
+        && request.resource.data.dev is map && request.resource.data.dev.size() <= 16
+        && request.resource.data.ref is string && request.resource.data.ref.size() <= 300
+        && request.resource.data.events is list && request.resource.data.events.size() >= 1 && request.resource.data.events.size() <= 60
+        && request.resource.data.clientAt is int
+        && request.resource.data.receivedAt == request.time;
+      allow read, delete: if isSuperAdmin();
+      allow update: if false;
+    }
+
   }
 }
