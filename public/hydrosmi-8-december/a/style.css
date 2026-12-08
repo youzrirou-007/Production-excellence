@@ -39,8 +39,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .ban .deck{position:absolute;inset:0;max-width:1440px;margin:0 auto;pointer-events:none}
 .ban .deck img{position:absolute;width:420px;border-radius:8px;box-shadow:0 30px 60px -20px rgba(0,0,0,.65),0 4px 12px rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.18)}
 .ban .wrap{position:relative;padding-top:64px;padding-bottom:70px}
-.ban .badge{width:84px;height:84px;border-radius:22px;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 18px 40px -14px rgba(0,0,0,.55)}
-.ban .badge img{width:68px;height:68px}
+.ban .badge{display:block;width:auto;height:auto;background:none;box-shadow:none;border-radius:0}
+.ban .badge img{display:block;width:150px;height:auto;filter:drop-shadow(0 10px 22px rgba(0,0,0,.55))}
 .ban .kick{margin-top:30px;color:#E9C77F}
 .ban h1{font-size:68px;line-height:.98;font-weight:800;letter-spacing:-.035em;margin-top:14px;max-width:820px}
 .ban h1 em{font-style:normal;background:linear-gradient(90deg,#E9C77F,#B8862B);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -134,7 +134,7 @@ table.x mark{background:#FFE6A6;color:inherit;border-radius:2px;padding:0 1px}
 @media (max-width:1240px){.ban .deck img{width:340px;opacity:.55}}
 @media (max-width:980px){.ban .deck{display:none}.ban h1{font-size:52px}.hero .h2{font-size:34px}.grid{grid-template-columns:repeat(2,1fr)}.hero .wrap{grid-template-columns:1fr;gap:26px}.hero h1{font-size:38px}}
 @media (max-width:640px){
- .wrap{padding:0 16px}.ban.photo{background:linear-gradient(180deg,#0A1D27 0%,#0A1D27 50%,rgba(10,29,39,.55) 66%,rgba(10,29,39,0) 80%),var(--photo) 66% 100%/auto 300px no-repeat,#0A1D27}.ban.photo .wrap{padding-top:36px;padding-bottom:250px}.ban h1{font-size:38px}.ban .wrap{padding-top:36px;padding-bottom:44px}.ban p{font-size:15px}.ban .badge{width:64px;height:64px;border-radius:16px}.ban .badge img{width:52px;height:52px}.hero .h2{font-size:28px}.grid{grid-template-columns:1fr}.hero h1{font-size:31px}.hero .wrap{padding-top:32px}
+ .wrap{padding:0 16px}.ban.photo{background:linear-gradient(180deg,#0A1D27 0%,#0A1D27 50%,rgba(10,29,39,.55) 66%,rgba(10,29,39,0) 80%),var(--photo) 66% 100%/auto 300px no-repeat,#0A1D27}.ban.photo .wrap{padding-top:36px;padding-bottom:250px}.ban h1{font-size:38px}.ban .wrap{padding-top:36px;padding-bottom:44px}.ban p{font-size:15px}.ban .badge img{width:118px}.hero .h2{font-size:28px}.grid{grid-template-columns:1fr}.hero h1{font-size:31px}.hero .wrap{padding-top:32px}
  .stats b{font-size:26px}.top .meta{display:none}.grp h2{font-size:22px}
  .v .top .wrap{padding:0 12px;gap:8px}.back span,.zoom,.pgi,.vt span{display:none}.vt{border-left:0;padding-left:0}
  .btn.dl span{display:none}.btn.dl{width:40px;padding:0}

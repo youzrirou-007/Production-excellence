@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Dossier HYDROSMI · Documents partagés</title>
 <link rel="icon" href="/hydrosmi-8-december/a/logo.png">
-<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css">
+<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css?v=20261208b">
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -21,7 +21,7 @@
     <path d="M-20 390 C 220 340, 400 430, 680 360 S 1160 260, 1460 320"/><path d="M-20 350 C 200 300, 380 390, 660 320 S 1140 220, 1460 280"/>
     <path d="M-20 310 C 180 260, 360 350, 640 280 S 1120 180, 1460 240"/><path d="M-20 270 C 160 220, 340 310, 620 240 S 1100 140, 1460 200"/></g></svg>
   <div class="wrap">
-    <div class="badge"><img src="/hydrosmi-8-december/a/logo.png" alt="HydroMines"></div>
+    <div class="badge"><img src="/hydrosmi-8-december/a/logo-banner.png" alt="HydroMines"></div>
     <div class="kick">HydroMines · logiciels conçus et développés chez nous</div>
     <h1>At HydroMines,<br>we don’t copy.<br><em>We create.</em></h1>
     <p>HYDROSMI est né chez HydroMines : chaque écran, chaque contrôle et chaque règle ont été pensés pour nos chantiers et construits par notre équipe.</p>
@@ -45,7 +45,7 @@
   <span>Données : suivi « ACTIVITÉ HYDROMINES SMI », du 1er juillet au 30 novembre 2026</span>
 </div></footer>
 
-<script src="/hydrosmi-8-december/a/docs.js"></script>
+<script src="/hydrosmi-8-december/a/docs.js?v=20261208b"></script>
 <script>
 (function () {
   var D = window.DOSSIER, B = D.base;
@@ -69,7 +69,7 @@
       g.docs.map(function (d) {
         var view = B + 'voir.html?d=' + d.id, file = B + 'f/' + d.file;
         var meta = d.type === 'pdf' ? 'PDF · ' + d.pages + ' pages' : 'Excel · aperçu feuille par feuille';
-        return '<article class="card"><a class="th" href="' + view + '"><img loading="lazy" src="' + B + 't/' + d.thumb + '" alt=""><span class="tag ' + d.type + '">' + (d.type === 'pdf' ? 'PDF' : 'EXCEL') + '</span></a>' +
+        return '<article class="card"><a class="th" href="' + view + '"><img loading="lazy" src="' + B + 't/' + d.thumb + '?v=20261208b" alt=""><span class="tag ' + d.type + '">' + (d.type === 'pdf' ? 'PDF' : 'EXCEL') + '</span></a>' +
           '<div class="bd"><h3>' + esc(d.title) + '</h3><p>' + esc(d.desc) + '</p><div class="mt">' + meta + '</div>' +
           '<div class="ac"><a class="btn dark" href="' + view + '">' + I.eye + 'Aperçu</a><a class="btn gold" href="' + file + '" download="' + esc(d.file) + '">' + I.dl + 'Télécharger</a></div></div></article>';
       }).join('') + '</div></section>';
