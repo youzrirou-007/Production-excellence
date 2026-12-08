@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Dossier HYDROSMI · Documents partagés</title>
 <link rel="icon" href="/hydrosmi-8-december/a/logo.png">
-<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css?v=20261208b">
+<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css?v=20261208d">
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -16,6 +16,7 @@
 </div></header>
 
 <section class="ban photo" style="--photo:url(/hydrosmi-8-december/a/banner-photo.jpg)">
+  <div class="ph" aria-hidden="true"></div><div class="shade" aria-hidden="true"></div>
   <svg class="lines" style="display:none" viewBox="0 0 1440 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1">
     <path d="M-20 430 C 240 380, 420 470, 700 400 S 1180 300, 1460 360"/><path d="M-20 470 C 260 420, 440 510, 720 440 S 1200 340, 1460 400"/>
     <path d="M-20 390 C 220 340, 400 430, 680 360 S 1160 260, 1460 320"/><path d="M-20 350 C 200 300, 380 390, 660 320 S 1140 220, 1460 280"/>
@@ -23,7 +24,19 @@
   <div class="wrap">
     <div class="badge"><img src="/hydrosmi-8-december/a/logo-banner.png" alt="HydroMines"></div>
     <div class="kick">HydroMines · logiciels conçus et développés chez nous</div>
-    <h1>At HydroMines,<br>we don’t copy.<br><em>We create.</em></h1>
+    <h1 id="bt" aria-label="At HydroMines, we don’t copy. We create."><span class="ln">At HydroMines,</span><span class="ln">we don’t copy.<span class="caret" aria-hidden="true"></span></span><span class="ln"><em data-t="We create.">We create.</em></span></h1>
+    <script>(function(){var h=document.getElementById('bt');if(!h||!window.matchMedia||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+var t=0.55,STEP=0.034;
+function split(el,cls,d0,step){var out=[],k=0,txt=el.firstChild.nodeValue,words=txt.split(' ');el.removeChild(el.firstChild);var frag=document.createDocumentFragment();
+words.forEach(function(w,wi){if(wi)frag.appendChild(document.createTextNode(' '));var ws=document.createElement('span');ws.className='w';ws.setAttribute('aria-hidden','true');
+for(var i=0;i<w.length;i++){var c=document.createElement('span');c.className=cls;c.textContent=w[i];c.style.animationDelay=(d0+k*step).toFixed(3)+'s';ws.appendChild(c);out.push(c);k++;}frag.appendChild(ws);});
+el.insertBefore(frag,el.firstChild);return d0+k*step;}
+var L=h.querySelectorAll('.ln');var e1=split(L[0],'c',t,STEP);var e2=split(L[1],'c',e1+0.08,STEP);
+var em=L[2].querySelector('em');var g0=e2+0.25+1.5;split(em,'g',g0,0.07);
+h.style.setProperty('--g0',g0.toFixed(2)+'s');h.style.setProperty('--k0',(e2+0.12).toFixed(2)+'s');
+function paint(){var W=em.offsetWidth;em.querySelectorAll('.g').forEach(function(s){var x=s.offsetLeft+(s.offsetParent===em?0:s.offsetParent.offsetLeft);s.style.backgroundSize=W+'px 100%';s.style.backgroundPosition=(-x)+'px 0';});}
+paint();if(document.fonts&&document.fonts.ready)document.fonts.ready.then(paint);addEventListener('resize',paint);
+h.classList.add('go');document.querySelector('.ban').classList.add('go');})();</script>
     <p>HYDROSMI est né chez HydroMines : chaque écran, chaque contrôle et chaque règle ont été pensés pour nos chantiers et construits par notre équipe.</p>
   </div>
 </section>
