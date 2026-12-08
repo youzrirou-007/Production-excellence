@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Dossier HYDROSMI · Documents partagés</title>
+<link rel="icon" href="/hydrosmi-8-december/a/logo.png">
+<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/hydrosmi-8-december/index.html"><img src="/hydrosmi-8-december/a/logo.png" alt="HydroMines"><div><span>HydroMines</span><b>Dossier HYDROSMI</b></div></a>
+  <div class="sp"></div>
+  <div class="meta">Préparé pour <b>M. Hamid El Yaakouby</b><br>Directeur technique · <span id="d"></span></div>
+</div></header>
+
+<section class="ban photo" style="--photo:url(/hydrosmi-8-december/a/banner-photo.jpg)">
+  <svg class="lines" style="display:none" viewBox="0 0 1440 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1">
+    <path d="M-20 430 C 240 380, 420 470, 700 400 S 1180 300, 1460 360"/><path d="M-20 470 C 260 420, 440 510, 720 440 S 1200 340, 1460 400"/>
+    <path d="M-20 390 C 220 340, 400 430, 680 360 S 1160 260, 1460 320"/><path d="M-20 350 C 200 300, 380 390, 660 320 S 1140 220, 1460 280"/>
+    <path d="M-20 310 C 180 260, 360 350, 640 280 S 1120 180, 1460 240"/><path d="M-20 270 C 160 220, 340 310, 620 240 S 1100 140, 1460 200"/></g></svg>
+  <div class="wrap">
+    <div class="badge"><img src="/hydrosmi-8-december/a/logo.png" alt="HydroMines"></div>
+    <div class="kick">HydroMines · logiciels conçus et développés chez nous</div>
+    <h1>At HydroMines,<br>we don’t copy.<br><em>We create.</em></h1>
+    <p>HYDROSMI est né chez HydroMines : chaque écran, chaque contrôle et chaque règle ont été pensés pour nos chantiers et construits par notre équipe.</p>
+  </div>
+</section>
+
+<section class="hero"><div class="wrap">
+  <div>
+    <div class="kick">Site SMI Imiter · documents partagés · 8 décembre 2026</div>
+    <h2 class="h2">Le dossier HYDROSMI<br><em>du 8 décembre 2026.</em></h2>
+    <p class="lead">Les présentations de la plateforme, les analyses du suivi SMI et les classeurs de travail. Chaque document s’ouvre en aperçu dans le navigateur ou se télécharge.</p>
+    <nav class="chips" id="chips"></nav>
+  </div>
+  <div class="stats" id="stats"></div>
+</div></section>
+
+<main class="wrap" id="groups"></main>
+
+<footer class="foot"><div class="wrap">
+  <span>Préparé par <b>Ouzrirou Yahya</b> · HydroMines</span>
+  <span>Données : suivi « ACTIVITÉ HYDROMINES SMI », du 1er juillet au 30 novembre 2026</span>
+</div></footer>
+
+<script src="/hydrosmi-8-december/a/docs.js"></script>
+<script>
+(function () {
+  var D = window.DOSSIER, B = D.base;
+  var I = {
+    eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>'
+  };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  document.getElementById('d').textContent = D.date;
+  var nPdf = 0, nXl = 0, nPg = 0;
+  D.groups.forEach(function (g) { g.docs.forEach(function (d) { if (d.type === 'pdf') { nPdf++; nPg += d.pages || 0; } else nXl++; }); });
+  document.getElementById('stats').innerHTML =
+    '<div class="dk"><b>' + (nPdf + nXl) + '</b><span>documents</span></div>' +
+    '<div><b>' + nPdf + '</b><span>PDF · ' + nPg + ' pages</span></div>' +
+    '<div><b>' + nXl + '</b><span>classeurs Excel</span></div>';
+  document.getElementById('chips').innerHTML = D.groups.map(function (g) {
+    return '<a href="#' + g.id + '">' + esc(g.title.replace(/^(Les |Le )/, '')) + '<i>' + g.docs.length + '</i></a>';
+  }).join('');
+  document.getElementById('groups').innerHTML = D.groups.map(function (g) {
+    return '<section class="grp" id="' + g.id + '"><h2>' + esc(g.title) + '</h2><p class="gs">' + esc(g.sub) + '</p><div class="grid">' +
+      g.docs.map(function (d) {
+        var view = B + 'voir.html?d=' + d.id, file = B + 'f/' + d.file;
+        var meta = d.type === 'pdf' ? 'PDF · ' + d.pages + ' pages' : 'Excel · aperçu feuille par feuille';
+        return '<article class="card"><a class="th" href="' + view + '"><img loading="lazy" src="' + B + 't/' + d.thumb + '" alt=""><span class="tag ' + d.type + '">' + (d.type === 'pdf' ? 'PDF' : 'EXCEL') + '</span></a>' +
+          '<div class="bd"><h3>' + esc(d.title) + '</h3><p>' + esc(d.desc) + '</p><div class="mt">' + meta + '</div>' +
+          '<div class="ac"><a class="btn dark" href="' + view + '">' + I.eye + 'Aperçu</a><a class="btn gold" href="' + file + '" download="' + esc(d.file) + '">' + I.dl + 'Télécharger</a></div></div></article>';
+      }).join('') + '</div></section>';
+  }).join('');
+})();
+</script>
+</body>
+</html>

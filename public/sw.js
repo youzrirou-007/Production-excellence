@@ -56,7 +56,10 @@ self.addEventListener('fetch', (event) => {
       url.pathname.startsWith('/api/') ||
       // Guide de forage 3D (iframe) : jamais intercepté — sinon sa page remplacerait l'index de l'app hors ligne
       // et ses textures resteraient figées dans le cache après une mise à jour (mêmes noms de fichiers)
-      url.pathname.startsWith('/guide-forage-3d/')) {
+      url.pathname.startsWith('/guide-forage-3d/') ||
+      // Dossiers de documents partagés (ex. /hydrosmi-8-december/) : pages à part, jamais interceptées — sinon leur
+      // page remplacerait l'index de l'app hors ligne et les PDF / Excel resteraient figés dans le cache
+      url.pathname.startsWith('/hydrosmi-')) {
     return;
   }
 

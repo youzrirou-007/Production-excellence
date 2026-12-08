@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Aperçu · Dossier HYDROSMI</title>
+<link rel="icon" href="/hydrosmi-8-december/a/logo.png">
+<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css">
+</head>
+<body class="v">
+<header class="top"><div class="wrap">
+  <a class="brand" href="/hydrosmi-8-december/index.html" title="Tous les documents"><img src="/hydrosmi-8-december/a/logo.png" alt="HydroMines"></a>
+  <a class="back" href="/hydrosmi-8-december/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg><span>Tous les documents</span></a>
+  <div class="vt"><b id="t">Chargement…</b><span id="s"></span></div>
+  <div class="tools" id="tools"></div>
+  <a class="btn gold dl" id="dl" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span>Télécharger</span></a>
+</div></header>
+<div id="view"><div class="load"><div class="spin"></div><span>Ouverture du document…</span></div></div>
+
+<script src="/hydrosmi-8-december/a/docs.js"></script>
+<script>
+(function () {
+  var D = window.DOSSIER, B = D.base;
+  var id = new URLSearchParams(location.search).get('d');
+  var doc = D.find(id);
+  var view = document.getElementById('view');
+  if (!doc) { view.innerHTML = '<div class="empty">Ce document n’existe pas. <a href="' + B + 'index.html" style="color:#B8862B;font-weight:600">Voir tous les documents</a></div>'; document.getElementById('t').textContent = 'Document introuvable'; return; }
+  var url = B + 'f/' + doc.file;
+  document.title = doc.title + ' · Dossier HYDROSMI';
+  document.getElementById('t').textContent = doc.title;
+  document.getElementById('s').textContent = doc.group + (doc.type === 'pdf' ? ' · PDF · ' + doc.pages + ' pages' : ' · Excel');
+  var dl = document.getElementById('dl'); dl.href = url; dl.setAttribute('download', doc.file);
+  var s = document.createElement('script');
+  s.src = B + 'a/lib/' + (doc.type === 'pdf' ? 'pdf.min.js' : 'xlsx.full.min.js');
+  s.onload = function () { (doc.type === 'pdf' ? showPdf : showXlsx)(); };
+  s.onerror = fail;
+  document.body.appendChild(s);
+  function fail() { view.innerHTML = '<div class="empty">L’aperçu n’a pas pu s’ouvrir. Le bouton « Télécharger » reste disponible.</div>'; }
+
+  /* ---------- PDF ---------- */
+  function showPdf() {
+    var lib = window['pdfjs-dist/build/pdf'];
+    lib.GlobalWorkerOptions.workerSrc = B + 'a/lib/pdf.worker.min.js';
+    var tools = document.getElementById('tools');
+    tools.innerHTML = '<span class="pgi" id="pgi"></span><div class="zoom"><button id="zm" aria-label="Réduire">−</button><span id="zv">100 %</span><button id="zp" aria-label="Agrandir">+</button></div>';
+    var zoom = 1, pdf, items = [], base = 1;
+    lib.getDocument({ url: url }).promise.then(function (p) {
+      pdf = p;
+      return p.getPage(1);
+    }).then(function (first) {
+      var vp = first.getViewport({ scale: 1 });
+      view.innerHTML = '<div id="pages"></div>';
+      var box = document.getElementById('pages');
+      for (var i = 1; i <= pdf.numPages; i++) {
+        var el = document.createElement('div'); el.className = 'page'; el.dataset.n = i;
+        el.innerHTML = '<span class="n">' + i + ' / ' + pdf.numPages + '</span>';
+        box.appendChild(el); items.push({ el: el, w: vp.width, h: vp.height, done: 0 });
+      }
+      layout(); watch(); counter();
+    }).catch(fail);
+    function fitWidth() { return Math.min(window.innerWidth - (window.innerWidth < 640 ? 16 : 64), 1180); }
+    function layout() {
+      var w = fitWidth() * zoom;
+      items.forEach(function (it) { it.el.style.width = w + 'px'; it.el.style.height = (w * it.h / it.w) + 'px'; it.done = 0; var c = it.el.querySelector('canvas'); if (c) c.remove(); });
+      document.getElementById('zv').textContent = Math.round(zoom * 100) + ' %';
+      render();
+    }
+    var io;
+    function watch() {
+      io = new IntersectionObserver(function () { render(); }, { rootMargin: '900px 0px' });
+      items.forEach(function (it) { io.observe(it.el); });
+    }
+    function visible(el) { var r = el.getBoundingClientRect(); return r.bottom > -900 && r.top < window.innerHeight + 900; }
+    function render() {
+      items.forEach(function (it, k) {
+        if (it.done || !visible(it.el)) return;
+        it.done = 1;
+        pdf.getPage(k + 1).then(function (page) {
+          var cssW = parseFloat(it.el.style.width), dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+          var vp = page.getViewport({ scale: cssW / it.w * dpr });
+          var c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+          page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise.then(function () {
+            if (parseFloat(it.el.style.width) !== cssW) return;
+            var old = it.el.querySelector('canvas'); if (old) old.remove();
+            it.el.insertBefore(c, it.el.firstChild);
+          });
+        });
+      });
+    }
+    function counter() {
+      var mid = window.innerHeight / 2, cur = 1;
+      items.forEach(function (it, k) { if (it.el.getBoundingClientRect().top < mid) cur = k + 1; });
+      document.getElementById('pgi').textContent = 'Page ' + cur + ' / ' + items.length;
+    }
+    window.addEventListener('scroll', function () { counter(); render(); }, { passive: true });
+    var t; window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(layout, 200); });
+    document.addEventListener('click', function (e) {
+      if (e.target.id === 'zp') { zoom = Math.min(2.5, +(zoom + 0.25).toFixed(2)); layout(); }
+      if (e.target.id === 'zm') { zoom = Math.max(0.5, +(zoom - 0.25).toFixed(2)); layout(); }
+    });
+  }
+
+  /* ---------- EXCEL ---------- */
+  function showXlsx() {
+    fetch(url).then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(function (buf) {
+      var wb = XLSX.read(buf, { type: 'array', cellDates: true, cellStyles: true });
+      var names = wb.SheetNames;
+      view.innerHTML = '<div class="xbar"><div class="in"><div class="tabs" id="tabs"></div>' +
+        '<label class="srch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Rechercher…"></label>' +
+        '<span class="cnt" id="cnt"></span></div></div><div class="sheet"><div class="tw" id="tw"></div></div>';
+      var tabs = document.getElementById('tabs');
+      tabs.innerHTML = names.map(function (n, i) { return '<button data-i="' + i + '"' + (i ? '' : ' class="on"') + '>' + esc(n) + '</button>'; }).join('');
+      tabs.addEventListener('click', function (e) {
+        var b = e.target.closest('button'); if (!b) return;
+        [].forEach.call(tabs.children, function (x) { x.classList.toggle('on', x === b); });
+        document.getElementById('q').value = ''; draw(wb.Sheets[names[+b.dataset.i]]);
+      });
+      var qt; document.getElementById('q').addEventListener('input', function (e) { clearTimeout(qt); qt = setTimeout(function () { filter(e.target.value); }, 160); });
+      draw(wb.Sheets[names[0]]);
+    }).catch(fail);
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var MO = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  function fmt(c) {
+    if (!c || c.v === undefined || c.v === null || c.v === '') return { t: '', n: 0 };
+    if (c.v instanceof Date) { var d = c.v; return { t: ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + d.getFullYear(), n: 0, d: 1 }; }
+    if (typeof c.v === 'number') {
+      if (c.z && /%/.test(c.z)) return { t: (c.v * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' %', n: 1 };
+      return { t: c.v.toLocaleString('fr-FR', { maximumFractionDigits: 3 }), n: 1 };
+    }
+    if (typeof c.v === 'boolean') return { t: c.v ? 'Oui' : 'Non', n: 0 };
+    return { t: String(c.v), n: 0 };
+  }
+  var rowsEl = [];
+  function draw(ws) {
+    var tw = document.getElementById('tw');
+    if (!ws || !ws['!ref']) { tw.innerHTML = '<div class="empty">Feuille vide.</div>'; document.getElementById('cnt').textContent = ''; return; }
+    var R = XLSX.utils.decode_range(ws['!ref']);
+    // dernière ligne et dernière colonne réellement remplies
+    var lastR = R.s.r, lastC = R.s.c;
+    for (var r = R.s.r; r <= R.e.r; r++) for (var c = R.s.c; c <= R.e.c; c++) {
+      var cell = ws[XLSX.utils.encode_cell({ r: r, c: c })];
+      if (cell && cell.v !== undefined && cell.v !== null && cell.v !== '') { if (r > lastR) lastR = r; if (c > lastC) lastC = c; }
+    }
+    lastC = Math.min(lastC, R.s.c + 60);
+    var skip = {}, span = {};
+    (ws['!merges'] || []).forEach(function (m) {
+      if (m.s.r > lastR) return;
+      span[m.s.r + ':' + m.s.c] = { cs: Math.min(m.e.c, lastC) - m.s.c + 1, rs: Math.min(m.e.r, lastR) - m.s.r + 1 };
+      for (var r = m.s.r; r <= m.e.r; r++) for (var c = m.s.c; c <= m.e.c; c++) if (r !== m.s.r || c !== m.s.c) skip[r + ':' + c] = 1;
+    });
+    var cols = ws['!cols'] || [];
+    // ligne d'en-tête : la première ligne où plus de la moitié des colonnes sont remplies
+    var hdr = -1;
+    for (var r2 = R.s.r; r2 <= Math.min(lastR, R.s.r + 12) && hdr < 0; r2++) {
+      var filled = 0;
+      for (var c2 = R.s.c; c2 <= lastC; c2++) { var x = ws[XLSX.utils.encode_cell({ r: r2, c: c2 })]; if (x && x.v !== undefined && x.v !== '' && typeof x.v === 'string') filled++; }
+      if (filled >= Math.max(3, (lastC - R.s.c + 1) * 0.5)) hdr = r2;
+    }
+    var colW = [];
+    for (var c3 = R.s.c; c3 <= lastC; c3++) {
+      var cc = cols[c3], cw = cc && !cc.hidden ? ((cc.wch ? cc.wch * 7.2 : 0) || cc.wpx || (cc.width ? cc.width * 7.2 : 0)) : 0;
+      if (!cw) { // largeur selon le contenu (échantillon des 200 premières lignes)
+        var mx = 4;
+        for (var r4 = R.s.r; r4 <= Math.min(lastR, R.s.r + 200); r4++) { if (span[r4 + ':' + c3]) continue; var t4 = fmt(ws[XLSX.utils.encode_cell({ r: r4, c: c3 })]).t; var L = Math.max.apply(null, t4.split('\n').map(function (x) { return x.length; })); if (L > mx) mx = L; }
+        cw = mx * 7.4 + 22;
+      }
+      var hasD = false; for (var r5 = R.s.r; r5 <= Math.min(lastR, R.s.r + 60) && !hasD; r5++) { var c5 = ws[XLSX.utils.encode_cell({ r: r5, c: c3 })]; if (c5 && c5.v instanceof Date) hasD = true; }
+      if (hasD) cw = Math.max(cw, 98);
+      colW.push(Math.round(Math.max(64, Math.min(cw, 380))));
+    }
+    var totalW = 52 + colW.reduce(function (a, b) { return a + b; }, 0);
+    var h = '<table class="x" style="width:' + totalW + 'px"><colgroup><col style="width:52px">' + colW.map(function (w) { return '<col style="width:' + w + 'px">'; }).join('') + '</colgroup>';
+    function rowHtml(r, head) {
+      var tag = head ? 'th' : 'td', out = '<tr' + (!head && r < hdr ? ' class="pre"' : '') + '><' + tag + ' class="rn">' + (r + 1) + '</' + tag + '>';
+      for (var c = R.s.c; c <= lastC; c++) {
+        if (skip[r + ':' + c]) continue;
+        var f = fmt(ws[XLSX.utils.encode_cell({ r: r, c: c })]), sp = span[r + ':' + c];
+        var cls = !head && f.n ? 'num' : (!head && f.d ? 'dt' : '');
+        if (!head && r < hdr && f.t && sp && sp.cs > 2) cls = 'ti';
+        out += '<' + tag + (cls ? ' class="' + cls + '"' : '') + (sp ? ' colspan="' + sp.cs + '"' + (sp.rs > 1 && !head ? ' rowspan="' + sp.rs + '"' : '') : '') + '>' + esc(f.t) + '</' + tag + '>';
+      }
+      return out + '</tr>';
+    }
+    var body = '';
+    for (var r3 = R.s.r; r3 <= lastR; r3++) if (r3 !== hdr) body += rowHtml(r3, false);
+    h += (hdr >= 0 ? '<thead>' + rowHtml(hdr, true) + '</thead>' : '') + '<tbody>' + body + '</tbody></table>';
+    tw.innerHTML = h; tw.scrollTop = 0; tw.scrollLeft = 0;
+    rowsEl = [].slice.call(tw.querySelectorAll('tbody tr'));
+    rowsEl.forEach(function (tr) { tr._t = tr.textContent.toLowerCase(); tr._h = tr.innerHTML; });
+    document.getElementById('cnt').textContent = (lastR - R.s.r + 1) + ' lignes';
+  }
+  function filter(q) {
+    q = q.trim().toLowerCase(); var n = 0;
+    rowsEl.forEach(function (tr) {
+      if (tr._marked) { tr.innerHTML = tr._h; tr._marked = 0; }
+      var ok = !q || tr._t.indexOf(q) >= 0; tr.style.display = ok ? '' : 'none'; if (ok) n++;
+      if (ok && q) {
+        var re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+        [].forEach.call(tr.children, function (td) { if (!td.classList.contains('rn') && td.textContent.toLowerCase().indexOf(q) >= 0) td.innerHTML = esc(td.textContent).replace(re, '<mark>$1</mark>'); });
+        tr._marked = 1;
+      }
+    });
+    document.getElementById('cnt').textContent = q ? n + ' ligne' + (n > 1 ? 's' : '') + ' trouvée' + (n > 1 ? 's' : '') : rowsEl.length + ' lignes';
+  }
+})();
+</script>
+</body>
+</html>
