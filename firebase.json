@@ -10,6 +10,7 @@
     }
   ],
   "hosting": {
+    "site": "production-hydromines",
     "public": "dist",
     "ignore": [
       "firebase.json",
