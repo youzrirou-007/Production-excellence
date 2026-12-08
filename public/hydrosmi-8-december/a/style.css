@@ -272,3 +272,39 @@ body.rv .card.in:hover{transform:translateY(-4px)}
 .ban .ph .vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:62% 55%;background:transparent;pointer-events:none}
 @media (max-width:640px){.ban .ph .vid{top:auto;height:300px;object-position:66% 100%}}
 @media (max-width:640px){.ban .ph{-webkit-mask-image:linear-gradient(180deg,transparent calc(100% - 300px),#000 calc(100% - 170px));mask-image:linear-gradient(180deg,transparent calc(100% - 300px),#000 calc(100% - 170px))}}
+/* ===== « We create. » : or fondu dans des lettres gravées ===== */
+.ban h1 em .ol,.ban h1 em .spark{display:none}
+.ban h1.go em{animation:glow 1.5s ease-in-out calc(var(--g0,3.23s) + 2.2s) both}
+.ban h1.go .g{background-image:linear-gradient(0deg,transparent 42%,rgba(255,247,222,.95) 50%,transparent 58%),linear-gradient(90deg,#E9C77F,#B8862B);background-size:100% 220%,var(--w,100%) 100%;background-position:0 100%,var(--x,0) 0;background-repeat:no-repeat;-webkit-mask-image:linear-gradient(0deg,#000 44%,transparent 56%);mask-image:linear-gradient(0deg,#000 44%,transparent 56%);-webkit-mask-size:100% 220%;mask-size:100% 220%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:0 100%;mask-position:0 100%;filter:none;transform:none;opacity:1;animation:gFill 1.2s cubic-bezier(.45,.05,.25,1) both}
+@keyframes gFill{0%{-webkit-mask-position:0 0;mask-position:0 0;background-position:0 0,var(--x,0) 0}100%{-webkit-mask-position:0 100%;mask-position:0 100%;background-position:0 100%,var(--x,0) 0}}
+.ban h1.go em .ol{display:block;position:absolute;left:0;top:0;white-space:nowrap;font-kerning:none;color:transparent;-webkit-text-stroke:1.2px rgba(233,199,127,.95);filter:drop-shadow(0 0 6px rgba(233,199,127,.5));pointer-events:none;animation:olTrace 2.6s cubic-bezier(.65,0,.35,1) var(--g0,3.23s) both}
+@keyframes olTrace{0%{clip-path:inset(-25% 100% -25% -5%);opacity:1}34%{clip-path:inset(-25% -5% -25% -5%);opacity:1}72%{opacity:1}100%{clip-path:inset(-25% -5% -25% -5%);opacity:0}}
+.ban h1.go em:after{animation:shine 9s ease-in-out calc(var(--g0,3.23s) + 2.3s) infinite}
+.ban h1.go em .spark{display:block;position:absolute;right:-.2em;bottom:.02em;width:.56em;height:.56em;pointer-events:none;opacity:0;background:radial-gradient(circle,rgba(255,250,236,1) 0 7%,rgba(233,199,127,.55) 18%,rgba(233,199,127,0) 52%);animation:spark .85s cubic-bezier(.2,.8,.3,1) calc(var(--g0,3.23s) + 2.85s) both}
+.ban h1.go em .spark:before,.ban h1.go em .spark:after{content:'';position:absolute;left:0;top:50%;width:100%;height:7%;margin-top:-3.5%;border-radius:50%;background:linear-gradient(90deg,transparent,rgba(255,250,236,1),transparent)}
+.ban h1.go em .spark:after{transform:rotate(90deg)}
+@keyframes spark{0%{opacity:0;transform:scale(0) rotate(-35deg)}35%{opacity:1;transform:scale(1.15) rotate(15deg)}100%{opacity:0;transform:scale(.35) rotate(75deg)}}
+.ban.go .shade{animation:lightUp 1.6s ease-in-out calc(var(--g0,3.23s) + 1.9s) both}
+.ban.go:after{animation-delay:calc(var(--g0,3.23s) + 2.9s)}
+.ban.go p{animation-delay:calc(var(--g0,3.23s) + 3.1s)}
+.ban.go .cue{animation-delay:calc(var(--g0,3.23s) + 3.9s)}
+.ban.go .cue svg{animation-delay:calc(var(--g0,3.23s) + 4.7s)}
+.ban h1 em .lz{display:none}
+.ban h1.go em .ol{-webkit-text-stroke:0;color:rgba(233,199,127,.17);text-shadow:0 -1px 0 rgba(0,0,0,.6),0 1px 0 rgba(255,236,190,.22);filter:none}
+.ban h1.go em .lz{display:block;position:absolute;left:0;right:-.05em;bottom:.02em;height:2px;border-radius:2px;background:linear-gradient(90deg,rgba(184,134,43,0) 0%,#C99A3F 55%,#FFF4D6 100%);box-shadow:0 0 12px rgba(233,199,127,.85);transform-origin:left center;pointer-events:none;animation:lzTrace 2.5s cubic-bezier(.65,0,.35,1) var(--g0,3.23s) both}
+@keyframes lzTrace{0%{transform:scaleX(0);opacity:1}34%{transform:scaleX(1);opacity:1}55%{opacity:.85}100%{transform:scaleX(1);opacity:0}}
+.ban h1.go em .spark{width:.66em;height:.66em;right:-.26em;bottom:-.02em}
+.ban h1.go em .ol{z-index:-1}
+/* We : lettre par lettre · silence · create. en panoramique */
+.ban h1.go em .ol{display:none}
+.ban h1.go .g.pour{animation:gFill .75s cubic-bezier(.45,.05,.25,1) both}
+.ban h1.go .w.pw{display:inline-block;animation:pwOpen 1.15s cubic-bezier(.65,0,.35,1) both}
+@keyframes pwOpen{0%{clip-path:inset(-40% 50% -40% 50%)}100%{clip-path:inset(-40% -12% -40% -12%)}}
+.ban h1.go .g.pano{animation:pano 1.2s cubic-bezier(.16,1,.3,1) both}
+@keyframes pano{0%{opacity:0;transform:translateX(var(--dx,0)) scaleX(.45);filter:blur(7px)}55%{opacity:1;filter:blur(0)}100%{opacity:1;transform:none;filter:blur(0)}}
+.ban h1.go em .lz{right:auto;background:linear-gradient(90deg,rgba(201,154,63,0) 0%,#C99A3F 22%,#FFF6DC 50%,#C99A3F 78%,rgba(201,154,63,0) 100%);transform-origin:center;animation:lzPano 1.7s cubic-bezier(.65,0,.35,1) both}
+@keyframes lzPano{0%{transform:scaleX(0);opacity:1}45%{transform:scaleX(1.08);opacity:1}100%{transform:scaleX(1.08);opacity:0}}
+.ban h1.go em{animation:glow 1.3s ease-in-out calc(var(--g0,3.23s) + 2.4s) both}
+.ban h1.go em:after{animation:shine 9s ease-in-out calc(var(--g0,3.23s) + 2.55s) infinite}
+.ban h1.go em .spark{animation-delay:calc(var(--g0,3.23s) + 3.1s);animation-duration:.75s}
+.ban.go .shade{animation:lightUp 1.6s ease-in-out calc(var(--g0,3.23s) + 1.7s) both}

@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Dossier HYDROSMI · Documents partagés</title>
 <link rel="icon" href="/hydrosmi-8-december/a/logo.png">
-<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css?v=20261208f">
+<link rel="stylesheet" href="/hydrosmi-8-december/a/style.css?v=20261208j">
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -27,7 +27,7 @@ if(rm||sd){v.removeAttribute('src');v.load();return;}v.muted=true;var p=v.play()
   <div class="wrap">
     <div class="badge"><img src="/hydrosmi-8-december/a/logo-banner.png" alt="HydroMines"></div>
     <div class="kick">HydroMines · logiciels conçus et développés chez nous</div>
-    <h1 id="bt" aria-label="At HydroMines, we don’t copy. We create."><span class="ln">At HydroMines,</span><span class="ln">we don’t copy.<span class="caret" aria-hidden="true"></span></span><span class="ln"><em data-t="We create.">We create.</em></span></h1>
+    <h1 id="bt" aria-label="At HydroMines, we don’t copy. We create."><span class="ln">At HydroMines,</span><span class="ln">we don’t copy.<span class="caret" aria-hidden="true"></span></span><span class="ln"><em data-t="We create.">We create.<span class="ol" aria-hidden="true">We create.</span><span class="lz" aria-hidden="true"></span><span class="spark" aria-hidden="true"></span></em></span></h1>
     <script>(function(){var h=document.getElementById('bt');if(!h||!window.matchMedia||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
 var t=0.55,STEP=0.034;
 function split(el,cls,d0,step){var out=[],k=0,txt=el.firstChild.nodeValue,words=txt.split(' ');el.removeChild(el.firstChild);var frag=document.createDocumentFragment();
@@ -35,9 +35,14 @@ words.forEach(function(w,wi){if(wi)frag.appendChild(document.createTextNode(' ')
 for(var i=0;i<w.length;i++){var c=document.createElement('span');c.className=cls;c.textContent=w[i];c.style.animationDelay=(d0+k*step).toFixed(3)+'s';ws.appendChild(c);out.push(c);k++;}frag.appendChild(ws);});
 el.insertBefore(frag,el.firstChild);return d0+k*step;}
 var L=h.querySelectorAll('.ln');var e1=split(L[0],'c',t,STEP);var e2=split(L[1],'c',e1+0.08,STEP);
-var em=L[2].querySelector('em');var g0=e2+0.25+1.5;split(em,'g',g0,0.07);
-h.style.setProperty('--g0',g0.toFixed(2)+'s');h.style.setProperty('--k0',(e2+0.12).toFixed(2)+'s');
-function paint(){var W=em.offsetWidth;em.querySelectorAll('.g').forEach(function(s){var x=s.offsetLeft+(s.offsetParent===em?0:s.offsetParent.offsetLeft);s.style.backgroundSize=W+'px 100%';s.style.backgroundPosition=(-x)+'px 0';});}
+var em=L[2].querySelector('em');var g0=e2+0.25+1.5;split(em,'g',g0,0);
+var ws=em.querySelectorAll('.w'),wl=ws[0].querySelectorAll('.g'),cl=ws[1].querySelectorAll('.g'),P0=g0+1.55,mid=(cl.length-1)/2;
+[].forEach.call(wl,function(c,i){c.classList.add('pour');c.style.animationDelay=(g0+i*0.4).toFixed(2)+'s';});
+ws[1].classList.add('pw');ws[1].style.animationDelay=P0.toFixed(2)+'s';
+[].forEach.call(cl,function(c,i){c.classList.add('pano');c.style.animationDelay=(P0+Math.abs(i-mid)*0.035).toFixed(3)+'s';});
+var lz=em.querySelector('.lz');if(lz)lz.style.animationDelay=(P0-0.1).toFixed(2)+'s';
+h.style.setProperty('--g0',g0.toFixed(2)+'s');document.querySelector('.ban').style.setProperty('--g0',g0.toFixed(2)+'s');h.style.setProperty('--k0',(e2+0.12).toFixed(2)+'s');
+function paint(){var W=em.offsetWidth,w2=em.querySelectorAll('.w')[1],cx=w2?w2.offsetLeft+w2.offsetWidth/2:0;if(w2&&lz){lz.style.left=w2.offsetLeft+'px';lz.style.width=w2.offsetWidth+'px';}em.querySelectorAll('.g').forEach(function(s){var x=s.offsetLeft+(s.offsetParent===em?0:s.offsetParent.offsetLeft);s.style.setProperty('--w',W+'px');s.style.setProperty('--x',(-x)+'px');if(s.classList.contains('pano'))s.style.setProperty('--dx',((cx-(x+s.offsetWidth/2))*0.9).toFixed(1)+'px');});}
 paint();if(document.fonts&&document.fonts.ready)document.fonts.ready.then(paint);addEventListener('resize',paint);
 h.classList.add('go');document.querySelector('.ban').classList.add('go');})();</script>
     <p>HYDROSMI est né chez HydroMines : chaque écran, chaque contrôle et chaque règle ont été pensés pour nos chantiers et construits par notre équipe.</p>
