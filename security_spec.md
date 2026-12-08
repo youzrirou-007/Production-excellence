@@ -1,4 +1,4 @@
-# HydroMines Security Specification
+# HydroMines Security Specifications
 
 ## Data Invariants
 1. Production records must be linked to a site assigned to the user (unless Admin/Direction).
