@@ -1,5 +1,5 @@
 import { countsInYieldAverage } from './yieldClassification';
-import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, barOfRow, type BarTotalsMap, type TypeTotals } from './operationTypes';
+import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, barOfRow, type AdvanceType, type BarType, type BarTotalsMap, type TypeTotals } from './operationTypes';
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
 import type { AlignedDay } from './alignedDays';
 
@@ -13,6 +13,22 @@ import type { AlignedDay } from './alignedDays';
  *   C'est la même source que le tableau de bord, donc les totaux concordent partout.
  */
 export type SectorName = 'Imiter 1' | 'Imiter 2' | 'Imiter Est';
+
+/**
+ * Activité d'un type d'avancement sur une barre (ex. « Avancement · 1,8 m ») : tout est compté, rien n'est filtré.
+ * - `rounds` : volées réalisées (non ratées), volées à 0 m comprises ;
+ * - `meters` : mètres réalisés (toutes les lignes, comme le métrage du secteur : la somme des cellules = `realMet`) ;
+ * - `ratees` : volées ratées (V.R) ; `planRounds` / `planMeters` : le prévu de ce type sur cette barre.
+ */
+export interface ActivityCell {
+  type: AdvanceType;
+  bar: BarType | null;
+  rounds: number;
+  ratees: number;
+  meters: number;
+  planRounds: number;
+  planMeters: number;
+}
 
 export interface SectorAgg {
   name: string;
@@ -28,6 +44,8 @@ export interface SectorAgg {
   /** Volées réalisées par barre (cheminée comprise) et par type d'avancement. */
   byBar: BarTotalsMap;
   byType: TypeTotals;
+  /** Activité par type d'avancement et par barre (clé « type|barre »). */
+  activity: Record<string, ActivityCell>;
 }
 
 export interface SectorStats extends SectorAgg {
@@ -40,8 +58,13 @@ export interface SectorStats extends SectorAgg {
 }
 
 const emptyAgg = (name: string): SectorAgg => ({
-  name, realMet: 0, planMet: 0, realRounds: 0, realVol: 0, planVol: 0, anfo: 0, tovex: 0, m18: 0, r18: 0, m24: 0, r24: 0, byBar: {}, byType: {}
+  name, realMet: 0, planMet: 0, realRounds: 0, realVol: 0, planVol: 0, anfo: 0, tovex: 0, m18: 0, r18: 0, m24: 0, r24: 0, byBar: {}, byType: {}, activity: {}
 });
+
+function activityCell(t: SectorAgg, type: AdvanceType, bar: BarType | null): ActivityCell {
+  const key = `${type}|${bar || '-'}`;
+  return (t.activity[key] ||= { type, bar, rounds: 0, ratees: 0, meters: 0, planRounds: 0, planMeters: 0 });
+}
 
 export const rateOf = (real: number, plan: number): number | null => (plan > 0 ? (real / plan) * 100 : null);
 
@@ -107,6 +130,9 @@ export function computeSectorAggregates(
               addToBarTotals(t.byBar, bar, vMet, vRounds);
             }
             if (!reel.volee_ratee) addToTypeTotals(t.byType, advanceTypeOfRow(row), vMet, vRounds);
+            const cell = activityCell(t, advanceTypeOfRow(row), barOfRow(row));
+            cell.meters += vMet;
+            if (reel.volee_ratee) cell.ratees += 1; else cell.rounds += vRounds;
             t.anfo += Number(reel.anfo || 0);
             t.tovex += Number(reel.tovex || 0);
           });
@@ -129,7 +155,13 @@ export function computeSectorAggregates(
           const norm = normalizeSectorName(recordSectorOf(row, chantiers));
           if (!norm) return;
           const planRow = planDoc?.postes ? row : (row.plan || {});
-          targets(norm).forEach(t => { t.planMet += plannedMeterageOf(planRow, advances); });
+          targets(norm).forEach(t => {
+            const pm = plannedMeterageOf(planRow, advances);
+            t.planMet += pm;
+            const cell = activityCell(t, advanceTypeOfRow(planRow), barOfRow(planRow));
+            cell.planRounds += Number(planRow.plannedRounds || 0);
+            cell.planMeters += pm;
+          });
         });
         (planSource.postes[pKey]?.deblayage || []).forEach((row: any) => {
           const norm = normalizeSectorName(recordSectorOf(row, chantiers));

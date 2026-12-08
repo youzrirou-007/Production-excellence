@@ -3,14 +3,14 @@ import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import {
-  collection, query, onSnapshot, getDoc, doc, setDoc, updateDoc,
+  collection, query, onSnapshot, getDoc, doc, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
 import {
   Check, CheckCircle2, AlertTriangle, ArrowLeftRight, ArrowRight, CalendarDays, Download, Eye, Printer,
   RefreshCw, Save, Search, ShieldAlert, Sliders, Users, X,
 } from 'lucide-react';
 import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
-import { logPlanningAction } from '../components/AuditLogsDrawer';
+import { planAuditOp } from '../components/AuditLogsDrawer';
 import { RotationBoardTables } from '../components/RotationBoardTables';
 import { RotationPrintPages, PAGE_W, PAGE_H, type PrintScope } from '../components/RotationPrintPages';
 import {
@@ -415,11 +415,13 @@ export const RotationPoste: React.FC = () => {
       const who = user.email;
       if (isValidated) {
         if (legacyValidated) { showToast("Cette rotation a été validée avec l'ancienne version : elle n'est plus modifiable.", 'error'); return; }
-        await updateDoc(doc(db, 'rotations_history', target), { ...cleanedMaps(), contrePuitsSiteAssigned: resolveContrePuitsSite(plan, config).id, updatedAt: serverIso(), updatedBy: who });
+        // Modification et trace : un seul lot (tout ou rien)
+        const rotAudit = planAuditOp(who, 'MODIFICATION ROTATION VALIDÉE', 'TOUS LES SECTEURS', target, 'Modification des engins, pompes ou du lieu du Contre-puits après validation de la rotation.');
+        const rotBatch = writeBatch(db);
+        rotBatch.update(doc(db, 'rotations_history', target), { ...cleanedMaps(), contrePuitsSiteAssigned: resolveContrePuitsSite(plan, config).id, updatedAt: serverIso(), updatedBy: who });
+        rotBatch.set(rotAudit.ref, rotAudit.data);
+        await rotBatch.commit();
         setValidatedDoc((prev: any) => prev ? { ...prev, ...cleanedMaps(), contrePuitsSiteAssigned: resolveContrePuitsSite(plan, config).id } : prev);
-        try {
-          await logPlanningAction(who, 'MODIFICATION ROTATION VALIDÉE', 'TOUS LES SECTEURS', target, 'Modification des engins, pompes ou du lieu du Contre-puits après validation de la rotation.');
-        } catch (logErr) { console.warn('Journal d’audit indisponible :', logErr); }
         showToast('Modifications enregistrées dans la rotation validée.');
       } else {
         await setDoc(doc(db, 'rotations_drafts', target), {
@@ -487,17 +489,20 @@ export const RotationPoste: React.FC = () => {
         people: snapshot,
         applied: false,
       };
-      await setDoc(doc(db, 'rotations_history', target), data);
+      // Validation et trace : un seul lot (tout ou rien)
+      const valAudit = planAuditOp(
+        who, 'COMMUTATION ROTATION', 'TOUS LES SECTEURS', target,
+        `Validation de la rotation hebdomadaire (${changes.length} changements de poste, ${manualCount} saisies manuelles).`,
+      );
+      const valBatch = writeBatch(db);
+      valBatch.set(doc(db, 'rotations_history', target), data);
+      valBatch.set(valAudit.ref, valAudit.data);
+      await valBatch.commit();
 
       let applyError = false;
       if (target <= localDateStr(serverNow())) {
         try { await applyDueRotation(user?.uid || '', who); } catch (err) { console.warn('Application immédiate impossible :', err); applyError = true; }
       }
-
-      await logPlanningAction(
-        who, 'COMMUTATION ROTATION', 'TOUS LES SECTEURS', target,
-        `Validation de la rotation hebdomadaire (${changes.length} changements de poste, ${manualCount} saisies manuelles).`,
-      );
 
       const fresh = await getDoc(doc(db, 'rotations_history', target));
       setValidatedDoc(fresh.exists() ? fresh.data() : { ...data });

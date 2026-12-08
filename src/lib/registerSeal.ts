@@ -1,9 +1,10 @@
-import { doc } from 'firebase/firestore';
+import { collection, doc, type DocumentReference } from 'firebase/firestore';
 import { db } from './firebase';
 import { serverIso } from './serverClock';
 import { buildAuditEntry, type AuditActor } from './auditTrail';
 import { monthKeyForDate, type ClosuresMap } from './closurePeriods';
 import { getFreeWindowMs } from './operationalDelays';
+import { cleanForStore } from './changeTrace';
 
 /**
  * Scellement / descellement d'un registre de production.
@@ -67,7 +68,7 @@ export function buildUnsealWrite(args: {
   /** Identifiant de la demande approuvée, quand le descellement exécute une approbation de la Direction. */
   approvalRequestId?: string;
   requestedByName?: string;
-}): { payload: any; audit: ReturnType<typeof buildAuditEntry> } {
+}): { payload: any; audit: ReturnType<typeof buildAuditEntry>; auditRef: DocumentReference } {
   const { currentData, date, siteId, actor, reason, approvalRequestId, requestedByName } = args;
   const motif = reason.trim();
 
@@ -77,6 +78,9 @@ export function buildUnsealWrite(args: {
   });
 
   const nowIso = serverIso();
+  // Trace du descellement : son identifiant est porté par le registre (`lastAuditId`). Les règles Firestore refusent
+  // tout changement d'un registre scellé si cette trace n'est pas créée dans le même lot.
+  const auditRef = doc(collection(db, 'audit_logs'));
   const payload = {
     ...currentData,
     siteId: currentData?.siteId || siteId,
@@ -87,6 +91,7 @@ export function buildUnsealWrite(args: {
     unsealedBy: actor.email || actor.name,
     unsealedByName: actor.name,
     unsealReason: motif,
+    lastAuditId: auditRef.id,
   };
 
   const how = approvalRequestId
@@ -95,15 +100,18 @@ export function buildUnsealWrite(args: {
   const audit = buildAuditEntry(
     actor,
     'DESCELLAGE',
-    `Registre du ${date} descellé par ${actor.name}${how}. Motif : ${motif}`,
+    `Registre du ${date.split('-').reverse().join('/')} descellé par ${actor.name}${how}. Motif : ${motif}`,
     {
       targetDate: date,
       reason: motif,
       previousOperator: currentData?.operator || '',
       previousSealedAt: currentData?.timestamp || '',
+      // Copie du registre TEL QU'IL ÉTAIT SCELLÉ : au rescellement, la plateforme la compare au nouveau registre et trace
+      // chaque différence (avant → après). Le journal ne se modifie ni ne s'efface : la copie fait foi.
+      sealedPostes: cleanForStore(currentData?.postes || {}),
       ...(approvalRequestId ? { approvalRequestId } : {}),
     }
   );
 
-  return { payload, audit };
+  return { payload, audit, auditRef };
 }

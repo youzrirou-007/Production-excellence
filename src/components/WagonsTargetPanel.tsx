@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, addDoc, doc, setDoc } from 'firebase/firestore';
+import { doc, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { serverIso } from '../lib/serverClock';
 import { Info, TrainFront } from 'lucide-react';
@@ -16,6 +16,7 @@ import {
   todayStr,
 } from '../lib/wagonsTarget';
 import { confirmDialog } from './ConfirmHost';
+import { planAuditOp } from './AuditLogsDrawer';
 
 interface WagonsTargetPanelProps {
   settings: WagonsTargetSettings;
@@ -49,20 +50,12 @@ export const WagonsTargetPanel: React.FC<WagonsTargetPanelProps> = ({ settings, 
   const save = async (nextHistory: WagonsTargetEntry[], auditDetails: string, auditAction: string) => {
     const defaultNow = getWagonsTargetForDate({ defaultWagonsTarget: settings.defaultWagonsTarget, wagonsTargetHistory: nextHistory }, todayStr());
     // merge : on n'écrit que ces deux champs, jamais le reste du document de réglages
-    await setDoc(doc(db, 'settings', 'platform'), { wagonsTargetHistory: nextHistory, defaultWagonsTarget: defaultNow }, { merge: true });
-    try {
-      await addDoc(collection(db, 'audit_logs'), {
-        date: todayStr(),
-        timestamp: serverIso(),
-        user: operator,
-        userUid: operatorUid || '',
-        post: 'Configuration',
-        action: auditAction,
-        details: auditDetails,
-      });
-    } catch (err) {
-      console.error("Journal d'audit (objectif wagons) :", err);
-    }
+    // Réglage et trace : un seul lot (tout ou rien)
+    const wagAudit = planAuditOp(operator, auditAction, 'Configuration', todayStr(), auditDetails);
+    const wagBatch = writeBatch(db);
+    wagBatch.set(doc(db, 'settings', 'platform'), { wagonsTargetHistory: nextHistory, defaultWagonsTarget: defaultNow }, { merge: true });
+    wagBatch.set(wagAudit.ref, wagAudit.data);
+    await wagBatch.commit();
   };
 
   const handleSchedule = async () => {
@@ -112,18 +105,21 @@ export const WagonsTargetPanel: React.FC<WagonsTargetPanelProps> = ({ settings, 
   };
 
   return (
-    <div className="border-t border-slate-100 pt-5 mt-4 space-y-3">
-      <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider flex items-center gap-2">
-        <TrainFront className="w-4 h-4 text-slate-600" /> Objectif de wagons par poste d'extraction
+    <div className="border-t border-slate-100 pt-6 mt-5 space-y-3">
+      <div className="border-b-2 border-slate-900 pb-3">
+      <div className="text-[9.5px] font-black uppercase tracking-[.22em] text-[#B8860B]">Administration · Paramètres</div>
+      <h4 className="text-[21px] font-black tracking-[-.015em] text-slate-900 mt-1 flex items-center gap-2">
+        <TrainFront className="w-5 h-5 text-slate-600" /> Objectif de wagons par poste d'extraction
       </h4>
-      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+      <p className="text-[11.5px] text-slate-500 mt-1">
         Objectif d'un poste d'extraction planifié (équipe d'extraction affectée dans le Planning). Le total d'une journée dépend du nombre de postes d'extraction planifiés : 1, 2 ou 3.
       </p>
+      </div>
 
-      <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-4">
+      <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-4">
         <div className="flex flex-wrap items-center gap-4">
           <div>
-            <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Objectif en vigueur aujourd'hui</p>
+            <p className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">Objectif en vigueur aujourd'hui</p>
             <p className="text-2xl font-black text-slate-900">{currentValue} <span className="text-xs font-bold text-slate-400">wagons / poste</span></p>
           </div>
           {scheduled.map(e => (
@@ -144,7 +140,7 @@ export const WagonsTargetPanel: React.FC<WagonsTargetPanelProps> = ({ settings, 
 
         <div className="flex flex-wrap items-end gap-3 border-t border-slate-200 pt-3">
           <div className="flex flex-col gap-1">
-            <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Nouvel objectif (wagons / poste)</label>
+            <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">Nouvel objectif (wagons / poste)</label>
             <input
               type="number"
               min="1"
@@ -156,7 +152,7 @@ export const WagonsTargetPanel: React.FC<WagonsTargetPanelProps> = ({ settings, 
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">À partir du (planning)</label>
+            <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">À partir du (planning)</label>
             <input
               type="date"
               min={today}

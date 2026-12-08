@@ -12,7 +12,7 @@ import { doc, setDoc } from 'firebase/firestore';
 import { AlertTriangle, CheckCircle2, Database, Download, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { actorFromAuth, writeAudit } from '../lib/auditTrail';
+import { actorFromAuth, writeAudit, commitWithAudit, writeAuditOrThrow } from '../lib/auditTrail';
 import { serverIso } from '../lib/serverClock';
 import { fmtNum } from '../lib/formatNumber';
 import { parseSmi, SmiParseError, SMI_MONTHS, SMI_MONTH_LABELS, type ParsedSmi, type SmiMonth } from '../lib/smiImport/parseSmi';
@@ -118,9 +118,9 @@ export const ImportSMI: React.FC = () => {
       '1.8m': { performant: YIELD_THRESHOLDS['1.8m'].performant, faible: 1.3 },
       '2.4m': { performant: YIELD_THRESHOLDS['2.4m'].performant, faible: 1.9 },
     };
-    await setDoc(doc(db, 'settings', 'platform'), { yieldThresholds: payload }, { merge: true });
+    // Réglage et trace : un seul lot (tout ou rien).
+    await commitWithAudit([{ type: 'set', ref: doc(db, 'settings', 'platform'), data: { yieldThresholds: payload }, options: { merge: true } }], actor, 'PARAMETRES_MODIFIES', 'Seuils « Faible » réglés à 1,3 m (barre 1,8 m) et 1,9 m (barre 2,4 m) pour l\'import SMI.');
     setYieldThresholds(payload);
-    await writeAudit(actor, 'PARAMETRES_MODIFIES', 'Seuils « Faible » réglés à 1,3 m (barre 1,8 m) et 1,9 m (barre 2,4 m) pour l\'import SMI.');
     setThIssues(thresholdIssues());
     setReport(null);
   });
@@ -133,6 +133,8 @@ export const ImportSMI: React.FC = () => {
   const purge = () => run('Purge', async () => {
     if (confirmWord !== PURGE_CONFIRM_WORD) throw new Error(`tapez ${PURGE_CONFIRM_WORD} pour confirmer.`);
     if (purgeBlocked) throw new Error('contrôles avant purge non satisfaits.');
+    // Trop de documents pour un seul lot : la trace est écrite AVANT ; si elle échoue, la purge ne démarre pas.
+    await writeAuditOrThrow(actor, 'IMPORT_SMI_PURGE_DEBUT', `Purge des données lancée avant l'import SMI (${purgeTotal} documents prévus).`);
     const res = await runPurge(firestorePort);
     setPurgeDone(res);
     await writeAudit(actor, 'IMPORT_SMI_PURGE', `Données vidées avant l'import SMI (${res.deleted} documents supprimés). Restant : ${res.remaining.map(r => `${r.name} ${r.count}`).join(', ') || 'rien'}.`);
@@ -143,6 +145,8 @@ export const ImportSMI: React.FC = () => {
   const doImport = () => run('Import', async () => {
     if (!built || !parsed || !previewOk) throw new Error('aperçu non validé.');
     setImportLog([]); setFinalReport(null);
+    // Trop de documents pour un seul lot : la trace est écrite AVANT ; si elle échoue, l'import ne démarre pas.
+    await writeAuditOrThrow(actor, 'IMPORT_SMI_DEBUT', `Import SMI juillet–novembre 2026 lancé : ${built.registers.length} registres, ${built.plannings.length} fiches, ${built.chantiers.length} chantiers, ${built.personnel.length} personnes, ${built.explanations.length} explications prévus.`);
     const res = await runImport(firestorePort, parsed, built, { email: actor.email, name: actor.name }, m => setImportLog(prev => [...prev, m]));
     setFinalReport({ ok: res.ok, lines: res.ok ? [`0 écart (${res.checks} contrôles, base relue).`] : res.problems });
     await writeAudit(actor, 'IMPORT_SMI', `Import SMI juillet–novembre 2026 : ${built.registers.length} registres, ${built.plannings.length} fiches, ${built.chantiers.length} chantiers, ${built.personnel.length} personnes, ${built.explanations.length} explications. Contrôle final : ${res.ok ? '0 écart' : `${res.problems.length} écart(s)`}.`);

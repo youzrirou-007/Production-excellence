@@ -266,7 +266,7 @@ export const Step8FailedBlasts: React.FC<Step8Props> = ({
           {[
             { val: 'explications', label: 'Le menu « Explications »' },
             { val: 'volees', label: 'Le menu « Volées Ratées »' },
-            { val: 'checklist', label: 'La check-list du chef, au moment du scellement' }
+            { val: 'registre', label: 'Le registre journalier, au moment du scellement' }
           ].map(opt => (
             <button
               key={opt.val}
@@ -295,7 +295,7 @@ export const Step8FailedBlasts: React.FC<Step8Props> = ({
               ? "Exact. La cause se saisit une seule fois, dans « Explications ». Le menu « Volées Ratées » (rubrique Analyse) liste ensuite ces volées avec leur statut : À justifier, Justifiée ou Non justifiée."
               : step8Q === 'volees'
                 ? "Non. Le menu « Volées Ratées » liste et analyse les volées, mais n'enregistre pas la cause : elle vient de la page « Explications »."
-                : "Non. La check-list du chef certifie les 5 critères de tir ; elle ne sert pas à expliquer une volée ratée."}
+                : "Non. Le registre enregistre la volée ratée ; sa cause se choisit ensuite dans « Explications »."}
           </motion.div>
         )}
       </div>

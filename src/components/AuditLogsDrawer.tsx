@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { db } from '../lib/firebase';
-import { collection, query, orderBy, limit, onSnapshot, addDoc } from 'firebase/firestore';
+import { db, auth } from '../lib/firebase';
+import { collection, query, orderBy, limit, onSnapshot, addDoc, doc, serverTimestamp, type DocumentReference } from 'firebase/firestore';
 import { ShieldCheck, Clock, X, Terminal, Search } from 'lucide-react';
 import { serverIso } from '../lib/serverClock';
+import { TraceChanges } from './TraceChanges';
+import { summarizeChanges, type TraceChange } from '../lib/changeTrace';
 
 interface AuditLog {
   id: string;
@@ -12,6 +14,8 @@ interface AuditLog {
   post: string;
   action: string;
   details: string;
+  /** Différences tracées (avant → après) d'un rescellement ou d'une fiche modifiée. */
+  changes?: TraceChange[];
 }
 
 interface AuditLogsDrawerProps {
@@ -20,17 +24,32 @@ interface AuditLogsDrawerProps {
   selectedDate: string;
 }
 
-// Global helper to easily create audit logs from anywhere in the app
-export const logPlanningAction = async (userEmail: string, action: string, post: string, date: string, details: string) => {
+/**
+ * Trace de la Planification / Rotation / Espace DT. `userUid` (compte connecté) et `serverTs` (heure posée par Google)
+ * sont exigés par les règles Firestore : une trace ne peut ni porter le nom d'un collègue ni une heure inventée.
+ */
+export const planAuditEntry = (userEmail: string, action: string, post: string, date: string, details: string, extra: Record<string, any> = {}) => ({
+  date,
+  timestamp: serverIso(),
+  user: userEmail || 'Planificateur SMI',
+  userUid: auth.currentUser?.uid || '',
+  post,
+  action,
+  details,
+  ...extra,
+  serverTs: serverTimestamp(),
+});
+
+/** Référence et contenu d'une trace, à écrire DANS LE MÊME LOT que l'action qu'elle décrit (tout ou rien). */
+export const planAuditOp = (userEmail: string, action: string, post: string, date: string, details: string, extra: Record<string, any> = {}): { ref: DocumentReference; data: Record<string, any> } => ({
+  ref: doc(collection(db, 'audit_logs')),
+  data: planAuditEntry(userEmail, action, post, date, details, extra),
+});
+
+/** Trace SEULE, pour un événement qui n'écrit rien d'autre dans la base. Une action passe par `planAuditOp` dans son lot. */
+export const logPlanningAction = async (userEmail: string, action: string, post: string, date: string, details: string, extra: Record<string, any> = {}) => {
   try {
-    await addDoc(collection(db, 'audit_logs'), {
-      date,
-      timestamp: serverIso(),
-      user: userEmail || 'Planificateur SMI',
-      post,
-      action,
-      details
-    });
+    await addDoc(collection(db, 'audit_logs'), planAuditEntry(userEmail, action, post, date, details, extra));
   } catch (err) {
     console.error("Error writing audit log:", err);
   }
@@ -45,6 +64,7 @@ export const AuditLogsDrawer: React.FC<AuditLogsDrawerProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filterAction, setFilterAction] = useState('ALL');
+  const [openChanges, setOpenChanges] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -66,7 +86,8 @@ export const AuditLogsDrawer: React.FC<AuditLogsDrawerProps> = ({
           user: d.user || '',
           post: d.post || '',
           action: d.action || '',
-          details: d.details || ''
+          details: d.details || '',
+          changes: Array.isArray(d.changes) ? d.changes : undefined
         });
       });
       setLogs(list);
@@ -219,6 +240,18 @@ export const AuditLogsDrawer: React.FC<AuditLogsDrawerProps> = ({
                         {/* Details content card */}
                         <div className="bg-gray-50 border border-gray-100 p-2.5 rounded-lg text-[9.5px] leading-relaxed text-gray-600 space-y-1.5 shadow-sm">
                           <p>{log.details}</p>
+                          {log.changes && log.changes.length > 0 && (
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => setOpenChanges(v => (v === log.id ? null : log.id))}
+                                className="text-[9px] font-black uppercase tracking-wider text-[#8A6A12] hover:text-[#5B4A24] cursor-pointer"
+                              >
+                                {openChanges === log.id ? 'Masquer les changements' : `Voir les changements (${summarizeChanges(log.changes)})`}
+                              </button>
+                              {openChanges === log.id && <div className="mt-1.5"><TraceChanges changes={log.changes} /></div>}
+                            </div>
+                          )}
                           <div className="flex flex-wrap gap-1.5 text-[8px] font-black uppercase tracking-wider text-gray-400 pt-0.5 border-t border-gray-100">
                             <span>Saisi par : <strong className="text-gray-500">{log.user.split('@')[0]}</strong></span>
                             <span>•</span>

@@ -1507,8 +1507,9 @@ export const Layout: React.FC<{
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 bg-white">
-        <header className="h-16 border-b border-[#141414]/10 bg-white/80 backdrop-blur-md flex items-center justify-between px-3 sm:px-4 lg:px-8 sticky top-0 z-40 gap-2 relative overflow-hidden">
-          <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none bg-cover bg-center opacity-90" style={{ backgroundImage: `url(${headerGoldVeil})` }} />
+        <header className="h-16 border-b border-[#141414]/10 bg-white/80 backdrop-blur-md flex items-center justify-between px-3 sm:px-4 lg:px-8 sticky top-0 z-40 gap-2 relative">
+          {/* Le voile décoratif est rogné seul : le bandeau ne coupe plus les listes déroulantes (cloche, messages) */}
+          <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none bg-cover bg-center opacity-90 overflow-hidden" style={{ backgroundImage: `url(${headerGoldVeil})` }} />
           <div className="relative z-10 flex items-center gap-2 sm:gap-4 min-w-0">
             <button
               onClick={() => setIsOpen(!isOpen)}

@@ -3,7 +3,7 @@ import { Lock, Unlock, Loader2 } from 'lucide-react';
 import { collection, doc, limit, onSnapshot, orderBy, query, setDoc, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { actorFromAuth, writeAudit } from '../lib/auditTrail';
+import { actorFromAuth, commitWithAudit } from '../lib/auditTrail';
 import { ApprovalRequest, formatDateTimeFr, reopenMonthDirect, submitApprovalRequest } from '../lib/approvals';
 import { serverIso, serverTodayStr } from '../lib/serverClock';
 import { isFutureMonth, validateClosure } from '../lib/closureRules';
@@ -85,10 +85,10 @@ export const MonthClosurePanel: React.FC = () => {
       return;
     }
     run(async () => {
-      await setDoc(doc(db, 'settings', 'closures'), {
+      // Action et trace : un seul lot (tout ou rien).
+      await commitWithAudit([{ type: 'set', ref: doc(db, 'settings', 'closures'), data: {
         [m]: { closedBy: actor.name, closedByUid: actor.uid, closedAt: serverIso(), closureDate, month: m },
-      }, { merge: true });
-      await writeAudit(actor, 'CLOTURE_MOIS', `Clôture du mois ${m} (date de clôture ${closureDate}).`, { month: m, closureDate });
+      }, options: { merge: true } }], actor, 'CLOTURE_MOIS', `Clôture du mois ${m} (date de clôture ${closureDate}).`, { month: m, closureDate });
     }, `Mois ${m} clôturé.`);
   };
 

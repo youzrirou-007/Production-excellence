@@ -67,6 +67,20 @@ export function defaultBar(type: AdvanceType, barsByType?: BarsByType | null): B
 }
 
 /** Analyse une barre brute (ex. 1.2, '1,2', '1.2m') sans jamais inventer de repli ; renvoie null si inconnue. */
+/** Longueur de la barre en mètres (1.8m → 1.8) ; null si inconnue. */
+export function barMeters(bar: BarType | string | null | undefined): number | null {
+  if (!bar) return null;
+  const n = parseFloat(String(bar));
+  return Number.isFinite(n) ? n : null;
+}
+
+/** true si le rendement saisi dépasse la longueur de la barre (physiquement impossible). Tolérance 1 mm pour les arrondis. */
+export function rendementOverBar(realMeterage: number | null | undefined, bar: BarType | string | null | undefined): boolean {
+  const m = barMeters(bar);
+  if (m === null || realMeterage === null || realMeterage === undefined) return false;
+  return realMeterage > m + 0.001;
+}
+
 export function parseBar(raw: unknown): BarType | null {
   if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return null;
 

@@ -1103,6 +1103,160 @@ button.kpi-card { cursor: pointer; width: 100%; font: inherit; }
 .pres-btn__hint { font-size: 9px; font-weight: 700; letter-spacing: .08em; color: rgba(63,47,12,.7); margin-top: 2px; }
 @keyframes pres-shine { 0% { left: -60%; } 55%, 100% { left: 135%; } }
 
+/* Sélecteur de mois de la Vue d'ensemble : même lingot or que le bouton « Mode présentation ».
+   Pas de reflet animé ici : le champ est manipulé souvent, une animation permanente fatiguerait l'œil. */
+.dt-month {
+  position: relative; isolation: isolate; overflow: hidden;
+  flex: none; display: inline-flex; align-items: center; gap: 8px;
+  padding: 5px 12px 5px 5px; border-radius: 9999px; cursor: pointer;
+  color: #3F2F0C;
+  background: linear-gradient(135deg, #FFF8DF 0%, #F6E2A0 34%, #E3BC55 68%, #C99A2E 100%);
+  border: 1px solid #B8860B;
+  box-shadow:
+    0 10px 22px -12px rgba(124,90,0,.75),
+    0 2px 5px -2px rgba(124,90,0,.35),
+    inset 0 1px 0 rgba(255,255,255,.95),
+    inset 0 -2px 0 rgba(140,100,20,.25);
+  transition: transform .2s ease, box-shadow .2s ease, filter .2s ease;
+}
+.dt-month::after { /* éclat fixe en haut à droite, comme le bouton et les cartes */
+  content: ''; position: absolute; top: -10px; right: 10px; width: 40px; height: 22px; z-index: -1;
+  background: radial-gradient(closest-side, rgba(255,255,255,.9), rgba(255,255,255,0));
+  pointer-events: none;
+}
+.dt-month:hover { transform: translateY(-1px); filter: saturate(1.08); }
+.dt-month:focus-within { outline: 2px solid #00A0E3; outline-offset: 3px; }
+.dt-month__icon {
+  flex: none; width: 26px; height: 26px; border-radius: 9999px; display: grid; place-items: center;
+  background: #FFFDF6; color: #9C7A2B; border: 1.5px solid #D9B45A;
+  box-shadow: inset 0 0 0 2px rgba(255,248,224,.95), 0 3px 6px -3px rgba(74,58,22,.4);
+}
+.dt-month__icon svg { width: 14px; height: 14px; }
+.dt-month input {
+  background: transparent; border: 0; outline: none; padding: 0; color: #3F2F0C; cursor: pointer;
+  font-size: 10px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase;
+}
+.dt-month input::-webkit-calendar-picker-indicator { opacity: .5; cursor: pointer; }
+.dt-month input::-webkit-calendar-picker-indicator:hover { opacity: .85; }
+
+/* Plaque du métrage total de la période, centrée au-dessus des trois cadrans (alignée sur Imiter 2).
+   Même famille que les cartes dorées de la page : ivoire, liseré or, chiffre en gros. */
+.dt-total-plate {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  width: fit-content; max-width: 100%; margin: 0 auto 18px; padding: 10px 28px 12px;
+  border-radius: 18px; text-align: center;
+  background: linear-gradient(180deg, #FFFDF6 0%, #FFF8E4 100%);
+  border: 1px solid #E2C675;
+  box-shadow: 0 10px 24px -18px rgba(124,90,0,.55), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.dt-total-plate__label {
+  font-size: 9.5px; font-weight: 900; letter-spacing: .18em; text-transform: uppercase; color: #9C7A2B;
+}
+.dt-total-plate__value {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  font-size: 34px; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; color: #0E2A38;
+}
+.dt-total-plate__unit { font-size: 15px; font-weight: 700; color: #64748B; }
+.dt-total-plate__split { font-size: 10px; font-weight: 700; color: #7C6A3E; }
+/* Parts des secteurs dans le métrage total : un ruban segmenté, le pourcentage seul, aux couleurs des cadrans. */
+.dt-total-plate__bar {
+  display: flex; width: 100%; min-width: 240px; height: 18px; margin-top: 8px; gap: 2px;
+  border-radius: 9999px; overflow: hidden;
+}
+.dt-total-plate__seg {
+  display: grid; place-items: center; min-width: 0; flex-basis: 0;
+  font-size: 9.5px; font-weight: 900; letter-spacing: .04em; color: #FFFFFF;
+  text-shadow: 0 1px 2px rgba(0,0,0,.28);
+}
+.dt-total-plate__seg:first-child { border-radius: 9999px 0 0 9999px; }
+.dt-total-plate__seg:last-child { border-radius: 0 9999px 9999px 0; }
+.dt-total-plate__seg:only-child { border-radius: 9999px; }
+.dt-total-plate__split b { font-weight: 900; color: #3F2F0C; }
+.dt-total-plate__dot { margin: 0 7px; color: #D9B45A; }
+/* Métrage réalisé du secteur, en haut à droite de chaque cadran : lingot or, chiffre lisible de loin. */
+.dt-dial-metric {
+  flex: none; display: inline-flex; align-items: baseline; gap: 2px;
+  padding: 3px 11px; border-radius: 9999px; line-height: 1;
+  font-size: 18px; font-weight: 800; letter-spacing: -.02em; color: #0E2A38;
+  background: linear-gradient(180deg, #FFFDF6 0%, #FFF4D4 100%);
+  border: 1px solid #E2C675;
+  box-shadow: 0 6px 14px -10px rgba(124,90,0,.6), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.dt-dial-metric__u { font-size: 11px; font-weight: 700; color: #7C6A3E; }
+.dt-dial-metric__none { font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .06em; color: #94A3B8; }
+/* État du taux d'avancement sous le cadran : la couleur de l'aiguille, le mot en clair. */
+.dt-dial-state {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 9999px;
+  font-size: 9.5px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; border: 1px solid;
+}
+.dt-dial-state__dot { width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
+.dt-dial-state--ok { color: #1E8E5A; background: #ECFDF3; border-color: #A7E3C0; }
+.dt-dial-state--warn { color: #B45309; background: #FFF7E6; border-color: #F5D08A; }
+.dt-dial-state--bad { color: #B42318; background: #FEF1F0; border-color: #F5B5AE; }
+.dt-dial-state--none { color: #64748B; background: #F1F5F9; border-color: #E2E8F0; }
+/* Tableau des activités du secteur : chaque mètre a sa source, chaque moyenne son type et sa barre. */
+.dt-act { display: block; border: 1px solid #EFE6CC; border-radius: 14px; overflow: hidden; background: #FFFEFA; margin-bottom: 10px; }
+.dt-act__row {
+  display: grid; grid-template-columns: minmax(0,1fr) 30px 22px 50px 32px; align-items: center; column-gap: 5px;
+  padding: 6px 9px; border-top: 1px solid #F5EEDA;
+}
+.dt-act__row:first-child { border-top: 0; }
+.dt-act__row--head {
+  background: linear-gradient(180deg, #FFF9E8, #FFF4D6); padding-top: 5px; padding-bottom: 5px;
+  font-size: 8px; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; color: #9C7A2B;
+}
+.dt-act__row--head > span:not(:first-child) { text-align: right; }
+.dt-act__row--total {
+  background: #FBF6E8; border-top: 1px solid #E9D9A6;
+  font-size: 10px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; color: #3F2F0C;
+}
+.dt-act__label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dt-act__mark { flex: none; width: 4px; align-self: stretch; min-height: 24px; border-radius: 9999px; }
+.dt-act__type { display: block; font-size: 10.5px; font-weight: 800; color: #1F2937; line-height: 1.12; }
+.dt-act__bar { display: block; font-size: 9px; font-weight: 700; color: #94A3B8; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dt-act__num {
+  display: flex; flex-direction: column; align-items: flex-end; text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums;
+  font-size: 11px; font-weight: 800; color: #0E2A38; line-height: 1.15;
+}
+.dt-act__row--total .dt-act__num { font-size: 12px; text-transform: none; letter-spacing: 0; }
+.dt-act__num--mute { color: #B8BFC9; }
+.dt-act__num--bad { color: #B42318; }
+.dt-act__num--avg { color: #7C5A12; }
+.dt-act__plan { font-size: 8.5px; font-weight: 700; color: #A8A29E; }
+.dt-act__empty { display: block; padding: 10px; font-size: 10.5px; font-weight: 600; color: #94A3B8; text-align: center; }
+.dt-act-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+.dt-act-chips:empty { display: none; }
+.dt-chip {
+  display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 9px; border-radius: 9999px;
+  font-size: 10px; font-weight: 700; color: #6B5A2E; background: #FFF9EA; border: 1px solid #EFDDA8;
+}
+.dt-chip b { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 900; color: #3F2F0C; }
+/* Tableau des activités en grand (plaque de la page Chantiers) */
+.dt-act--wide { max-width: 760px; margin-top: 14px; }
+.dt-act--wide .dt-act__row { grid-template-columns: minmax(0,1.7fr) 64px 46px 92px 92px 86px; column-gap: 10px; padding: 8px 16px; }
+.dt-act--wide .dt-act__row--head { font-size: 9px; }
+.dt-act--wide .dt-act__type { font-size: 12px; }
+.dt-act--wide .dt-act__bar { font-size: 10px; }
+.dt-act--wide .dt-act__num { font-size: 12.5px; }
+/* Boutons de type au-dessus de la courbe : le choisi est un lingot or, les autres de l'ivoire bordé d'or. */
+.ch-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.ch-tab {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 9999px; cursor: pointer;
+  background: #FFFDF6; border: 1px solid #EBD9A4; color: #6B5A2E; transition: background .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.ch-tab:hover { background: #FFF6DC; transform: translateY(-1px); }
+.ch-tab:focus-visible { outline: 2px solid #b8860b; outline-offset: 2px; }
+.ch-tab__dot { width: 8px; height: 8px; border-radius: 9999px; flex: none; }
+.ch-tab__label { font-size: 11px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
+.ch-tab__m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 800; color: #9C7A2B; }
+.ch-tab--on {
+  color: #3F2F0C; border-color: #C99A2E;
+  background: linear-gradient(135deg, #F7E3A1 0%, #E8C25C 45%, #D4A437 100%);
+  box-shadow: 0 8px 18px -12px rgba(124,90,0,.8), inset 0 1px 0 rgba(255,255,255,.6);
+}
+.ch-tab--on .ch-tab__m { color: #3F2F0C; }
+
 .pres-stage {
   background:
     radial-gradient(1200px 520px at 100% 0%, rgba(255,226,150,.28), rgba(255,226,150,0) 60%),

@@ -274,7 +274,7 @@ export async function approveApprovalRequest(req: ApprovalRequest, actor: AuditA
       if (closuresSnap.exists() && isDateInClosedMonth(date, closuresSnap.data())) {
         throw new Error('Le mois de ce registre est clôturé : rouvrez d\'abord le mois, puis approuvez la demande.');
       }
-      const { payload, audit } = buildUnsealWrite({
+      const { payload, audit, auditRef: unsealAuditRef } = buildUnsealWrite({
         currentData: prodSnap.data(),
         date,
         siteId: String(prodSnap.get('siteId') || ''),
@@ -285,7 +285,8 @@ export async function approveApprovalRequest(req: ApprovalRequest, actor: AuditA
       });
       tx.set(prodRef, payload);
       tx.update(reqRef, { ...decisionBase, status: 'approved' });
-      tx.set(auditRef, audit);
+      // La trace du descellement : même identifiant que celui porté par le registre (exigé par les règles Firestore)
+      tx.set(unsealAuditRef, audit);
       return { outcome: 'executed' as const };
     }
 

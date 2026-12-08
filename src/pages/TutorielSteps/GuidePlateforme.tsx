@@ -149,7 +149,7 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
         steps={[
           <><B>Planification</B> : vous préparez la fiche du lendemain (qui travaille où, quel métrage, quels explosifs).</>,
           <><B>Registre Journalier</B> : le lendemain, le plan est déjà recopié. Vous corrigez ce qui est différent et vous tapez le métrage réellement fait.</>,
-          <><B>Scellement</B> : après la check-list du chef d'équipe, vous scellez le registre. Il devient la référence officielle de la journée.</>,
+          <><B>Scellement</B> : quand toutes les lignes sont justes, vous scellez le registre. Il devient la référence officielle de la journée.</>,
           <><B>Explications</B> : pour chaque volée ratée ou à rendement faible, vous indiquez la cause.</>,
           <><B>Chaque semaine</B> : vous préparez et validez la rotation des postes, et vous lisez vos messages.</>
         ]}
@@ -553,27 +553,24 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
   {
     id: 'scellement',
     group: 'Le Registre Journalier',
-    title: 'Graver, check-list et scellement',
+    title: 'Graver et sceller',
     icon: <ShieldCheck className="w-4 h-4" />,
     essential: true,
     render: () => (
       <Lesson
-        intro="Le scellement fige le registre. Avant de sceller, la plateforme ouvre la check-list du chef d'équipe : vous y reportez fidèlement ce que le chef a vérifié et certifié sur le terrain."
+        intro="Le scellement fige le registre. La plateforme vérifie d'abord que les lignes sont complètes et cohérentes, puis grave la journée."
         menu="Registre Journalier"
         steps={[
-          <>Quand toutes les lignes sont justes, cliquez sur <B>Graver au Registre SMI</B>. La check-list s'ouvre.</>,
-          <>Demandez au chef d'équipe, <B>critère par critère</B>, ce qu'il a constaté : alignement des trous, profondeur, bourrage, Tovex au fond, séquence d'amorçage.</>,
-          <>Renseignez les <B>5 critères</B> : Conforme ou Non conforme, exactement comme le chef l'a dit.</>,
-          <>Cliquez sur <B>Confirmer et Sceller la Feuille</B>. Le bouton reste grisé tant que les 5 critères ne sont pas renseignés.</>,
+          <>Quand toutes les lignes sont justes, cliquez sur <B>Graver au Registre SMI</B>.</>,
+          <>Si une ligne est incomplète (type d'avancement, Fait ou Non fait, rendement supérieur à la barre), la plateforme l'indique : corrigez-la, puis recommencez.</>,
           <>Le registre passe à l'état <B>Scellé & Gravé</B> : il n'est plus modifiable.</>
         ]}
         notes={[
-          "Vous ne cochez rien de votre propre initiative : le contrôle et la certification reviennent au chef d'équipe.",
           "Les matricules saisis doivent exister dans la base du personnel, sinon le scellement est refusé.",
           "Si un collègue scelle le même registre en même temps, rien n'est écrasé : rechargez la page."
         ]}
         problems={[
-          { msg: 'Scellement bloqué (Incohérence)', fix: 'Le chef a déclaré les 5 critères conformes, alors que le réalisé est inférieur à 80 % du plan. Revoyez la check-list avec lui : un tir conforme ne donne pas un résultat si faible.' },
+          { msg: 'Registre incomplet', fix: 'La plateforme liste les lignes à compléter (type d\'avancement, Fait ou Non fait, rendement supérieur à la barre). Corrigez-les avant de sceller.' },
           { msg: 'Matricule Inconnu', fix: 'Un matricule n\'existe pas dans la base du personnel. Corrigez-le avant de sceller.' },
           { msg: 'Mois Clôturé', fix: 'Aucune modification n\'est possible sur un mois clôturé.' }
         ]}
@@ -593,16 +590,16 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
           <>Ouvrez le registre scellé et cliquez sur <B>Desceller le Cahier</B>.</>,
           <>Écrivez le <B>motif</B> (5 caractères au minimum) et confirmez.</>,
           <>Corrigez la saisie, puis scellez de nouveau.</>,
-          <>Passé le délai de 48 h, le bouton devient <B>Demander le descellement à la Direction</B>. La demande part dans la cloche de la Direction, qui décide. Vous voyez la réponse dans votre propre cloche.</>
+          <>Passé le délai libre (48 h par défaut, réglable dans Administration), le bouton devient <B>Demander le descellement à la Direction</B>. La demande part dans la cloche de la Direction, qui décide. Vous voyez la réponse dans votre propre cloche.</>
         ]}
         notes={[
-          "Le délai de 48 h part du premier scellement et se compte avec l'heure du serveur.",
+          "Le délai libre (48 h par défaut, réglable dans Administration) part du premier scellement et se compte avec l'heure du serveur.",
           "La Direction peut desceller à tout moment.",
           "Un mois clôturé ne peut plus être descellé : plus aucune modification n'est possible.",
           "Chaque descellement est enregistré dans le journal d'audit, avec son motif."
         ]}
         problems={[
-          { msg: "Vous n'avez pas l'autorisation de desceller ce registre", fix: 'Le délai de 48 h est dépassé : faites la demande à la Direction.' },
+          { msg: "Vous n'avez pas l'autorisation de desceller ce registre", fix: 'Le délai libre est dépassé : faites la demande à la Direction.' },
           { msg: 'Ce mois est clôturé', fix: 'Aucun descellement n\'est autorisé. Voir la leçon sur les règles.' }
         ]}
       />
@@ -784,7 +781,7 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
         intro="Presque tous les blocages ont une cause simple. Avant d'appeler quelqu'un, repérez ici le message que vous voyez."
         problems={[
           { msg: 'Matricule Inconnu', fix: "Un matricule saisi n'existe pas dans la base du personnel. Corrigez-le ou choisissez l'employé dans la liste." },
-          { msg: 'Scellement bloqué (Incohérence)', fix: 'Les 5 critères sont conformes mais le réalisé est inférieur à 80 % du plan. Revoyez la check-list avec le chef d\'équipe.' },
+          { msg: 'Registre incomplet', fix: 'La plateforme liste les lignes à compléter avant le scellement. Corrigez-les puis recommencez.' },
           { msg: 'Registre déjà scellé', fix: 'Un collègue vient de le sceller. Rien n\'a été écrasé : rechargez la page avant de saisir.' },
           { msg: 'Aucune planification trouvée pour le …', fix: 'Enregistrez d\'abord la planification de ce jour.' },
           { msg: "Pont d'Échange Actif", fix: 'Choisissez la date de la planification, puis Force-Exporter.' },
@@ -867,34 +864,6 @@ export const PLATFORM_SECTIONS: GuideSection[] = [
 
 /** Leçons « métier » sans exercice, rédigées comme les leçons plateforme. */
 export const TRADE_PLAIN_SECTIONS: GuideSection[] = [
-  {
-    id: 'questions',
-    group: 'Comprendre le métier',
-    title: 'Les questions à poser au chef d\'équipe',
-    icon: <ShieldCheck className="w-4 h-4" />,
-    render: () => (
-      <Lesson
-        intro="Vous n'êtes pas au front de taille : c'est le chef d'équipe qui vérifie et certifie. Votre rôle est de lui poser les bonnes questions avant le scellement et de noter fidèlement sa réponse."
-        extra={
-          <MiniTable
-            head={['Critère de la check-list', 'La question à poser']}
-            rows={[
-              ['1. Alignement et parallélisme des trous', 'Les trous étaient-ils droits et parallèles ?'],
-              ['2. Profondeur des trous', 'La profondeur était-elle uniforme pour la barre utilisée (1,8 m ou 2,4 m) ?'],
-              ['3. Bourrage', 'Le bourrage faisait-il au moins 76 cm sur tous les trous chargés ?'],
-              ['4. Tovex au fond', 'La cartouche de Tovex était-elle bien au fond de chaque trou chargé ?'],
-              ['5. Séquence d\'amorçage', 'La séquence de micro-retards était-elle conforme au plan ?']
-            ]}
-          />
-        }
-        notes={[
-          "Notez « Non conforme » dès que le chef le dit, même si cela explique un mauvais résultat : c'est utile à la Direction.",
-          "Si tout est déclaré conforme alors que le réalisé est inférieur à 80 % du plan, la plateforme bloque le scellement : posez de nouveau la question au chef.",
-          "Vous ne jugez pas le travail vous-même : vous reportez ce que le chef certifie."
-        ]}
-      />
-    )
-  },
   {
     id: 'securite',
     group: 'Comprendre le métier',

@@ -95,7 +95,25 @@ const topEntries = (rec: Record<string, number>) => Object.entries(rec).sort((a,
 type Scope = { kind: 'page' } | { kind: 'all' } | { kind: 'month'; key: string };
 
 interface Tile { label: string; value: string; note?: string; tone?: keyof typeof TONE_TEXT; noteBad?: boolean; node?: React.ReactNode }
-interface RoleBlock { role: RhRole; title: string; tiles: Tile[]; chips?: Array<[string, number]>; chipsLabel?: string; bench: string[] }
+/** Comparaison visuelle à l'ensemble du rôle (mêmes chiffres que la ligne « Ensemble des … »). */
+interface Compare { label: string; me: number; team: number; unit: string; decimals: number }
+interface RoleBlock {
+  role: RhRole; title: string; tiles: Tile[]; chips?: Array<[string, number]>; chipsLabel?: string; bench: string[];
+  /** Indices des tuiles reprises dans la bande de synthèse (chiffres lus en premier). */
+  headline?: number[];
+  rank?: { rank: number; total: number; key: string };
+  compare?: Compare[];
+}
+/** Chiffres clés de chaque rôle pour la bande de synthèse (indices dans `tiles`). */
+const HEADLINE: Partial<Record<RhRole, number[]>> = {
+  mineur: [2, 3, 1], aide: [2, 3], boulonnage: [1, 3], conducteur: [1, 3], extraction: [1, 3], maintenance: [1], chef: [1, 3], boutefeu: [0, 1],
+};
+const finish = (b: RoleBlock, rk: { rank: number; total: number } | null, compare: Compare[]): RoleBlock => ({
+  ...b,
+  headline: (HEADLINE[b.role] || []).filter(i => i < b.tiles.length),
+  rank: rk && ROLE_RANK_KEY[b.role] && rk.total > 1 ? { ...rk, key: ROLE_RANK_KEY[b.role] as string } : undefined,
+  compare: compare.filter(c => isFinite(c.me) && isFinite(c.team) && (c.me > 0 || c.team > 0)),
+});
 
 /** Tuiles et repères d'un rôle (les mêmes chiffres servent à l'écran et à la fiche PDF). */
 function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPersonStats>, cert: boolean): RoleBlock {
@@ -104,6 +122,8 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
   const rankLine = rk && ROLE_RANK_KEY[role] && rk.total > 1 ? `Rang : ${ordinal(rk.rank)} sur ${rk.total} (${ROLE_RANK_KEY[role]})` : '';
   const bench: string[] = [];
   const tiles: Tile[] = [];
+  const cmp: Compare[] = [];
+  const done = (b: RoleBlock) => finish(b, rk, cmp);
   switch (role) {
     case 'mineur': {
       const mi = s.mineur;
@@ -126,6 +146,10 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         const yt = formatYieldByBarText({ meterage18: cert ? t.m18Cert : t.m18, rounds18: t.r18, meterage24: cert ? t.m24Cert : t.m24, rounds24: t.r24, byBar: cert ? t.byBarCert : t.byBar }, { withCount: false });
         const tm = cert ? t.minerMetersCert : t.minerMeters, ta = cert ? t.minerAnfoCert : t.minerAnfo;
         bench.push(`Ensemble des ${t.count} mineurs : ${yt}${tm > 0 ? ` · ${toFixedFr(ta / tm, 2)} kg/m ANFO` : ''}`);
+        const tm18 = cert ? t.m18Cert : t.m18, tm24 = cert ? t.m24Cert : t.m24;
+        if (mi.r18 > 0 && t.r18 > 0) cmp.push({ label: 'Rendement 1,8 m', me: m18 / mi.r18, team: tm18 / t.r18, unit: 'm/volée', decimals: 2 });
+        if (mi.r24 > 0 && t.r24 > 0) cmp.push({ label: 'Rendement 2,4 m', me: m24 / mi.r24, team: tm24 / t.r24, unit: 'm/volée', decimals: 2 });
+        if (met > 0 && tm > 0) cmp.push({ label: 'ANFO au mètre', me: anfo / met, team: ta / tm, unit: 'kg/m', decimals: 2 });
       }
       break;
     }
@@ -142,7 +166,10 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: cert ? 'Tovex certifié' : 'Tovex', value: `${fmtNum(cert ? a.tovexCert : a.tovex, 2)} kg`, note: amet > 0 ? `${toFixedFr((cert ? a.tovexCert : a.tovex) / amet, 2)} kg/m` : undefined },
         { label: cert ? 'Amorces certifiées' : 'Amorces', value: fmtNum(cert ? a.amorcesCert : a.amorces, 0), note: a.rounds + a.vr > 0 ? `${toFixedFr((cert ? a.amorcesCert : a.amorces) / (a.rounds + a.vr), 1)} par volée${a.vr > 0 ? ' (ratées comprises)' : ''}` : undefined },
       );
-      if (t.count > 1 && t.postes > 0) bench.push(`Ensemble des ${t.count} aides : ${toFixedFr((cert ? t.aideMetersCert : t.aideMeters) / t.postes, 1)} m par poste`);
+      if (t.count > 1 && t.postes > 0) {
+        bench.push(`Ensemble des ${t.count} aides : ${toFixedFr((cert ? t.aideMetersCert : t.aideMeters) / t.postes, 1)} m par poste`);
+        if (a.postes > 0) cmp.push({ label: 'Mètres par poste', me: amet / a.postes, team: (cert ? t.aideMetersCert : t.aideMeters) / t.postes, unit: 'm', decimals: 1 });
+      }
       break;
     }
     case 'boulonnage': {
@@ -160,7 +187,13 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
       if (ax.postes > 0) tiles.push({ label: 'Postes aux autres travaux annexes', value: fmtNum(ax.postes, 0) });
       if (ax.sondageMeters > 0) tiles.push({ label: 'Mètres de sondage T28', value: `${fmtNum(ax.sondageMeters, 1)} m`, note: 'à part du métrage de minage' });
       if (ax.anchorHoles > 0) tiles.push({ label: "Trous d'ancrage", value: fmtNum(ax.anchorHoles, 0) });
-      if (t.count > 1) { const tr = pctOf(t.bolts, t.plannedBolts); if (tr !== null) bench.push(`Ensemble des ${t.count} agents au boulonnage : ${pctTxt(tr)} des boulons prévus`); }
+      if (t.count > 1) {
+        const tr = pctOf(t.bolts, t.plannedBolts);
+        if (tr !== null) {
+          bench.push(`Ensemble des ${t.count} agents au boulonnage : ${pctTxt(tr)} des boulons prévus`);
+          if (r !== null) cmp.push({ label: 'Boulons prévus réalisés', me: r, team: tr, unit: '%', decimals: 0 });
+        }
+      }
       break;
     }
     case 'conducteur': {
@@ -171,9 +204,12 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: 'Godets chargés', value: fmtNum(c.godets, 0) },
         { label: 'Volume par poste', value: c.postes > 0 ? `${toFixedFr(c.volume / c.postes, 1)} m³` : '—' },
       );
-      if (t.count > 1 && t.postes > 0) bench.push(`Ensemble des ${t.count} conducteurs : ${toFixedFr(t.volume / t.postes, 1)} m³ par poste`);
+      if (t.count > 1 && t.postes > 0) {
+        bench.push(`Ensemble des ${t.count} conducteurs : ${toFixedFr(t.volume / t.postes, 1)} m³ par poste`);
+        if (c.postes > 0) cmp.push({ label: 'Volume par poste', me: c.volume / c.postes, team: t.volume / t.postes, unit: 'm³', decimals: 1 });
+      }
       const eng = topEntries(c.engines);
-      if (eng.length) return { role, title: RH_ROLE_LABELS[role], tiles, bench: rankLine ? [...bench, rankLine] : bench, chips: eng, chipsLabel: 'Engins conduits (lignes de déblayage)' };
+      if (eng.length) return done({ role, title: RH_ROLE_LABELS[role], tiles, bench: rankLine ? [...bench, rankLine] : bench, chips: eng, chipsLabel: 'Engins conduits (lignes de déblayage)' });
       break;
     }
     case 'extraction': {
@@ -185,7 +221,13 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: 'Objectif', value: e.target > 0 ? fmtNum(e.target, 0) : '—' },
         { label: "Taux de l'objectif", value: pctTxt(r), tone: toneOf(r) },
       );
-      if (t.count > 1) { const tr = pctOf(t.wagons, t.target); if (tr !== null) bench.push(`Ensemble des postes d'extraction : ${pctTxt(tr)} de l'objectif`); }
+      if (t.count > 1) {
+        const tr = pctOf(t.wagons, t.target);
+        if (tr !== null) {
+          bench.push(`Ensemble des postes d'extraction : ${pctTxt(tr)} de l'objectif`);
+          if (r !== null) cmp.push({ label: "Taux de l'objectif", me: r, team: tr, unit: '%', decimals: 0 });
+        }
+      }
       break;
     }
     case 'maintenance': {
@@ -196,7 +238,7 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: 'Heures par poste', value: m.postes > 0 ? `${toFixedFr(m.hours / m.postes, 1)} h` : '—' },
       );
       const eng = topEntries(m.engines);
-      if (eng.length) return { role, title: RH_ROLE_LABELS[role], tiles, bench, chips: eng, chipsLabel: 'Engins suivis (interventions)' };
+      if (eng.length) return done({ role, title: RH_ROLE_LABELS[role], tiles, bench, chips: eng, chipsLabel: 'Engins suivis (interventions)' });
       break;
     }
     case 'chef': {
@@ -210,12 +252,18 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: 'Réalisation du prévu', value: pctTxt(r), tone: toneOf(r) },
         { label: 'Volume déblayé', value: `${fmtNum(c.volume, 1)} m³` },
       );
-      if (t.count > 1) { const tr = pctOf(cert ? t.chefMetersCert : t.chefMeters, t.chefPlanned); if (tr !== null) bench.push(`Ensemble des ${t.count} chefs : ${pctTxt(tr)} du forage prévu`); }
+      if (t.count > 1) {
+        const tr = pctOf(cert ? t.chefMetersCert : t.chefMeters, t.chefPlanned);
+        if (tr !== null) {
+          bench.push(`Ensemble des ${t.count} chefs : ${pctTxt(tr)} du forage prévu`);
+          if (r !== null) cmp.push({ label: 'Forage prévu réalisé', me: r, team: tr, unit: '%', decimals: 0 });
+        }
+      }
       // Rendement secteur par secteur : « Rendement sur Imiter Est : X m », exactement ce que Yahya veut pour la prime.
       const secByMeters = Object.entries(c.bySector)
         .sort((a2, b2) => (cert ? b2[1].metersCert - a2[1].metersCert : b2[1].meters - a2[1].meters))
         .map(([sec, v]) => [`${sec} : ${fmtNum(cert ? v.metersCert : v.meters, 1)} m${v.planned > 0 ? ` / ${fmtNum(v.planned, 1)} m prévus` : ''}`, v.postes] as [string, number]);
-      return { role, title: RH_ROLE_LABELS[role], tiles, bench: rankLine ? [...bench, rankLine] : bench, chips: secByMeters, chipsLabel: cert ? 'Rendement certifié par secteur' : 'Rendement par secteur' };
+      return done({ role, title: RH_ROLE_LABELS[role], tiles, bench: rankLine ? [...bench, rankLine] : bench, chips: secByMeters, chipsLabel: cert ? 'Rendement certifié par secteur' : 'Rendement par secteur' });
     }
     case 'boutefeu': {
       const b = s.boutefeu;
@@ -224,11 +272,11 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: "Postes d'alimentation", value: fmtNum(b.postes, 0) },
         { label: 'Secteurs alimentés', value: fmtNum(nbSect, 0), note: 'détail jour par jour dans le journal' },
       );
-      return { role, title: RH_ROLE_LABELS[role], tiles, bench, chips: topEntries(b.sectors), chipsLabel: 'Secteurs alimentés (postes)' };
+      return done({ role, title: RH_ROLE_LABELS[role], tiles, bench, chips: topEntries(b.sectors), chipsLabel: 'Secteurs alimentés (postes)' });
     }
   }
   if (rankLine) bench.push(rankLine);
-  return { role, title: RH_ROLE_LABELS[role], tiles, bench };
+  return done({ role, title: RH_ROLE_LABELS[role], tiles, bench });
 }
 
 /** Constats chiffrés, sans appréciation inventée : seuls les seuils validés servent de critère. */
@@ -326,25 +374,52 @@ function monthColumns(role: RhRole | undefined, cert = false): { headers: string
   }
 }
 
-const Sparkline: React.FC<{ values: Array<number | null>; label: string }> = ({ values, label }) => {
-  const pts = values.map((v, i) => ({ v, i })).filter(p => p.v !== null) as Array<{ v: number; i: number }>;
-  if (pts.length < 2) return null;
-  const W = 220, H = 44, pad = 4;
-  const min = Math.min(...pts.map(p => p.v)), max = Math.max(...pts.map(p => p.v));
-  const x = (i: number) => pad + (i / Math.max(1, values.length - 1)) * (W - pad * 2);
-  const y = (v: number) => (max === min ? H / 2 : H - pad - ((v - min) / (max - min)) * (H - pad * 2));
-  const d = pts.map((p, k) => `${k ? 'L' : 'M'}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
-  const last = pts[pts.length - 1];
+/** Évolution mensuelle : une valeur par mois actif, mois écrits sous chaque point, valeur au-dessus. */
+const MonthTrend: React.FC<{ points: Array<{ label: string; value: number | null; text: string }>; label: string }> = ({ points, label }) => {
+  const known = points.map((p, i) => ({ ...p, i })).filter(p => p.value !== null) as Array<{ label: string; value: number; text: string; i: number }>;
+  if (known.length < 2) return null;
+  const W = Math.max(320, points.length * 78), H = 96, padX = 28, top = 18, bottom = 22;
+  const min = Math.min(...known.map(p => p.value)), max = Math.max(...known.map(p => p.value));
+  const x = (i: number) => padX + (i / Math.max(1, points.length - 1)) * (W - padX * 2);
+  const y = (v: number) => (max === min ? (top + H - bottom) / 2 : H - bottom - ((v - min) / (max - min)) * (H - bottom - top));
+  const d = known.map((p, k) => `${k ? 'L' : 'M'}${x(p.i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
   return (
-    <div className="flex items-center gap-3">
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-label={`Évolution : ${label}`} role="img">
+    <div className="bg-white border border-[#EBDDB2] rounded-xl px-3 pt-2 pb-1 overflow-x-auto">
+      <span className="text-[9.5px] font-bold text-[#9C8552]">{label}</span>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Évolution : ${label}`} className="block">
+        <path d={`${d} L${x(known[known.length - 1].i).toFixed(1)},${H - bottom} L${x(known[0].i).toFixed(1)},${H - bottom} Z`} fill="#F6E7B8" opacity={0.45} />
         <path d={d} fill="none" stroke="#b8860b" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-        <circle cx={x(last.i)} cy={y(last.v)} r={3.2} fill="#b8860b" />
+        {known.map(p => (
+          <g key={p.i}>
+            <circle cx={x(p.i)} cy={y(p.value)} r={3.2} fill="#fff" stroke="#b8860b" strokeWidth={1.8} />
+            <text x={x(p.i)} y={y(p.value) - 7} textAnchor="middle" fontSize={9.5} fontWeight={800} fill="#4A3A16" fontFamily="ui-monospace, monospace">{p.text}</text>
+          </g>
+        ))}
+        {points.map((p, i) => <text key={i} x={x(i)} y={H - 6} textAnchor="middle" fontSize={9} fontWeight={700} fill="#9C8552">{p.label}</text>)}
       </svg>
-      <span className="text-[10px] font-bold text-[#7C6A3E]">{label}, du plus ancien au plus récent</span>
     </div>
   );
 };
+
+/** Valeur de la personne face à l'ensemble du rôle : barre or = elle, trait foncé = ensemble. */
+const CompareBar: React.FC<{ c: Compare }> = ({ c }) => {
+  const scale = Math.max(c.me, c.team) * 1.15 || 1;
+  const f = (v: number) => `${toFixedFr(v, c.decimals)}${c.unit === '%' ? ' %' : ` ${c.unit}`}`;
+  return (
+    <div className="grid grid-cols-[9.5rem_1fr_auto] items-center gap-3 text-[10.5px]">
+      <span className="font-bold text-[#7C6A3E]">{c.label}</span>
+      <div className="relative h-2 rounded-full bg-[#F3EBD3]">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#b8860b] to-[#e0b83a]" style={{ width: `${(c.me / scale) * 100}%` }} />
+        <div className="absolute -top-1 -bottom-1 w-0.5 rounded bg-[#3A3226]" style={{ left: `${(c.team / scale) * 100}%` }} title={`Ensemble : ${f(c.team)}`} />
+      </div>
+      <span className="font-mono whitespace-nowrap"><strong className="text-slate-900">{f(c.me)}</strong><span className="text-slate-500"> · ensemble {f(c.team)}</span></span>
+    </div>
+  );
+};
+
+const GRID_COLS: Record<number, string> = { 1: 'md:grid-cols-1', 2: 'md:grid-cols-2', 3: 'md:grid-cols-3', 4: 'md:grid-cols-4', 5: 'md:grid-cols-5', 6: 'md:grid-cols-6', 7: 'md:grid-cols-4', 8: 'md:grid-cols-4' };
+/** Lundi de la semaine d'une date AAAA-MM-JJ (groupes du journal). */
+const mondayOf = (iso: string) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
 
 export const RHDossiersPremium: React.FC<RHDossiersPremiumProps> = ({
   employees = [],
@@ -373,6 +448,7 @@ export const RHDossiersPremium: React.FC<RHDossiersPremiumProps> = ({
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [scope, setScope] = useState<Scope>({ kind: 'page' });
   const [journalShown, setJournalShown] = useState(12);
+  const [failedOnly, setFailedOnly] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [xlsxBusy, setXlsxBusy] = useState(false);
   // Classeur Excel RH mensuel (toutes catégories) : mêmes chiffres que l'écran (team = computeRh).
@@ -631,7 +707,39 @@ export const RHDossiersPremium: React.FC<RHDossiersPremiumProps> = ({
     }
   };
 
-  const tileCls = 'bg-white border border-[#EBDDB2] rounded-xl p-3.5 shadow-2xs';
+  // Bande de synthèse : jours et postes, puis les chiffres clés et le rang du rôle principal (le plus de postes)
+  const primary = me && blocks.length ? [...blocks].sort((a, b) => me[b.role].postes - me[a.role].postes)[0] : undefined;
+  const absTile = tracked && presence.absences > 0 ? presenceTiles.find(t => t.label === 'Absences du réalisé') : undefined;
+  const bandCells: Tile[] = me ? [
+    ...presenceTiles.slice(0, 2),
+    ...(primary ? (primary.headline || []).map(i => ({ ...primary.tiles[i], label: primary.tiles[i].label })) : []),
+    ...(primary?.rank ? [{ label: `Rang · ${RH_ROLE_LABELS[primary.role]}`, value: `${ordinal(primary.rank.rank)} / ${primary.rank.total}`, note: primary.rank.key }] : []),
+    ...(absTile ? [absTile] : []),
+  ].slice(0, 6) : [];
+  // Journal : filtre « ratées seulement », puis groupes par semaine (compteurs sur la liste filtrée entière)
+  const journalFailed = journal.filter(j => j.lines.some(l => l.tone === 'vr')).length;
+  const journalList = failedOnly ? journal.filter(j => j.lines.some(l => l.tone === 'vr')) : journal;
+  const journalWeeks = (() => {
+    const counts = new Map<string, { postes: number; failed: number }>();
+    journalList.forEach(j => { const k = mondayOf(j.date); const c = counts.get(k) || { postes: 0, failed: 0 }; c.postes += 1; c.failed += j.lines.filter(l => l.tone === 'vr').length; counts.set(k, c); });
+    const out: Array<{ monday: string; postes: number; failed: number; entries: RhJournalEntry[] }> = [];
+    journalList.slice(0, journalShown).forEach(j => {
+      const k = mondayOf(j.date);
+      let w = out[out.length - 1];
+      if (!w || w.monday !== k) { w = { monday: k, ...(counts.get(k) || { postes: 0, failed: 0 }), entries: [] }; out.push(w); }
+      w.entries.push(j);
+    });
+    return out;
+  })();
+  const navItems = [
+    { id: 'rh-synthese', label: 'Synthèse' },
+    ...(tracked && presenceTiles.length > 2 ? [{ id: 'rh-presence', label: 'Présence' }] : []),
+    ...blocks.map(b => ({ id: `rh-role-${b.role}`, label: RH_ROLE_LABELS[b.role] })),
+    ...(tracked && presence.gaps.length > 0 ? [{ id: 'rh-absences', label: 'Absences' }] : []),
+    ...(journal.length > 0 ? [{ id: 'rh-journal', label: 'Journal' }] : []),
+    ...(monthRows.length > 0 ? [{ id: 'rh-mois', label: 'Mois par mois' }] : []),
+  ];
+
   const h5Cls = 'text-[10px] font-black text-[#9C7A2B] uppercase tracking-wider';
 
   const scopeBtn = (active: boolean) => `text-[10px] font-black uppercase tracking-wider py-1.5 px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap ${active ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm' : 'text-[#7C6A3E] hover:text-[#4A3A16]'}`;
@@ -694,82 +802,160 @@ export const RHDossiersPremium: React.FC<RHDossiersPremiumProps> = ({
         {/* Passeport */}
         <div className="xl:col-span-2 space-y-6">
           {selectedEmployee ? (
-            <div className="bg-gradient-to-br from-[#FFFDF6] via-white to-[#FFF8E1] border border-[#E2C675] text-slate-800 rounded-3xl p-6 relative overflow-hidden shadow-sm space-y-6">
+            <div className="bg-gradient-to-br from-[#FFFDF6] via-white to-[#FFF8E1] border border-[#E2C675] text-slate-800 rounded-3xl p-6 relative overflow-clip shadow-sm space-y-6">
               <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#b8860b] via-[#e0b83a] to-[#b8860b]" />
               <div className="absolute top-0 right-0 p-8 opacity-[0.06] text-[#b8860b] pointer-events-none"><HardHat className="w-48 h-48" /></div>
 
-              {/* En-tête */}
-              <div className="relative flex flex-col lg:flex-row justify-between lg:items-start gap-4 border-b border-[#EBDDB2] pb-5">
-                <div className="flex items-center gap-3.5">
-                  <span className="p-3.5 bg-[#FFF3D0] text-[#9C7A2B] rounded-2xl border border-[#E2C675]"><User className="w-7 h-7" /></span>
+              {/* En-tête : identité à gauche, période et exports à droite */}
+              <div id="rh-synthese" className="relative scroll-mt-16 flex flex-col lg:flex-row justify-between lg:items-start gap-4">
+                <div className="flex items-center gap-4">
+                  <span className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#FFF3D0] to-[#F6E2A6] border border-[#E2C675] flex items-center justify-center text-[#9C7A2B] text-lg font-black shadow-2xs" aria-hidden="true">
+                    {selectedEmployee.displayName.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('')}
+                  </span>
                   <div>
                     <span className="text-[9px] text-[#9C7A2B] font-black tracking-widest uppercase block">Dossier RH · Passeport de rendement</span>
-                    <h3 className="text-base font-black uppercase text-slate-900">{selectedEmployee.displayName}</h3>
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[9.5px] text-slate-500 font-bold mt-1.5 uppercase">
-                      <span>Fonction : <span className="text-slate-800">{selectedEmployee.displayRole}</span></span>
-                      <span>Matricule : <span className="text-[#9C7A2B] font-mono">{selectedEmployee.matricule}</span></span>
-                      {roles.length > 0 && <span>Rôles tenus : <span className="text-slate-800 normal-case">{roles.map(r => RH_ROLE_LABELS[r]).join(', ')}</span></span>}
+                    <h3 className="text-lg font-black uppercase text-slate-900 leading-tight">{selectedEmployee.displayName}</h3>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-1.5 text-[10.5px] font-bold text-slate-500">
+                      <span className="text-slate-800">{selectedEmployee.displayRole}</span>
+                      <span className="text-[#D9C690]">|</span>
+                      <span>Matricule <span className="text-[#9C7A2B] font-mono">{selectedEmployee.matricule}</span></span>
+                      {roles.map(r => (
+                        <span key={r} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF8E1] border border-[#E9D49A] text-[#7C6A3E] text-[9.5px] font-black">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#C9962E]" />{RH_ROLE_LABELS[r]}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 </div>
                 <div className="flex flex-col items-stretch lg:items-end gap-2">
-                  <div className="inline-flex p-1 rounded-xl bg-[#F6F1E3] border border-[#E8DDBE]" role="group" aria-label="Période du dossier">
-                    <button type="button" aria-pressed={scope.kind === 'page'} onClick={() => setScope({ kind: 'page' })} className={scopeBtn(scope.kind === 'page')}>{periodLabel}</button>
-                    <button type="button" aria-pressed={scope.kind === 'all'} onClick={() => setScope({ kind: 'all' })} className={scopeBtn(scope.kind === 'all')}>Tout l'historique</button>
+                  <div className="flex flex-wrap gap-2 lg:justify-end">
+                    <div className="inline-flex p-1 rounded-xl bg-[#F6F1E3] border border-[#E8DDBE]" role="group" aria-label="Période du dossier">
+                      <button type="button" aria-pressed={scope.kind === 'page'} onClick={() => setScope({ kind: 'page' })} className={scopeBtn(scope.kind === 'page')}>{periodLabel}</button>
+                      <button type="button" aria-pressed={scope.kind === 'all'} onClick={() => setScope({ kind: 'all' })} className={scopeBtn(scope.kind === 'all')}>Tout l'historique</button>
+                    </div>
+                    {hasAnyCert && (
+                      <div className="inline-flex p-1 rounded-xl bg-[#F6F1E3] border border-[#E8DDBE]" role="group" aria-label="Base des scores">
+                        <button type="button" aria-pressed={!certified} onClick={() => setCertified(false)} className={scopeBtn(!certified)}>Déclaré</button>
+                        <button type="button" aria-pressed={certified} onClick={() => setCertified(true)} className={scopeBtn(certified)}>Certifié</button>
+                      </div>
+                    )}
                   </div>
-                  {hasAnyCert && (
-                    <div className="inline-flex p-1 rounded-xl bg-[#F6F1E3] border border-[#E8DDBE]" role="group" aria-label="Base des scores">
-                      <button type="button" aria-pressed={!certified} onClick={() => setCertified(false)} className={scopeBtn(!certified)}>Déclaré</button>
-                      <button type="button" aria-pressed={certified} onClick={() => setCertified(true)} className={scopeBtn(certified)}>Certifié</button>
-                    </div>
-                  )}
-                  {scope.kind === 'month' && (
-                    <button type="button" onClick={() => setScope({ kind: 'page' })} className="inline-flex items-center gap-1.5 self-end text-[10px] font-black uppercase tracking-wider px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm cursor-pointer">
-                      <CalendarRange className="w-3.5 h-3.5" /> {monthLabel(scope.key)} <X className="w-3.5 h-3.5" />
+                  <div className="flex flex-wrap gap-2 lg:justify-end">
+                    {scope.kind === 'month' && (
+                      <button type="button" onClick={() => setScope({ kind: 'page' })} className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm cursor-pointer">
+                        <CalendarRange className="w-3.5 h-3.5" /> {monthLabel(scope.key)} <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button type="button" onClick={exportRhExcel} disabled={xlsxBusy} className="inline-flex items-center justify-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#1B7A3D] to-[#2E9D55] text-white shadow-sm hover:brightness-110 cursor-pointer disabled:opacity-60" title="Rapport Excel de tout l'effectif, toutes catégories">
+                      <FileSpreadsheet className="w-3.5 h-3.5" /> {xlsxBusy ? 'Génération…' : 'Rapport Excel'}
                     </button>
-                  )}
-                  <button type="button" onClick={exportRhExcel} disabled={xlsxBusy} className="inline-flex items-center justify-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-3 py-2 rounded-xl bg-gradient-to-r from-[#1B7A3D] to-[#2E9D55] text-white shadow-sm hover:brightness-110 cursor-pointer disabled:opacity-60" title="Rapport Excel de tout l'effectif, toutes catégories">
-                    <FileSpreadsheet className="w-3.5 h-3.5" /> {xlsxBusy ? 'Génération…' : 'Rapport Excel'}
-                  </button>
-                  <button type="button" onClick={openPrint} disabled={printing} className="inline-flex items-center justify-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-3 py-2 rounded-xl bg-white border border-[#E2C675] text-[#7C6A3E] hover:bg-[#FFF8E1] cursor-pointer disabled:opacity-60">
-                    <Printer className="w-3.5 h-3.5" /> {printing ? 'Préparation…' : 'Fiche PDF'}
-                  </button>
+                    <button type="button" onClick={openPrint} disabled={printing} className="inline-flex items-center justify-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-3 py-1.5 rounded-lg bg-white border border-[#E2C675] text-[#7C6A3E] hover:bg-[#FFF8E1] cursor-pointer disabled:opacity-60">
+                      <Printer className="w-3.5 h-3.5" /> {printing ? 'Préparation…' : 'Fiche PDF'}
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {/* Présence et planning */}
-              <div className="relative space-y-3">
-                <h5 className={h5Cls}>Présence et planning <span className="normal-case font-bold text-slate-500">· {scopeLabel}</span></h5>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                  {presenceTiles.map(t => (
-                    <div key={t.label} className={tileCls}>
-                      <span className="text-[8.5px] text-slate-500 uppercase font-bold block mb-1">{t.label}</span>
-                      <span className={`text-base font-mono font-black ${TONE_TEXT[t.tone || 'none']}`}>{t.value}</span>
-                      {t.note && <span className="block text-[9px] font-bold text-slate-500 mt-1 leading-snug">{t.note}</span>}
+              {/* Bande de synthèse : les chiffres lus en premier, sur une ligne */}
+              {bandCells.length > 0 ? (
+                <div className="relative rounded-2xl border border-[#E2C675] bg-white/80 shadow-2xs">
+                  <div className="absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-[#e0b83a] to-transparent" />
+                  <div className={`grid grid-cols-2 ${GRID_COLS[Math.min(bandCells.length, 6)]} divide-x divide-[#F1E6C6]`}>
+                    {bandCells.map(t => (
+                      <div key={t.label} className="px-4 py-3.5 min-w-0">
+                        <span className="text-[8.5px] text-[#9C8552] uppercase font-black tracking-wider block mb-1">{t.label}</span>
+                        {t.node ? t.node : <span className={`text-[21px] leading-none font-mono font-black whitespace-nowrap ${TONE_TEXT[t.tone || 'none']}`}>{t.value}</span>}
+                        {t.note && <span className={`block text-[9.5px] font-bold mt-1.5 leading-snug ${t.noteBad ? 'text-rose-700' : 'text-slate-500'}`}>{t.note}</span>}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="px-4 py-1.5 border-t border-[#F1E6C6] text-[9.5px] font-bold text-[#9C8552]">{scopeLabel}{certified ? ' · scores certifiés' : ''}</div>
+                </div>
+              ) : (
+                <p className="text-[11px] font-semibold text-slate-500">Aucun poste travaillé sur cette période.</p>
+              )}
+
+              {/* Constats : la conclusion avant le détail ; une colonne vide tient en une ligne */}
+              {(insights.strengths.length + insights.weaknesses.length + insights.notes.length) > 0 && (() => {
+                const all = [['Points forts', insights.strengths, 'text-emerald-700', 'bg-emerald-500'], ["Pistes d'amélioration", insights.weaknesses, 'text-amber-700', 'bg-amber-500'], ['À noter', insights.notes, 'text-slate-500', 'bg-slate-400']] as const;
+                const full = all.filter(c => c[1].length > 0);
+                const empty = all.filter(c => c[1].length === 0);
+                return (
+                  <div className="relative space-y-2">
+                    <div className={`grid grid-cols-1 ${full.length >= 3 ? 'md:grid-cols-3' : full.length === 2 ? 'md:grid-cols-2' : ''} gap-3 text-[11px]`}>
+                      {full.map(([title, items, cls, dot]) => (
+                        <div key={title} className="bg-white border border-[#EBDDB2] px-4 py-3 rounded-xl">
+                          <span className={`text-[8.5px] font-black uppercase tracking-wider flex items-center gap-1.5 mb-1.5 ${cls}`}><span className={`w-1.5 h-1.5 rounded-full ${dot}`} />{title}</span>
+                          <ul className="space-y-1 text-slate-700 font-medium leading-snug">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-                {!me && <p className="text-[11px] font-semibold text-slate-500">Aucun poste travaillé sur cette période.</p>}
-              </div>
+                    {empty.length > 0 && (
+                      <p className="text-[10px] font-bold text-slate-400 px-1">{empty.map(c => c[0]).join(' · ')} : rien à signaler.</p>
+                    )}
+                  </div>
+                );
+              })()}
 
-              {/* Un bloc par rôle tenu */}
+              {/* Mini-menu collant : sauter d'une partie à l'autre */}
+              {navItems.length > 2 && (
+                <nav className="sticky top-0 z-20 -mx-2 px-2 py-2 bg-[#FFFDF6]/95 backdrop-blur border-y border-[#F1E6C6] flex flex-wrap gap-1.5" aria-label="Parties du dossier">
+                  {navItems.map(n => (
+                    <button key={n.id} type="button" onClick={() => document.getElementById(n.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })} className="text-[9.5px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg text-[#7C6A3E] hover:bg-[#FFF3D0] cursor-pointer">
+                      {n.label}
+                    </button>
+                  ))}
+                </nav>
+              )}
+
+              {/* Présence et planning (détail) */}
+              {tracked && presenceTiles.length > 2 && (
+                <div id="rh-presence" className="relative scroll-mt-16 space-y-2">
+                  <h5 className={h5Cls}>Présence et planning</h5>
+                  <div className={`grid grid-cols-2 ${GRID_COLS[presenceTiles.length - 2]} gap-px bg-[#EBDDB2] border border-[#EBDDB2] rounded-xl overflow-hidden`}>
+                    {presenceTiles.slice(2).map(t => (
+                      <div key={t.label} className="bg-white px-3.5 py-2.5">
+                        <span className="text-[8.5px] text-slate-500 uppercase font-bold block">{t.label}</span>
+                        <span className={`text-[15px] font-mono font-black ${TONE_TEXT[t.tone || 'none']}`}>{t.value}</span>
+                        {t.note && <span className="block text-[9px] font-bold text-slate-500 mt-0.5 leading-snug">{t.note}</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {certified && (
                 <div className="rounded-xl border border-[#D9B45A] bg-[#FFF9E3] px-4 py-2.5">
                   <p className="text-[11px] font-bold text-[#7C6A3E]">Scores certifiés : le métrage est corrigé par les mesures géométriques de chaque chantier (attachements), les explosifs (ANFO, Tovex, amorces) par la consommation réelle du mois. Les mètres des chantiers non encore mesurés restent au déclaré (provisoires).</p>
                 </div>
               )}
+
+              {/* Un bloc par rôle tenu : lignes compactes, puis comparaison à l'ensemble du rôle */}
               {blocks.map(b => (
-                <div key={b.role} className="relative space-y-3">
-                  <h5 className={h5Cls}>{b.title}</h5>
-                  <div className={`grid grid-cols-2 ${b.tiles.length >= 5 ? 'md:grid-cols-3 lg:grid-cols-6' : 'md:grid-cols-4'} gap-3`}>
+                <div key={b.role} id={`rh-role-${b.role}`} className="relative scroll-mt-16 space-y-2.5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h5 className={h5Cls}>{b.title}</h5>
+                    {b.rank && (
+                      <span className="text-[10px] font-black text-[#7C6A3E]">
+                        <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white mr-1.5">{ordinal(b.rank.rank)} / {b.rank.total}</span>
+                        {b.rank.key}
+                      </span>
+                    )}
+                  </div>
+                  <div className={`grid grid-cols-2 ${GRID_COLS[Math.min(b.tiles.length, 8)]} gap-px bg-[#EBDDB2] border border-[#EBDDB2] rounded-xl overflow-hidden`}>
                     {b.tiles.map(t => (
-                      <div key={t.label} className={tileCls}>
-                        <span className="text-[8.5px] text-slate-500 uppercase font-bold block mb-1">{t.label}</span>
-                        {t.node ? t.node : <span className={`text-base font-mono font-black ${TONE_TEXT[t.tone || 'none']}`}>{t.value}</span>}
-                        {t.note && <span className={`block text-[9px] font-bold mt-1 leading-snug ${t.noteBad ? 'text-rose-700' : 'text-slate-500'}`}>{t.note}</span>}
+                      <div key={t.label} className="bg-white px-3.5 py-2.5 min-w-0">
+                        <span className="text-[8.5px] text-slate-500 uppercase font-bold block">{t.label}</span>
+                        {t.node ? <div className="mt-0.5">{t.node}</div> : <span className={`text-[15px] font-mono font-black ${TONE_TEXT[t.tone || 'none']}`}>{t.value}</span>}
+                        {t.note && <span className={`block text-[9px] font-bold mt-0.5 leading-snug ${t.noteBad ? 'text-rose-700' : 'text-slate-500'}`}>{t.note}</span>}
                       </div>
                     ))}
                   </div>
+                  {b.compare && b.compare.length > 0 && (
+                    <div className="bg-white/70 border border-[#F1E6C6] rounded-xl px-4 py-2.5 space-y-2">
+                      {b.compare.map(c => <CompareBar key={c.label} c={c} />)}
+                    </div>
+                  )}
                   {b.chips && b.chips.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[9px] font-black uppercase text-slate-500 mr-1">{b.chipsLabel} :</span>
@@ -778,37 +964,22 @@ export const RHDossiersPremium: React.FC<RHDossiersPremiumProps> = ({
                       ))}
                     </div>
                   )}
-                  {b.bench.length > 0 && (
-                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-[10.5px] font-semibold text-slate-600">
-                      {b.bench.map(l => <span key={l}>{l}</span>)}
-                    </div>
+                  {b.bench.filter(l => !l.startsWith('Rang :')).length > 0 && (
+                    <p className="text-[10px] font-semibold text-slate-500">{b.bench.filter(l => !l.startsWith('Rang :')).join(' · ')}</p>
                   )}
                 </div>
               ))}
 
-              {/* Constats */}
-              {(insights.strengths.length + insights.weaknesses.length + insights.notes.length) > 0 && (
-                <div className="relative grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
-                  {([['Points forts', insights.strengths, 'text-emerald-700'], ["Pistes d'amélioration", insights.weaknesses, 'text-amber-700'], ['À noter', insights.notes, 'text-slate-500']] as const).map(([title, items, cls]) => (
-                    <div key={title} className="bg-white border border-[#EBDDB2] p-4 rounded-xl space-y-2">
-                      <span className={`text-[8.5px] font-black uppercase tracking-wider block ${cls}`}>{title}</span>
-                      {items.length > 0
-                        ? <ul className="list-disc pl-4 space-y-1.5 text-slate-600 font-medium">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
-                        : <p className="text-slate-400 font-medium">Rien à signaler.</p>}
-                    </div>
-                  ))}
-                </div>
-              )}
-
               {/* Absences du réalisé */}
               {tracked && presence.gaps.length > 0 && (
-                <div className="relative space-y-2">
-                  <h5 className={h5Cls}>Absences du réalisé</h5>
+                <div id="rh-absences" className="relative scroll-mt-16 space-y-2">
+                  <h5 className={h5Cls}>Absences du réalisé <span className="normal-case font-bold text-slate-500">· {plural(presence.gaps.length, 'absence')}</span></h5>
                   <ul className="bg-white border border-[#EBDDB2] rounded-xl divide-y divide-[#F1E6C6] text-[11px]">
                     {presence.gaps.slice(0, 12).map(g => {
                       const { label, bad } = absenceLabel(g);
                       return (
                         <li key={g.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2">
+                          <span className={`w-1.5 h-1.5 rounded-full ${bad ? 'bg-rose-500' : 'bg-emerald-500'}`} />
                           <span className="font-mono font-bold text-slate-600">{dateFr(g.date)}</span>
                           <span className="font-bold text-slate-500">{PRESENCE_POSTE_LABELS[g.poste]}</span>
                           <span className="text-slate-600 font-semibold">{g.roles.map(r => `${r.roleLabel} · ${r.place}`).join(' ; ')}</span>
@@ -821,29 +992,53 @@ export const RHDossiersPremium: React.FC<RHDossiersPremiumProps> = ({
                 </div>
               )}
 
-              {/* Journal des postes */}
+              {/* Journal des postes, groupé par semaine */}
               {journal.length > 0 && (
-                <div className="relative space-y-2">
-                  <h5 className={h5Cls}>Journal des postes <span className="normal-case font-bold text-slate-500">· {plural(journal.length, 'poste')}</span></h5>
-                  <ul className="bg-white border border-[#EBDDB2] rounded-xl divide-y divide-[#F1E6C6] text-[11px]">
-                    {journal.slice(0, journalShown).map(j => (
-                      <li key={`${j.date}-${j.poste}`} className="grid grid-cols-1 sm:grid-cols-[13.5rem_1fr] gap-x-3 gap-y-1 px-3 py-2">
-                        <span className="font-bold text-slate-700">{dayLong(j.date)} <span className="text-slate-400 normal-case">· {RH_POSTE_LABELS[j.poste]}</span></span>
-                        <div className="space-y-0.5">
-                          {j.lines.map((l, i) => (
-                            <div key={i} className={`flex flex-wrap gap-x-2 ${l.tone === 'vr' ? 'text-rose-700' : 'text-slate-600'}`}>
-                              <span className="font-black text-[#7C6A3E]">{l.label}</span>
-                              <span className="font-semibold">{l.place}</span>
-                              <span className="font-mono">{l.detail}</span>
-                            </div>
-                          ))}
+                <div id="rh-journal" className="relative scroll-mt-16 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h5 className={h5Cls}>Journal des postes <span className="normal-case font-bold text-slate-500">· {plural(journal.length, 'poste')}{journalFailed > 0 ? ` · ${plural(journalFailed, 'poste avec volée ratée', 'postes avec volée ratée')}` : ''}</span></h5>
+                    {journalFailed > 0 && (
+                      <div className="inline-flex p-0.5 rounded-lg bg-[#F6F1E3] border border-[#E8DDBE]" role="group" aria-label="Filtre du journal">
+                        <button type="button" aria-pressed={!failedOnly} onClick={() => { setFailedOnly(false); setJournalShown(12); }} className={scopeBtn(!failedOnly)}>Tous</button>
+                        <button type="button" aria-pressed={failedOnly} onClick={() => { setFailedOnly(true); setJournalShown(12); }} className={scopeBtn(failedOnly)}>Ratées seulement</button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="bg-white border border-[#EBDDB2] rounded-xl overflow-hidden text-[11px]">
+                    {journalWeeks.map(w => (
+                      <div key={w.monday}>
+                        <div className="flex flex-wrap items-center gap-x-3 px-3 py-1.5 bg-[#FFF8E1] border-y border-[#F1E6C6] first:border-t-0 text-[9.5px] font-black uppercase tracking-wider text-[#9C7A2B]">
+                          <span>Semaine du {dayLong(w.monday).toLowerCase()}</span>
+                          <span className="normal-case font-bold text-[#9C8552]">{plural(w.postes, 'poste')}{w.failed > 0 ? ` · ${w.failed} ratée${w.failed > 1 ? 's' : ''}` : ''}</span>
                         </div>
-                      </li>
+                        <ul className="divide-y divide-[#F6EEDA]">
+                          {w.entries.map(j => {
+                            const failed = j.lines.some(l => l.tone === 'vr');
+                            return (
+                              <li key={`${j.date}-${j.poste}`} className="grid grid-cols-1 sm:grid-cols-[12.5rem_1fr] gap-x-3 gap-y-1 px-3 py-2">
+                                <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${failed ? 'bg-rose-500' : 'bg-[#C9962E]'}`} />
+                                  {dayLong(j.date).replace(/ \d{4}$/, '')} <span className="text-slate-400 font-semibold">· {RH_POSTE_LABELS[j.poste]}</span>
+                                </span>
+                                <div className="space-y-0.5">
+                                  {j.lines.map((l, i) => (
+                                    <div key={i} className={`flex flex-wrap gap-x-2 ${l.tone === 'vr' ? 'text-rose-700' : 'text-slate-600'}`}>
+                                      <span className="font-black text-[#7C6A3E]">{l.label}</span>
+                                      <span className="font-semibold">{l.place}</span>
+                                      <span className="font-mono">{l.detail}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
                     ))}
-                  </ul>
-                  {journal.length > journalShown && (
+                  </div>
+                  {journalList.length > journalShown && (
                     <button type="button" onClick={() => setJournalShown(n => n + 20)} className="w-full inline-flex items-center justify-center gap-1 text-[10px] font-black uppercase tracking-wider text-[#7C6A3E] py-2 cursor-pointer hover:text-[#4A3A16]">
-                      Voir les {Math.min(20, journal.length - journalShown)} suivants <ChevronDown className="w-3.5 h-3.5" />
+                      Voir les {Math.min(20, journalList.length - journalShown)} suivants <ChevronDown className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
@@ -851,11 +1046,18 @@ export const RHDossiersPremium: React.FC<RHDossiersPremiumProps> = ({
 
               {/* Évolution mois par mois */}
               {monthRows.length > 0 && (
-                <div className="relative space-y-2">
-                  <div className="flex flex-wrap items-end justify-between gap-2">
-                    <h5 className={h5Cls}>Évolution mois par mois <span className="normal-case font-bold text-slate-500">· cliquer un mois pour y filtrer le dossier</span></h5>
-                    {cols.key && <Sparkline values={[...activeMonths].reverse().map(m => (m.stats ? cols.key!(m.stats) : null))} label={cols.keyLabel} />}
-                  </div>
+                <div id="rh-mois" className="relative scroll-mt-16 space-y-2">
+                  <h5 className={h5Cls}>Évolution mois par mois <span className="normal-case font-bold text-slate-500">· cliquer un mois pour y filtrer le dossier</span></h5>
+                  {cols.key && (
+                    <MonthTrend
+                      label={`${cols.keyLabel}, du plus ancien au plus récent`}
+                      points={[...activeMonths].reverse().map(m => {
+                        const v = m.stats ? cols.key!(m.stats) : null;
+                        const short = new Date(Date.UTC(Number(m.key.slice(0, 4)), Number(m.key.slice(5, 7)) - 1, 1, 12)).toLocaleDateString('fr-FR', { month: 'short', timeZone: 'UTC' });
+                        return { label: `${short} ${m.key.slice(2, 4)}`, value: v, text: v === null ? '' : toFixedFr(v, v >= 100 ? 0 : v >= 10 ? 1 : 2) };
+                      })}
+                    />
+                  )}
                   <div className="overflow-x-auto bg-white border border-[#EBDDB2] rounded-xl">
                     <table className="w-full text-left border-collapse text-[10.5px]">
                       <thead>

@@ -39,6 +39,9 @@ const FIELDS: Array<{ key: keyof TheoreticalExplosives; label: string; step: str
 
 type ExplDraft = Record<string, Partial<Record<keyof TheoreticalExplosives, string>>>;
 
+/** Affichage français d'un nombre déjà validé : 3.1 → « 3,1 ». La saisie accepte les deux (numOrNull). */
+const fr = (v: unknown): string => (v === null || v === undefined || v === '' ? '' : String(v).replace('.', ','));
+
 const numOrNull = (v: string | undefined): number | null => {
   if (v === undefined || v.trim() === '') return null;
   const n = Number(v.replace(',', '.'));
@@ -68,17 +71,17 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
       ADVANCE_TYPES.forEach(t => { bt[t] = [...allowedBars(t, d.barsByType || null)]; });
       setBarsByTypeDraft(bt);
       const adv: any = {};
-      CHIMNEY_BARS.forEach(b => { const v = Number(d.advances?.[b]); if (Number.isFinite(v) && v > 0) adv[b] = String(v); });
+      CHIMNEY_BARS.forEach(b => { const v = Number(d.advances?.[b]); if (Number.isFinite(v) && v > 0) adv[b] = fr(v); });
       setAdvancesDraft(adv);
       const th: any = {};
       CHIMNEY_BARS.forEach(b => {
         const v = d.yieldThresholdsByBar?.[b];
-        if (v && Number(v.performant) > 0 && Number(v.faible) > 0) th[b] = { performant: String(v.performant), faible: String(v.faible) };
+        if (v && Number(v.performant) > 0 && Number(v.faible) > 0) th[b] = { performant: fr(v.performant), faible: fr(v.faible) };
       });
       setThresholds(th);
       const ex: ExplDraft = {};
       Object.entries(normalizeTypeKeys(d.theoreticalExplosives || {})).forEach(([k, v]: [string, any]) => {
-        ex[k] = { trous: String(v?.trous ?? ''), amorces: String(v?.amorces ?? ''), tovexKg: String(v?.tovexKg ?? ''), anfoKg: String(v?.anfoKg ?? '') };
+        ex[k] = { trous: fr(v?.trous), amorces: fr(v?.amorces), tovexKg: fr(v?.tovexKg), anfoKg: fr(v?.anfoKg) };
       });
       setExpl(ex);
       setCauses(failureCausesOf(d));
@@ -111,7 +114,7 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
     const v = expl[key]?.[f];
     if (v !== undefined) return v;
     const d = defaultTheoreticalExplosives(type, section, bar);
-    return d ? String(d[f]) : '';
+    return d ? fr(d[f]) : '';
   };
 
   const save = async () => {
@@ -172,150 +175,220 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
 
   if (!loaded) return <div className="text-xs text-slate-400 font-bold">Chargement des réglages…</div>;
 
-  const box = 'bg-slate-50 border border-slate-200 p-4 rounded space-y-3';
-  const h5 = 'text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5';
-  const input = 'text-xs border border-slate-300 p-1.5 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded w-full disabled:bg-slate-100';
+  const GOLD = '#B8860B';
+  const num = 'w-full h-8 text-right tabular-nums text-[13px] font-semibold bg-transparent border-0 border-b border-slate-200/80 focus:border-slate-900 outline-none px-1 text-slate-900 placeholder:text-slate-300 placeholder:font-normal disabled:text-slate-400';
+  const txt = 'flex-1 h-9 rounded-lg border border-slate-200 px-3 text-[12.5px] outline-none focus:border-slate-900 placeholder:text-slate-400 disabled:bg-slate-50';
+  const addBtn = 'h-9 px-3.5 rounded-lg bg-slate-900 text-white text-[11.5px] font-bold hover:bg-slate-800 disabled:opacity-40';
+
+  const Card: React.FC<{ n: string; title: string; hint?: string; children: React.ReactNode }> = ({ n, title, hint, children }) => (
+    <section className="h-full flex flex-col rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)]">
+      <header className="flex items-baseline gap-2.5 px-5 pt-4 pb-3 border-b border-slate-100">
+        <span className="text-[10px] font-black tabular-nums text-white bg-slate-900 rounded px-1.5 py-0.5 leading-4">{n}</span>
+        <h5 className="text-[12.5px] font-black uppercase tracking-[.09em] text-slate-900">{title}</h5>
+        {hint && <span className="ml-auto text-[11px] text-slate-400">{hint}</span>}
+      </header>
+      <div className="px-5 py-4 flex-1 flex flex-col">{children}</div>
+    </section>
+  );
+
+  /** Une barre : refusée par la règle (cheminée 1,8 / 2,4), cochée, cochée par défaut, ou décochée mais possible. */
+  const BarPill: React.FC<{ type: AdvanceType; bar: BarType }> = ({ type, bar }) => {
+    const blocked = type === 'Cheminée' && (bar === '1.8m' || bar === '2.4m');
+    const on = barsByType[type].includes(bar);
+    const isDef = barsByType[type][0] === bar;
+    if (blocked) return (
+      <span title="Une cheminée ne se fore jamais à 1,8 m ni à 2,4 m" className="h-9 rounded-lg border border-dashed border-slate-200 bg-slate-50/60 text-slate-300 text-[12.5px] font-semibold flex items-center justify-center line-through decoration-slate-300">{barLabelOf(bar)}</span>
+    );
+    const base = 'relative h-9 rounded-lg text-[12.5px] flex items-center justify-center transition-colors';
+    const look = isDef
+      ? 'bg-slate-900 text-white font-bold ring-2 ring-offset-1'
+      : on ? 'bg-slate-900 text-white font-bold border border-slate-900'
+           : 'bg-white text-slate-400 font-semibold border border-slate-200 hover:border-slate-400 hover:text-slate-600';
+    return (
+      <button type="button" disabled={!canEdit}
+        onClick={() => (on && !isDef ? makeDefault(type, bar) : toggleBar(type, bar))}
+        title={on ? (isDef ? 'Barre par défaut' : 'Cliquer pour en faire la barre par défaut') : 'Cliquer pour proposer cette barre'}
+        className={`${base} ${look} disabled:cursor-default`}
+        style={isDef ? ({ ['--tw-ring-color' as any]: GOLD }) : undefined}>
+        {barLabelOf(bar)}
+        {isDef && <span className="absolute -top-2 -right-1.5 text-[8px] font-black tracking-[.08em] text-white px-1 py-px rounded" style={{ background: GOLD }}>DÉFAUT</span>}
+      </button>
+    );
+  };
+
+  const railOf: Record<string, string> = { Avancement: GOLD, 'Cheminée': '#0EA5E9', 'Creusement divers': '#64748B' };
 
   return (
-    <div className="border-t border-slate-100 pt-5 mt-4 space-y-4">
-      <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider">Types d'avancement, barres et explosifs théoriques</h4>
-      <p className="text-[11px] text-slate-500 font-semibold">
-        Ces réglages s'appliquent à la Planification, au Registre, aux Explications et à toutes les analyses.
-      </p>
+    <div className="border-t border-slate-100 pt-6 mt-5">
+      {/* en-tête */}
+      <div className="flex items-end justify-between border-b-2 border-slate-900 pb-3 mb-4">
+        <div>
+          <div className="text-[9.5px] font-black uppercase tracking-[.22em]" style={{ color: GOLD }}>Administration · Paramètres</div>
+          <h4 className="text-[21px] font-black tracking-[-.015em] text-slate-900 leading-tight mt-1">Types d'avancement, barres et explosifs théoriques</h4>
+        </div>
+        <p className="text-[11.5px] text-slate-500 max-w-[330px] text-right leading-snug">
+          Ces réglages s'appliquent à la Planification, au Registre, aux Explications et à toutes les analyses.
+        </p>
+      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Barres par type */}
-        <div className={box}>
-          <h5 className={h5}>Barres par type d'avancement</h5>
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_0.92fr_1fr] gap-4 items-stretch">
+        {/* 1 · Barres par type */}
+        <Card n="1" title="Barres par type d'avancement">
           {ADVANCE_TYPES.map(type => (
-            <div key={type} className="space-y-1">
-              <div className="text-[11px] font-black text-slate-800">{type}</div>
-              <div className="flex flex-wrap gap-1.5">
-                {ALL_BARS.filter(b => type !== 'Cheminée' || (b !== '1.8m' && b !== '2.4m')).map(b => {
-                  const on = barsByType[type].includes(b);
-                  const isDef = barsByType[type][0] === b;
-                  return (
-                    <span key={b} className="inline-flex items-center gap-1">
-                      <label className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-bold cursor-pointer ${on ? 'bg-white border-slate-400 text-slate-800' : 'bg-slate-100 border-slate-200 text-slate-400'}`}>
-                        <input type="checkbox" disabled={!canEdit} checked={on} onChange={() => toggleBar(type, b)} />
-                        {barLabelOf(b)}
-                      </label>
-                      {on && (isDef
-                        ? <span className="text-[9px] font-black text-emerald-700">par défaut</span>
-                        : canEdit && <button type="button" onClick={() => makeDefault(type, b)} className="text-[9px] font-bold text-slate-500 underline">mettre par défaut</button>)}
-                    </span>
-                  );
-                })}
+            <div key={type} className="mb-4">
+              <div className="text-[13px] font-bold text-slate-900 mb-2">{type}</div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {ALL_BARS.map(b => <BarPill key={b} type={type} bar={b} />)}
               </div>
             </div>
           ))}
-          <p className="text-[10px] text-slate-500">Une cheminée ne se fore jamais à 1,8 m ni à 2,4 m.</p>
-        </div>
-
-        {/* Avancées et seuils des barres de cheminée */}
-        <div className={box}>
-          <h5 className={h5}>Barres de cheminée : avancée et seuils</h5>
-          <div className="grid grid-cols-4 gap-1.5 text-[9px] font-bold uppercase text-slate-500">
-            <span>Barre</span><span className="text-center">Avancée (m)</span><span className="text-center text-emerald-700">Perf. ≥</span><span className="text-center text-rose-700">Faible ≤</span>
+          <div className="mt-auto pt-1 flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2">
+            <span className="text-[13px] leading-none mt-px" style={{ color: GOLD }}>■</span>
+            <p className="text-[11px] text-slate-500 leading-snug">Une cheminée ne se fore jamais à 1,8 m ni à 2,4 m : ces barres restent refusées même si on les coche.</p>
           </div>
-          {CHIMNEY_BARS.map(b => (
-            <div key={b} className="grid grid-cols-4 gap-1.5 items-center">
-              <span className="text-[11px] font-black text-slate-800">{barLabelOf(b)}</span>
-              <input className={input} disabled={!canEdit} inputMode="decimal" placeholder={String(Math.round((parseFloat(b) - 0.1) * 10) / 10).replace('.', ',')}
-                value={advances[b] ?? ''} onChange={e => setAdvancesDraft(p => ({ ...p, [b]: e.target.value }))} />
-              <input className={input} disabled={!canEdit} inputMode="decimal" placeholder="—"
-                value={thresholds[b]?.performant ?? ''} onChange={e => setThresholds(p => ({ ...p, [b]: { performant: e.target.value, faible: p[b]?.faible ?? '' } }))} />
-              <input className={input} disabled={!canEdit} inputMode="decimal" placeholder="—"
-                value={thresholds[b]?.faible ?? ''} onChange={e => setThresholds(p => ({ ...p, [b]: { performant: p[b]?.performant ?? '', faible: e.target.value } }))} />
-            </div>
-          ))}
-          <p className="text-[10px] text-slate-500">
+        </Card>
+
+        {/* 2 · Avancées et seuils des barres de cheminée */}
+        <Card n="2" title="Cheminée : avancée et seuils">
+          <table className="w-full">
+            <thead>
+              <tr className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">
+                <th className="text-left pb-2 font-black">Barre</th>
+                <th className="text-right pb-2 font-black">Avancée (m)</th>
+                <th className="text-right pb-2 font-black">Perf. ≥</th>
+                <th className="text-right pb-2 font-black">Faible ≤</th>
+              </tr>
+            </thead>
+            <tbody>
+              {CHIMNEY_BARS.map(b => (
+                <tr key={b} className="border-t border-slate-100">
+                  <td className="py-1.5 text-[13px] font-bold text-slate-900">{barLabelOf(b)}</td>
+                  <td className="py-1.5 w-[28%]">
+                    <input className={num} disabled={!canEdit} inputMode="decimal" placeholder={fr(Math.round((parseFloat(b) - 0.1) * 10) / 10)}
+                      value={advances[b] ?? ''} onChange={e => setAdvancesDraft(p => ({ ...p, [b]: e.target.value }))} />
+                  </td>
+                  <td className="py-1.5 w-[22%]">
+                    <input className={num} disabled={!canEdit} inputMode="decimal" placeholder="—"
+                      value={thresholds[b]?.performant ?? ''} onChange={e => setThresholds(p => ({ ...p, [b]: { performant: e.target.value, faible: p[b]?.faible ?? '' } }))} />
+                  </td>
+                  <td className="py-1.5 w-[22%]">
+                    <input className={num} disabled={!canEdit} inputMode="decimal" placeholder="—"
+                      value={thresholds[b]?.faible ?? ''} onChange={e => setThresholds(p => ({ ...p, [b]: { performant: p[b]?.performant ?? '', faible: e.target.value } }))} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-auto pt-3 text-[11px] text-slate-400 leading-snug">
             Avancée vide = barre − 0,1 m. Seuils facultatifs : vides, une cheminée n'est jamais classée « faible ».
             Les barres de 1,8 et 2,4 m se règlent dans les blocs ci-dessus.
           </p>
-        </div>
+        </Card>
 
-        {/* Causes et travaux annexes */}
-        <div className={box}>
-          <h5 className={h5}>Causes des volées ratées et des travaux non faits</h5>
-          <ul className="space-y-1 max-h-56 overflow-y-auto pr-1">
+        {/* 3 · Causes */}
+        <Card n="3" title="Causes des volées ratées" hint={`${causes.length} cause${causes.length > 1 ? 's' : ''}`}>
+          {/* Deux colonnes : la liste reste entière, sans ascenseur ni ligne coupée. */}
+          <ul className="grid grid-cols-2 gap-x-4">
             {causes.map((c, i) => (
-              <li key={`${c}-${i}`} className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-700 bg-white border border-slate-200 rounded px-2 py-1">
-                <span className="truncate">{c}</span>
-                {canEdit && c !== 'Autre' && <button type="button" onClick={() => setCauses(p => p.filter((_, j) => j !== i))} className="text-[10px] font-bold text-rose-700">Retirer</button>}
+              <li key={`${c}-${i}`} className="group flex items-center justify-between gap-2 py-[6px] border-t border-slate-100 first:border-t-0 [&:nth-child(2)]:border-t-0">
+                <span className="text-[12px] text-slate-700 truncate" title={c}>{c}</span>
+                {canEdit && c !== 'Autre' && (
+                  <button type="button" aria-label={`Retirer ${c}`} onClick={() => setCauses(p => p.filter((_, j) => j !== i))}
+                    className="w-5 h-5 shrink-0 rounded flex items-center justify-center text-slate-300 text-[14px] leading-none group-hover:text-red-700 group-hover:bg-red-50">×</button>
+                )}
               </li>
             ))}
           </ul>
           {canEdit && (
-            <div className="flex gap-1.5">
-              <input className={`${input} text-left`} placeholder="Nouvelle cause" value={newCause} onChange={e => setNewCause(e.target.value)} />
-              <button type="button" className="px-2 text-[11px] font-black bg-[#8B0000] text-white rounded" onClick={() => {
+            <div className="mt-auto pt-3 flex gap-2">
+              <input className={txt} placeholder="Nouvelle cause" value={newCause} onChange={e => setNewCause(e.target.value)} />
+              <button type="button" className={addBtn} onClick={() => {
                 const v = newCause.trim(); if (!v || causes.includes(v)) return;
                 setCauses(p => [...p.filter(c => c !== 'Autre'), v, ...(p.includes('Autre') ? ['Autre'] : [])]); setNewCause('');
               }}>Ajouter</button>
             </div>
           )}
-          <h5 className={`${h5} pt-2`}>Travaux annexes</h5>
-          <div className="flex flex-wrap gap-1.5">
-            {ANNEX_TYPES.map(t => <span key={t} className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10.5px] font-bold text-slate-700">{t}</span>)}
-            {extraAnnex.map(t => (
-              <span key={t} className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10.5px] font-bold text-amber-900 inline-flex items-center gap-1">
-                {t}{canEdit && <button type="button" className="text-rose-700" onClick={() => setExtraAnnex(p => p.filter(x => x !== t))} aria-label={`Retirer ${t}`}>×</button>}
-              </span>
-            ))}
-          </div>
-          {canEdit && (
-            <div className="flex gap-1.5">
-              <input className={`${input} text-left`} placeholder="Nouveau type de travail annexe" value={newAnnex} onChange={e => setNewAnnex(e.target.value)} />
-              <button type="button" className="px-2 text-[11px] font-black bg-[#8B0000] text-white rounded" onClick={() => {
-                const v = newAnnex.trim(); if (!v || (ANNEX_TYPES as readonly string[]).includes(v) || extraAnnex.includes(v)) return;
-                setExtraAnnex(p => [...p, v]); setNewAnnex('');
-              }}>Ajouter</button>
-            </div>
-          )}
-          <p className="text-[10px] text-slate-500">Les 6 types de départ ne se retirent pas. Un type ajouté a les champs communs : équipe, FAIT / NON FAIT, heures, remarque.</p>
-        </div>
+        </Card>
       </div>
 
-      {/* Explosifs théoriques */}
-      <div className={box}>
-        <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-          <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider">Explosifs théoriques par volée (type × section × barre)</h5>
-          {canEdit && <button type="button" onClick={resetExplosives} className="text-[10px] font-black text-slate-600 underline">Valeurs par défaut</button>}
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
-            <thead>
-              <tr className="text-[9px] font-bold uppercase text-slate-500">
-                <th className="text-left py-1 pr-2">Type</th><th className="text-left pr-2">Section</th><th className="text-left pr-2">Barre</th>
-                {FIELDS.map(f => <th key={f.key} className="text-center px-1">{f.label}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {combos.map(c => (
-                <tr key={c.key} className="border-t border-slate-200">
-                  <td className="py-1 pr-2 font-bold text-slate-800 whitespace-nowrap">{c.type}</td>
-                  <td className="pr-2 whitespace-nowrap">{c.section} m²</td>
-                  <td className="pr-2 whitespace-nowrap">{barLabelOf(c.bar)}</td>
-                  {FIELDS.map(f => (
-                    <td key={f.key} className="px-1 py-0.5 w-24">
-                      <input className={input} disabled={!canEdit} inputMode="decimal" placeholder="—"
-                        value={valueOf(c.key, f.key, c.type, c.section, c.bar)}
-                        onChange={e => setExpl(p => ({ ...p, [c.key]: { ...Object.fromEntries(FIELDS.map(x => [x.key, valueOf(c.key, x.key, c.type, c.section, c.bar)])), ...p[c.key], [f.key]: e.target.value } }))} />
-                    </td>
-                  ))}
-                </tr>
+      {/* 4 · Travaux annexes */}
+      <div className="mt-4">
+        <Card n="4" title="Travaux annexes" hint="les 6 types de départ ne se retirent pas">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {ANNEX_TYPES.map(t => (
+                <span key={t} className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-700 flex items-center">{t}</span>
               ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="text-[10px] text-slate-500">Une ligne vide n'a pas de théorique : aucun écart d'explosifs n'est alors affiché. Le Tovex se compte en kg (cartouche de 0,1 kg).</p>
+              {extraAnnex.map(t => (
+                <span key={t} className="h-8 px-3 rounded-lg border text-[12px] font-semibold flex items-center gap-1.5" style={{ borderColor: GOLD, color: '#7A5A08', background: '#FFFCF5' }}>
+                  {t}{canEdit && <button type="button" aria-label={`Retirer ${t}`} className="text-slate-400 hover:text-red-700 text-[14px] leading-none" onClick={() => setExtraAnnex(p => p.filter(x => x !== t))}>×</button>}
+                </span>
+              ))}
+            </div>
+            {canEdit && (
+              <div className="ml-auto flex gap-2 shrink-0">
+                <input className={`${txt} w-64 flex-none`} placeholder="Nouveau type de travail annexe" value={newAnnex} onChange={e => setNewAnnex(e.target.value)} />
+                <button type="button" className={addBtn} onClick={() => {
+                  const v = newAnnex.trim(); if (!v || (ANNEX_TYPES as readonly string[]).includes(v) || extraAnnex.includes(v)) return;
+                  setExtraAnnex(p => [...p, v]); setNewAnnex('');
+                }}>Ajouter</button>
+              </div>
+            )}
+          </div>
+          <p className="mt-3 text-[11px] text-slate-400">Un type ajouté a les champs communs : équipe, FAIT / NON FAIT, heures, remarque.</p>
+        </Card>
       </div>
 
+      {/* 5 · Explosifs théoriques */}
+      <div className="mt-4">
+        <Card n="5" title="Explosifs théoriques par volée" hint="type × section × barre">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">
+                  <th className="text-left pb-2 pl-3 font-black">Type</th>
+                  <th className="text-left pb-2 font-black">Section</th>
+                  <th className="text-left pb-2 font-black">Barre</th>
+                  {FIELDS.map(f => <th key={f.key} className="text-right pb-2 font-black w-[10%]">{f.label}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {combos.map((c, i) => {
+                  const first = i === 0 || combos[i - 1].type !== c.type;
+                  return (
+                    <tr key={c.key} className={`${first ? 'border-t-2 border-slate-200' : 'border-t border-slate-100'} ${i % 2 ? 'bg-slate-50/50' : ''}`}>
+                      <td className="py-[7px] pl-3 relative text-[12.5px] font-bold text-slate-900 whitespace-nowrap">
+                        <span className="absolute left-0 top-0 bottom-0 w-[3px]" style={{ background: first ? railOf[c.type] : 'transparent' }} />
+                        {first ? c.type : ''}
+                      </td>
+                      <td className="py-[7px] text-[12.5px] text-slate-500 tabular-nums whitespace-nowrap">{c.section} m²</td>
+                      <td className="py-[7px] text-[12.5px] text-slate-500 tabular-nums whitespace-nowrap">{barLabelOf(c.bar)}</td>
+                      {FIELDS.map(f => (
+                        <td key={f.key} className="py-[7px] px-1">
+                          <input className={num} disabled={!canEdit} inputMode="decimal" placeholder="—"
+                            value={valueOf(c.key, f.key, c.type, c.section, c.bar)}
+                            onChange={e => setExpl(p => ({ ...p, [c.key]: { ...Object.fromEntries(FIELDS.map(x => [x.key, valueOf(c.key, x.key, c.type, c.section, c.bar)])), ...p[c.key], [f.key]: e.target.value } }))} />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-4">
+            <p className="text-[11px] text-slate-400">Une ligne vide n'a pas de théorique : aucun écart d'explosifs n'est alors affiché. Le Tovex se compte en kg (cartouche de 0,1 kg).</p>
+            {canEdit && <button type="button" onClick={resetExplosives} className="text-[11px] font-bold shrink-0" style={{ color: GOLD }}>Valeurs par défaut</button>}
+          </div>
+        </Card>
+      </div>
+
+      {/* barre d'action */}
       {canEdit && (
-        <div className="flex justify-end">
+        <div className="mt-4 flex items-center justify-end gap-3 border-t border-slate-200 pt-3">
+          <span className="text-[11.5px] text-slate-400 mr-auto">Modification réservée au Superadmin · chaque enregistrement est tracé dans le journal</span>
           <button type="button" disabled={saving} onClick={save}
-            className="px-4 py-2 text-xs font-black uppercase tracking-wider bg-[#8B0000] text-white rounded disabled:opacity-50">
+            className="h-10 px-5 rounded-lg text-white text-[12px] font-black tracking-[.04em] uppercase shadow-sm disabled:opacity-50" style={{ background: '#8B0000' }}>
             {saving ? 'Enregistrement…' : 'Enregistrer ces réglages'}
           </button>
         </div>

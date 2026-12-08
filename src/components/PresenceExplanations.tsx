@@ -9,7 +9,7 @@ import { formatDateTimeFr } from '../lib/approvals';
 import { isSealedRegister } from '../lib/registerStatus';
 import { isDateInMonthPeriod, type ClosuresMap } from '../lib/closurePeriods';
 import { isDateInClosedMonth } from '../lib/registerSeal';
-import { actorFromAuth, writeAudit } from '../lib/auditTrail';
+import { actorFromAuth, commitWithAudit } from '../lib/auditTrail';
 import {
   PRESENCE_CAUSES, PRESENCE_CAUSE_AUTRE, PRESENCE_CAUSE_CHANGEMENT_POSTE, PRESENCE_POSTE_LABELS, PRESENCE_TRACKING_START,
   buildPresenceExplanation, describeReplacements, detectPresenceGapsForDoc, isPresenceTracked, presenceCauseById,
@@ -89,19 +89,16 @@ export const PresenceExplanations: React.FC<Props> = ({ productionDocs, explanat
     setSavingId(g.id);
     try {
       const before = explanations[g.id];
-      await setDoc(doc(db, 'non_realisation_explanations', g.id),
-        buildPresenceExplanation(g, cause, dr.remarks, { email: user.email, uid: user.uid }, serverIso()));
       // Traçabilité : l'ancienne cause reste dans le journal d'audit
-      await writeAudit(
-        actorFromAuth(user, profile),
+      // Action et trace : un seul lot (tout ou rien).
+      await commitWithAudit([{ type: 'set', ref: doc(db, 'non_realisation_explanations', g.id), data: buildPresenceExplanation(g, cause, dr.remarks, { email: user.email, uid: user.uid }, serverIso()) }], actorFromAuth(user, profile),
         before ? 'MODIFICATION_EXPLICATION_PRESENCE' : 'CREATION_EXPLICATION_PRESENCE',
         `Absence du ${frDate(g.date)} (${PRESENCE_POSTE_LABELS[g.poste]}) — ${g.name || g.matricule} : ${cause.label}.`,
         {
           targetId: g.id,
           before: before ? { cause: before.cause, causeLabel: before.causeLabel, remarks: before.remarks ?? null, reportedBy: before.reportedBy, reportedAt: before.reportedAt } : null,
           after: { cause: cause.id, causeLabel: cause.label, remarks: dr.remarks.trim() || null }
-        }
-      );
+        });
       setEditing(prev => ({ ...prev, [g.id]: false }));
       setDrafts(prev => { const n = { ...prev }; delete n[g.id]; return n; });
       notify({ type: 'success', title: 'Cause enregistrée', message: `${g.name || g.matricule} : ${cause.label}.` });

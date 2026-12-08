@@ -210,18 +210,32 @@ service cloud.firestore {
         get(/databases/$(database)/documents/production_seals/$(prodId)).data.firstSealedAtTs + duration.value(freeWindowHours(), 'h') > request.time;
     }
 
-    // Registre de production. Une fois scellé, seuls Direction et Superadmin peuvent le modifier ; le terrain
-    // peut seulement le repasser en « brouillon » (descellement) pendant la fenêtre de 48 h. Aucune suppression côté terrain.
+    // Trace imposée par la base : toute écriture sur un registre SCELLÉ doit porter l'identifiant (`lastAuditId`) d'une
+    // NOUVELLE trace du journal, créée dans le même lot (existsAfter) par le même compte. Sans trace, Google refuse l'écriture,
+    // même en dehors de l'écran.
+    function hasFreshAudit() {
+      let auditId = request.resource.data.get('lastAuditId', '');
+      return auditId is string && auditId != '' &&
+        auditId != resource.data.get('lastAuditId', '') &&
+        existsAfter(/databases/$(database)/documents/audit_logs/$(auditId)) &&
+        getAfter(/databases/$(database)/documents/audit_logs/$(auditId)).data.userUid == request.auth.uid;
+    }
+
+    // Registre de production. Une fois scellé, il ne change que par un descellement TRACÉ : Direction et Superadmin à tout
+    // moment, le terrain pendant la fenêtre libre (48 h par défaut). Un registre scellé ne se supprime pas ; seul le
+    // Superadmin vide la base avant un import SMI (purge tracée avant de commencer).
     match /production/{prodId} {
       allow read: if isApproved();
       allow create: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
-      allow update: if hasRole(['admin', 'direction']) || (
+      allow update: if (
+        hasRole(['admin', 'direction']) && (!isRealSealed(resource.data) || hasFreshAudit())
+      ) || (
         hasRole(['responsible', 'secretary']) && (
           !isRealSealed(resource.data) ||
-          (request.resource.data.get('status', '') == 'brouillon' && withinFreeUnsealWindow(prodId))
+          (request.resource.data.get('status', '') == 'brouillon' && withinFreeUnsealWindow(prodId) && hasFreshAudit())
         )
       );
-      allow delete: if hasRole(['admin', 'direction']);
+      allow delete: if isSuperAdmin() || (hasRole(['admin', 'direction']) && !isRealSealed(resource.data));
     }
 
     // Date du PREMIER scellement d'un registre (heure serveur). Création seule, jamais modifiée ni supprimée :
@@ -249,10 +263,17 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Une trace porte le compte qui l'écrit (userUid = compte connecté) et l'heure posée par Google (serverTs = heure
+    // du serveur) : personne n'écrit au nom d'un collègue ni avec une heure inventée.
+    function isValidAuditEntry() {
+      return request.resource.data.get('userUid', '') == request.auth.uid &&
+        request.resource.data.get('serverTs', null) == request.time;
+    }
+
     match /audit_logs/{logId} {
       // le Secrétaire et le Responsable consultent aussi les traces d'audit (bouton « Traces d'audit » de la Planification)
       allow read: if hasRole(['admin', 'direction', 'responsible', 'secretary']);
-      allow create: if isApproved();
+      allow create: if isApproved() && isValidAuditEntry();
       allow update, delete: if false;
     }
 

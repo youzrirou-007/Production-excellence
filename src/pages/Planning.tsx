@@ -58,7 +58,8 @@ import excellenceLogoImg from '../assets/images/excellence_logo.png';
 import type { PlanningPrintData, PrintPoste } from '../lib/planningPrint';
 import { ExcelExportButton } from '../components/ExcelExportButton';
 const PlanningCahiersCalendar = React.lazy(() => import('../components/PlanningCahiersCalendar').then(m => ({ default: m.PlanningCahiersCalendar })));
-import { AuditLogsDrawer, logPlanningAction } from '../components/AuditLogsDrawer';
+import { AuditLogsDrawer, planAuditOp } from '../components/AuditLogsDrawer';
+import { cleanForStore, diffPostes, summarizeChanges } from '../lib/changeTrace';
 import { confirmDialog, infoDialog } from '../components/ConfirmHost';
 import { notify } from '../components/ToastHost';
 import { subscribeShared } from '../lib/sharedData';
@@ -3147,7 +3148,26 @@ export const Planning: React.FC = () => {
           }
         }
       }
-      await commitPlanOps([{ kind: 'merge', ref: docRef, data: updateData }, ...planOps]);
+      // Trace préparée AVANT l'écriture et enregistrée dans le même lot que la fiche (tout ou rien).
+      // Fiche déjà enregistrée puis modifiée : chaque différence est tracée (avant → après).
+      const planChanges = docData.savedAt ? cleanForStore(diffPostes(docData.postes || {}, newPostesObj)) : [];
+      const saveAudit = planChanges.length
+        ? planAuditOp(
+            user?.email || 'Planificateur SMI',
+            'MODIFICATION PLAN',
+            'TOUS LES POSTES',
+            selectedDate,
+            `Fiche de planification du ${frDate(selectedDate)} modifiée : ${summarizeChanges(planChanges)}.`,
+            { targetDate: selectedDate, userName: operatorName, changes: planChanges, changesCount: planChanges.length }
+          )
+        : planAuditOp(
+            user?.email || 'Planificateur SMI',
+            'SAUVEGARDE PLAN',
+            'TOUS LES POSTES',
+            selectedDate,
+            "Gravure et enregistrement définitif de la planification journalière dans la base de données SMI."
+          );
+      await commitPlanOps([{ kind: 'merge', ref: docRef, data: updateData }, { kind: 'set', ref: saveAudit.ref, data: saveAudit.data }, ...planOps]);
 
       loadedModRef.current = nowStr;
       setSignatureInfo({
@@ -3174,17 +3194,6 @@ export const Planning: React.FC = () => {
         sectorChiefs, sectorBoutefeus
       );
 
-      try {
-        await logPlanningAction(
-          user?.email || 'Planificateur SMI',
-          'SAUVEGARDE PLAN',
-          'TOUS LES POSTES',
-          selectedDate,
-          "Gravure et enregistrement définitif de la planification journalière dans la base de données SMI."
-        );
-      } catch (logErr) {
-        console.warn("Audit logs error writing: ", logErr);
-      }
       setTimeout(() => setSaveStatus('idle'), 2500);
     } catch (err) {
       console.error("Erreur de sauvegarde de planification :", err);
@@ -3229,7 +3238,15 @@ export const Planning: React.FC = () => {
             validatedAtTs: serverTimestamp()
           };
 
-          await setDoc(docRef, updateValData, { merge: true });
+          // Validation et sa trace : un seul lot (tout ou rien).
+          const valAudit = planAuditOp(
+            user?.email || 'Planificateur SMI',
+            'VALIDATION PLAN',
+            'TOUS LES POSTES',
+            selectedDate,
+            `Validation officielle de la planification du ${frDate(selectedDate)} par ${validatorName}.`
+          );
+          await commitPlanOps([{ kind: 'merge', ref: docRef, data: updateValData }, { kind: 'set', ref: valAudit.ref, data: valAudit.data }]);
 
           setValidationInfo({
             validatedBy: validatorName,
@@ -3239,17 +3256,6 @@ export const Planning: React.FC = () => {
           });
           setSaveStatus('saved');
           
-          try {
-            await logPlanningAction(
-              user?.email || 'Planificateur SMI',
-              'VALIDATION PLAN',
-              'TOUS LES POSTES',
-              selectedDate,
-              `Validation officielle de la planification du ${frDate(selectedDate)} par ${validatorName}.`
-            );
-          } catch (logErr) {
-            console.warn("Audit logs error writing: ", logErr);
-          }
 
           setTimeout(() => setSaveStatus('idle'), 2500);
         } catch (err: any) {
@@ -3333,6 +3339,15 @@ export const Planning: React.FC = () => {
           }
         }
       ];
+      // Trace dans le même lot que la suppression (tout ou rien)
+      const delAudit = planAuditOp(
+        operatorEmail,
+        'SUPPRESSION PLAN',
+        'TOUS LES POSTES',
+        recordDate,
+        `Suppression définitive de toute la planification journalière du ${frDate(recordDate)}.`
+      );
+      ops.splice(1, 0, { kind: 'set', ref: delAudit.ref, data: delAudit.data });
       await commitPlanOps(ops);
 
       // anciennes demandes de déverrouillage de cette date : effacées aussi (sinon elles réapparaissent si la fiche est recréée)
@@ -3355,17 +3370,6 @@ export const Planning: React.FC = () => {
 
       notify({ type: 'success', title: 'Planification supprimée', message: `La planification du ${frDate(recordDate)} a été supprimée définitivement.` });
 
-      try {
-        await logPlanningAction(
-          operatorEmail,
-          'SUPPRESSION PLAN',
-          'TOUS LES POSTES',
-          recordDate,
-          `Suppression définitive de toute la planification journalière du ${frDate(recordDate)}.`
-        );
-      } catch (logErr) {
-        console.warn("Audit logs error writing on delete: ", logErr);
-      }
     } catch (err) {
       console.error("Erreur lors de la suppression de la planification :", err);
       safeAlert("La suppression a échoué : rien n'a été supprimé. Vérifiez la connexion puis recommencez.", "Planification SMI", "error");
@@ -3387,22 +3391,28 @@ export const Planning: React.FC = () => {
       const email = user?.email || 'Secrétaire';
       const uid = user?.uid || 'unknown-uid';
       
-      await addDoc(subCollRef, {
-        requestedBy: email,
-        requestedByUid: uid,
-        requestedAt: serverIso(),
-        reason: requestReason,
-        status: 'pending'
-      });
-
-      // Write trace in audit log
-      await logPlanningAction(
+      // Demande et trace : un seul lot (tout ou rien)
+      const reqAudit = planAuditOp(
         email,
         'DEMANDE MODIFICATION',
         'TOUS LES POSTES',
         selectedDate,
         `Demande de modification soumise pour le ${frDate(selectedDate)}. Raison : ${requestReason}`
       );
+      await commitPlanOps([
+        {
+          kind: 'set',
+          ref: doc(subCollRef),
+          data: {
+            requestedBy: email,
+            requestedByUid: uid,
+            requestedAt: serverIso(),
+            reason: requestReason,
+            status: 'pending'
+          }
+        },
+        { kind: 'set', ref: reqAudit.ref, data: reqAudit.data }
+      ]);
 
       setIsRequestModalOpen(false);
       setRequestReason('');

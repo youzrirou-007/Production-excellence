@@ -21,7 +21,7 @@ import {
 import { collection, onSnapshot, doc, deleteDoc, setDoc, query, Timestamp } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { actorFromAuth, writeAudit } from '../lib/auditTrail';
+import { actorFromAuth, writeAudit, commitWithAudit, type AuditedOp } from '../lib/auditTrail';
 import { serverNow } from '../lib/serverClock';
 import { scanForThreats, reportSecurityIncident, downloadIncidentReport, SecurityIncident } from '../lib/securityScanner';
 import hydrominesLogo from '../assets/images/excellence_logo.png';
@@ -84,10 +84,13 @@ export const Configuration: React.FC<{ embedded?: boolean }> = ({ embedded = fal
   const [lastBlockedIncident, setLastBlockedIncident] = useState<SecurityIncident | null>(null);
   const [logoDataUrl, setLogoDataUrl] = useState<string | undefined>(undefined);
 
-  /** Trace durable dans le journal d'audit (heure serveur). Ne bloque jamais l'action métier. */
+  /** Trace SEULE (événement sans autre écriture, ex. tentative d'intrusion bloquée). */
   const audit = (action: string, details: string, extra: Record<string, any> = {}) => {
     void writeAudit(actorFromAuth(currentUser, profile), action, details, extra);
   };
+  /** Action sur un compte ET sa trace : un seul lot Firestore (tout ou rien). */
+  const auditedWrite = (ops: AuditedOp[], action: string, details: string, extra: Record<string, any> = {}) =>
+    commitWithAudit(ops, actorFromAuth(currentUser, profile), action, details, extra);
 
   // Preload the logo as a dataURL so the PDF report can embed it.
   useEffect(() => {
@@ -304,13 +307,13 @@ export const Configuration: React.FC<{ embedded?: boolean }> = ({ embedded = fal
     }
 
     try {
-      await setDoc(doc(db, 'users', userId), { role: newRole }, { merge: true });
-      triggerToast(`Rôle de ${targetUser.name} mis à jour : « ${getRoleLabel(newRole)} ».`, "success");
-      audit(
+      await auditedWrite(
+        [{ type: 'set', ref: doc(db, 'users', userId), data: { role: newRole }, options: { merge: true } }],
         previousRole === 'pending' ? 'ACTIVATION_COMPTE' : 'CHANGEMENT_ROLE',
         `${targetUser.name} (${targetUser.email || userId}) : ${getRoleLabel(previousRole)} → ${getRoleLabel(newRole)}`,
         { targetUid: userId, targetEmail: targetUser.email || null, previousRole, newRole }
       );
+      triggerToast(`Rôle de ${targetUser.name} mis à jour : « ${getRoleLabel(newRole)} ».`, "success");
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, 'users/' + userId);
       triggerToast("Erreur lors de la modification du rôle.", "error");
@@ -350,14 +353,13 @@ export const Configuration: React.FC<{ embedded?: boolean }> = ({ embedded = fal
 
     try {
       if (banDuration === 'unban') {
-        await setDoc(doc(db, 'users', banningUser.id), {
+        await auditedWrite([{ type: 'set', ref: doc(db, 'users', banningUser.id), data: {
           bannedUntil: null,
           bannedUntilTs: null,
           bannedPermanently: false,
           banReason: null
-        }, { merge: true });
+        }, options: { merge: true } }], 'LEVEE_SUSPENSION', `Suspension levée pour ${targetLabel}.`, { targetUid: banningUser.id });
         triggerToast(`La suspension d'accès de ${banningUser.name} a été levée.`, "success");
-        audit('LEVEE_SUSPENSION', `Suspension levée pour ${targetLabel}.`, { targetUid: banningUser.id });
       } else {
         // Fin de suspension calculée sur l'heure SERVEUR. `bannedUntilTs` (vrai horodatage) est lu par
         // les règles Firestore ; `bannedUntil` (texte ISO) est conservé pour l'affichage.
@@ -365,20 +367,18 @@ export const Configuration: React.FC<{ embedded?: boolean }> = ({ embedded = fal
           : banDuration === '48h' ? serverNow() + 48 * 60 * 60 * 1000
           : null;
 
-        await setDoc(doc(db, 'users', banningUser.id), {
+        const durationText = banDuration === '24h' ? '24 heures' : banDuration === '48h' ? '48 heures' : 'désactivation définitive';
+        await auditedWrite([{ type: 'set', ref: doc(db, 'users', banningUser.id), data: {
           bannedUntil: untilMs ? new Date(untilMs).toISOString() : null,
           bannedUntilTs: untilMs ? Timestamp.fromMillis(untilMs) : null,
           bannedPermanently: banDuration === 'permanent',
           banReason: reasonText
-        }, { merge: true });
-
-        const durationText = banDuration === '24h' ? '24 heures' : banDuration === '48h' ? '48 heures' : 'désactivation définitive';
-        triggerToast(`Compte de ${banningUser.name} suspendu (${durationText}).`, "success");
-        audit('SUSPENSION_COMPTE', `${targetLabel} : ${durationText}. Motif : ${reasonText}`, {
+        }, options: { merge: true } }], 'SUSPENSION_COMPTE', `${targetLabel} : ${durationText}. Motif : ${reasonText}`, {
           targetUid: banningUser.id,
           duration: banDuration,
           reason: reasonText
         });
+        triggerToast(`Compte de ${banningUser.name} suspendu (${durationText}).`, "success");
       }
 
       setBanningUser(null);
@@ -419,8 +419,8 @@ export const Configuration: React.FC<{ embedded?: boolean }> = ({ embedded = fal
       message: `Supprimer la fiche de « ${userName} » ? Cette personne perd son accès immédiatement. Si elle se reconnecte un jour, une nouvelle fiche « en attente de validation » sera recréée et il faudra la valider à nouveau.`,
       onConfirm: async () => {
         try {
-          await deleteDoc(doc(db, 'users', userId));
-          audit(
+          await auditedWrite(
+            [{ type: 'delete', ref: doc(db, 'users', userId) }],
             'SUPPRESSION_COMPTE',
             `Fiche de ${userName} (${targetUser?.email || userId}, ${targetUser ? getRoleLabel(targetUser.role) : 'rôle inconnu'}) supprimée.`,
             { targetUid: userId, targetEmail: targetUser?.email || null, previousRole: targetUser?.role || null }

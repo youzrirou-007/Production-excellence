@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useCallback } from 'react';
 import { CountUp } from './Chantiers/CountUp';
 import { Plus, MapPin, Layers, Target, X, Upload, ImageIcon, Unlock, Lock, Trash2, CheckCircle, Search, Edit2, Flame, Clock, TrendingUp, TrendingDown, Calendar, CheckCircle2, AlertTriangle, Maximize2, Printer, ArrowRight, ChevronRight, ChevronLeft, Sparkles, Zap, Download, Copy, ExternalLink, RefreshCw, ArrowUpRight, ArrowDownRight } from 'lucide-react';
-import { collection, query, onSnapshot, addDoc, deleteDoc, doc, updateDoc, deleteField, where } from 'firebase/firestore';
+import { collection, query, onSnapshot, addDoc, deleteDoc, doc, updateDoc, setDoc, deleteField, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useSite } from '../contexts/SiteContext';
 import { useAuth } from '../contexts/AuthContext';
-import { actorFromAuth, writeAudit } from '../lib/auditTrail';
+import { actorFromAuth, commitWithAudit } from '../lib/auditTrail';
 import { serverIso, serverNow, serverTodayStr } from '../lib/serverClock';
 import { ChantierVoleeModal, VoleeRecord } from './TechniqueMiniere/ChantierVoleeModal';
 import { ProgressCurve, type MeterageSeriesPoint } from './Chantiers/ProgressCurve';
@@ -33,6 +33,9 @@ import { YieldByBar } from '../components/YieldByBar';
 import { confirmDialog } from '../components/ConfirmHost';
 import { notify } from '../components/ToastHost';
 import { KpiCard } from '../components/KpiCard';
+import { collectActivity, totalsByKind, dailyByKind, metersByChantier, ACTIVITY_FILTERS, ACTIVITY_KINDS, ACTIVITY_LABEL, ACTIVITY_COLOR, type ActivityFilter, type ActivityKind } from '../lib/chantierActivity';
+import { ActivityTotalPlate } from './Chantiers/ActivityTotalPlate';
+import { ActivityTabs } from './Chantiers/ActivityTabs';
 import { subscribeShared } from '../lib/sharedData';
 
 interface Chantier {
@@ -132,9 +135,10 @@ interface FailedBlast {
 // Les valeurs stockées en base ('Bure Imiter Est' / 'Imiter Est' / 'Imiter 2' / 'Imiter 1') ne changent pas —
 // on centralise ici uniquement le regroupement et la couleur, pour qu'un secteur ait la même couleur partout.
 const SECTOR_CONFIG = [
-  { id: 'imiter_est', label: 'Imiter Est', color: '#1E4B76', lightColor: '#3E76A8', matches: (s: string) => s === 'Imiter Est' || s === 'Bure Imiter Est' },
-  { id: 'imiter_2', label: 'Imiter 2', color: '#7A2E3E', lightColor: '#A85468', matches: (s: string) => s === 'Imiter 2' },
-  { id: 'imiter_1', label: 'Imiter 1', color: '#1F5C48', lightColor: '#4B9179', matches: (s: string) => s === 'Imiter 1' }
+  // Mêmes couleurs que l'Espace DT (SectorDials)
+  { id: 'imiter_est', label: 'Imiter Est', color: '#4DB877', lightColor: '#86D3A3', matches: (s: string) => s === 'Imiter Est' || s === 'Bure Imiter Est' },
+  { id: 'imiter_2', label: 'Imiter 2', color: '#1A8FD1', lightColor: '#6DB8E4', matches: (s: string) => s === 'Imiter 2' },
+  { id: 'imiter_1', label: 'Imiter 1', color: '#B8323A', lightColor: '#D9757B', matches: (s: string) => s === 'Imiter 1' }
 ] as const;
 
 const POSTE_KEYS = ['poste1', 'poste2', 'poste3'] as const;
@@ -248,6 +252,8 @@ export const Chantiers: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'gestion'>('dashboard');
   const [kpi4Alt, setKpi4Alt] = useState<boolean>(false); // false = Explosif au mètre, true = Taux de réussite
   const [curveYear, setCurveYear] = useState<string>(serverTodayStr().substring(0, 4));
+  // Type d'activité regardé (courbe, tableau) : Tout = minage + sondage T28 (décision de Yahya, 4 déc. 2026)
+  const [activity, setActivity] = useState<ActivityFilter>('all');
   const [etatChantiersOpen, setEtatChantiersOpen] = useState<'performant' | 'acceptable' | 'faible' | null>(null);
   
   // Executive Drill-Down & Fullscreen State
@@ -285,7 +291,10 @@ export const Chantiers: React.FC = () => {
   const [sizeFilter, setSizeFilter] = useState<'all' | '4' | '9' | '12'>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | AdvanceType | 'annexes'>('all');
   const [sectorFilter, setSectorFilter] = useState<string>('all');
-  const [tableSortBy, setTableSortBy] = useState<'meterage' | 'progress' | 'cadence18' | 'cadence24' | 'name'>('meterage');
+  const [tableSortBy, setTableSortBy] = useState<'meterage' | 'type' | 'progress' | 'cadence18' | 'cadence24' | 'name'>('meterage');
+  // Chantiers sans activité ni prévu sur le mois : repliés sous une ligne ouvrable
+  const [showInactive, setShowInactive] = useState(false);
+  const [watchOpen, setWatchOpen] = useState(false);
 
   // Edit State
   const [editingChantier, setEditingChantier] = useState<Chantier | null>(null);
@@ -420,7 +429,7 @@ export const Chantiers: React.FC = () => {
 
     setLoading(true);
     try {
-      await updateDoc(doc(db, 'chantiers', editingChantier.id), {
+      const chUpdate = {
         name: finalName,
         sector: editFormData.sector,
         section: editFormData.section,
@@ -432,7 +441,7 @@ export const Chantiers: React.FC = () => {
         durationMonths: newDuration > 0 ? newDuration : deleteField(),
         startDate: editFormData.startDate,
         croquisUrl: editFormData.croquisUrl
-      });
+      };
       const before = {
         name: editingChantier.name, sector: editingChantier.sector, section: chantierSection(editingChantier), advanceTypes: chantierAdvanceTypes(editingChantier),
         plannedTotalMeterage: Number(editingChantier.plannedTotalMeterage) || 0, durationMonths: oldDuration,
@@ -442,7 +451,8 @@ export const Chantiers: React.FC = () => {
         name: finalName, sector: editFormData.sector, section: editFormData.section, advanceTypes: newTypes,
         plannedTotalMeterage: newPlanned, durationMonths: newDuration, startDate: editFormData.startDate, croquis: !!editFormData.croquisUrl
       };
-      await writeAudit(auditActor(), 'MODIFICATION_CHANTIER', `Chantier « ${editingChantier.name} » modifié : ${changed.join(', ')}.`, { targetId: editingChantier.id, before, after });
+      // Modification et trace : un seul lot (tout ou rien).
+      await commitWithAudit([{ type: 'update', ref: doc(db, 'chantiers', editingChantier.id), data: chUpdate }], auditActor(), 'MODIFICATION_CHANTIER', `Chantier « ${editingChantier.name} » modifié : ${changed.join(', ')}.`, { targetId: editingChantier.id, before, after });
       setEditingChantier(null);
       showToast(`Chantier mis à jour (${changed.join(', ')}).`, "success");
     } catch (err: any) {
@@ -921,6 +931,25 @@ export const Chantiers: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allPlanningSheets, activeProductionDocs, activeChantiers, platformSettings, closuresMap]);
 
+  // Lecture par type d'activité : réalisé (minage par type + sondage T28) et prévu, une seule fois par changement de données
+  const activityLines = useMemo(
+    () => collectActivity(activeProductionDocs, allPlanningSheets, activeChantiers, { advances: platformSettings, today: serverTodayStr() }),
+    [activeProductionDocs, allPlanningSheets, activeChantiers, platformSettings]
+  );
+  const inSelectedPeriod = useCallback(
+    (date: string) => selectedMonth === 'all' || isDateInMonthPeriod(date, selectedMonth, closuresMap),
+    [selectedMonth, closuresMap]
+  );
+  const periodTotals = useMemo(() => totalsByKind(activityLines, inSelectedPeriod), [activityLines, inSelectedPeriod]);
+  const metersByFilter = useMemo(() => {
+    const out = {} as Record<ActivityFilter, number>;
+    ACTIVITY_FILTERS.forEach(f => {
+      out[f] = periodTotals.rows.filter(r => f === 'all' || r.kind === f).reduce((sum, r) => sum + r.meters, 0);
+    });
+    return out;
+  }, [periodTotals]);
+  const chantierActivity = useMemo(() => metersByChantier(activityLines, inSelectedPeriod, activity), [activityLines, inSelectedPeriod, activity]);
+
   const plannedByChantierMonth = plannedIndex.byChantierMonth;
   const plannedSite = plannedIndex.site;
 
@@ -1131,6 +1160,8 @@ export const Chantiers: React.FC = () => {
     const buckets: Record<string, Bucket> = {};
     rawByChantier.forEach(raw => {
       raw.records.forEach(r => {
+        // Filtre de type : les volées et rendements ne comptent que les lignes du type regardé
+        if (activity !== 'all' && r.advanceType !== activity) return;
         const bucketKey = granularity === 'month' ? monthKeyOfDate(r.date) : r.date.substring(0, 10);
         if (granularity === 'month' ? !bucketKey.startsWith(periodKey) : !isDateInMonthPeriod(r.date, periodKey, closuresMap)) return;
         const b = (buckets[bucketKey] ||= { meterage: 0, rounds: 0, m18: 0, r18: 0, m24: 0, r24: 0 });
@@ -1146,12 +1177,27 @@ export const Chantiers: React.FC = () => {
     // Un point à venir n'a pas de valeur (null) : la courbe s'arrête à aujourd'hui au lieu de tomber à 0.
     const today = serverTodayStr();
     const currentMonth = monthKeyOfDate(today);
-    const point = (key: string, label: string, isFuture: boolean, planned: number): MeterageSeriesPoint => {
+    // Mètres réalisés et prévus du type regardé (Tout = minage + sondage T28), même lecture que la plaque
+    const keyOf = (d: string): string | null => granularity === 'month'
+      ? (monthKeyOfDate(d).startsWith(periodKey) ? monthKeyOfDate(d) : null)
+      : (isDateInMonthPeriod(d, periodKey, closuresMap) ? d.substring(0, 10) : null);
+    const realByKey = new Map<string, number>();
+    const planByKey = new Map<string, number>();
+    activityLines.real.forEach(l => {
+      if (activity !== 'all' && l.kind !== activity) return;
+      const k = keyOf(l.date); if (k) realByKey.set(k, (realByKey.get(k) || 0) + l.meters);
+    });
+    activityLines.plan.forEach(l => {
+      if (activity !== 'all' && l.kind !== activity) return;
+      const k = keyOf(l.date); if (k) planByKey.set(k, (planByKey.get(k) || 0) + l.meters);
+    });
+    const point = (key: string, label: string, isFuture: boolean, _planned: number): MeterageSeriesPoint => {
       const b = buckets[key] || { meterage: 0, rounds: 0, m18: 0, r18: 0, m24: 0, r24: 0 };
+      const planned = planByKey.get(key) || 0;
       return {
         key,
         label,
-        meterage: isFuture ? null : Number(b.meterage.toFixed(1)),
+        meterage: isFuture ? null : Number((realByKey.get(key) || 0).toFixed(1)),
         rounds: b.rounds,
         planned: Number(planned.toFixed(1)),
         meterage18: Number(b.m18.toFixed(2)),
@@ -1489,7 +1535,9 @@ export const Chantiers: React.FC = () => {
 
     setLoading(true);
     try {
-      await addDoc(collection(db, 'chantiers'), {
+      const newChantierRef = doc(collection(db, 'chantiers'));
+      // Action et trace : un seul lot (tout ou rien).
+      await commitWithAudit([{ type: 'set', ref: newChantierRef, data: {
         name: createName,
         sector: formData.sector,
         siteId: activeSiteId,
@@ -1503,8 +1551,7 @@ export const Chantiers: React.FC = () => {
         startDate: formData.startDate,
         croquisUrl: formData.croquisUrl,
         createdAt: serverIso()
-      });
-      await writeAudit(auditActor(), 'CREATION_CHANTIER', `Chantier « ${createName} » créé (${formData.sector}, ${sectionLabelTxt(formData.section)}, ${formData.annexOnly ? 'travaux annexes seulement' : formData.advanceTypes.join(', ')}).`);
+      } }], auditActor(), 'CREATION_CHANTIER', `Chantier « ${createName} » créé (${formData.sector}, ${sectionLabelTxt(formData.section)}, ${formData.annexOnly ? 'travaux annexes seulement' : formData.advanceTypes.join(', ')}).`);
       
       // Reset form & states
       setFormData({ 
@@ -1546,8 +1593,8 @@ export const Chantiers: React.FC = () => {
       return;
     }
     try {
-      await updateDoc(doc(db, 'chantiers', id), { status: 'ouvert', closedAt: null });
-      await writeAudit(auditActor(), 'REOUVERTURE_CHANTIER', `Chantier « ${target.name} » rouvert.`);
+      // Réouverture et trace : un seul lot (tout ou rien).
+      await commitWithAudit([{ type: 'update', ref: doc(db, 'chantiers', id), data: { status: 'ouvert', closedAt: null } }], auditActor(), 'REOUVERTURE_CHANTIER', `Chantier « ${target.name} » rouvert.`);
       showToast('Chantier réouvert.', 'success');
     } catch (err: any) {
       console.error(err);
@@ -1575,12 +1622,12 @@ export const Chantiers: React.FC = () => {
     if (closeDate > today) { showToast("La date de clôture ne peut pas être dans le futur.", "error"); return; }
     if (start && closeDate < start) { showToast("La date de clôture ne peut pas précéder la date de début des travaux.", "error"); return; }
     try {
-      await updateDoc(doc(db, 'chantiers', closingChantier.id), {
+      // Clôture et trace : un seul lot (tout ou rien).
+      await commitWithAudit([{ type: 'update', ref: doc(db, 'chantiers', closingChantier.id), data: {
         status: 'fermé',
         // Midi UTC : la date choisie reste la même quel que soit le fuseau d'affichage
         closedAt: `${closeDate}T12:00:00.000Z`
-      });
-      await writeAudit(auditActor(), 'CLOTURE_CHANTIER', `Chantier « ${closingChantier.name} » clôturé au ${closeDate}.`);
+      } }], auditActor(), 'CLOTURE_CHANTIER', `Chantier « ${closingChantier.name} » clôturé au ${closeDate}.`);
       setClosingChantier(null);
       showToast('Chantier clôturé.', 'success');
     } catch (err: any) {
@@ -1659,8 +1706,8 @@ export const Chantiers: React.FC = () => {
 
     if (await confirmDialog({ title: 'Supprimer ce chantier ?', message: `Le chantier « ${target?.name || id} » sera supprimé définitivement de la plateforme.\n\nL'opération sera tracée dans le journal d'audit.`, tone: 'danger', confirmLabel: 'Supprimer définitivement' })) {
       try {
-        await deleteDoc(doc(db, 'chantiers', id));
-        await writeAudit(auditActor(), 'SUPPRESSION_CHANTIER', `Chantier « ${target?.name || id} » supprimé définitivement.`, { targetId: id, deletedSnapshot: target ? JSON.parse(JSON.stringify(target)) : null });
+        // Suppression et trace (avec la copie du chantier) : un seul lot (tout ou rien).
+        await commitWithAudit([{ type: 'delete', ref: doc(db, 'chantiers', id) }], auditActor(), 'SUPPRESSION_CHANTIER', `Chantier « ${target?.name || id} » supprimé définitivement.`, { targetId: id, deletedSnapshot: target ? JSON.parse(JSON.stringify(target)) : null });
         showToast("Le chantier a été définitivement supprimé.", 'success');
       } catch (err: any) {
         console.error(err);
@@ -2327,21 +2374,20 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
   const curveSeries = useMemo(
     () => selectedMonth === 'all' ? buildMeterageSeries('month', curveYear) : buildMeterageSeries('day', selectedMonth),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedMonth, curveYear, rawByChantier, plannedSite, closuresMap]
+    [selectedMonth, curveYear, rawByChantier, plannedSite, closuresMap, activityLines, activity]
   );
   // Objectif de la courbe annuelle : le PRÉVU de l'année dans la Planification (jamais l'objectif total des projets)
-  const curveYearPlanned = useMemo(() => curveSeries.reduce((a, p) => a + (p.planned || 0), 0), [curveSeries]);
+  const curvePlanned = useMemo(() => curveSeries.reduce((a, p) => a + (p.planned || 0), 0), [curveSeries]);
 
   // Segments du donut secteur — calcul indépendant, synchronisé sur le filtre temporel
+  // Cercle par secteur : tout le métrage de la période (minage de tous types + sondage T28), comme l'Espace DT
+  const sectorOfChantier = new Map(activeChantiers.map(c => [c.id, c.sector] as const));
   const sectorDonutSegments = SECTOR_CONFIG.map(cfg => {
-    const secChantiers = activeChantiers.filter(c => cfg.matches(c.sector));
+    const inSector = (id: string) => cfg.matches(sectorOfChantier.get(id) || '');
     let meterage = 0;
     let planned = 0;
-    secChantiers.forEach(c => {
-      const s = getChantierMonthBreakdown(c.id, selectedMonth);
-      meterage += s.totalMeterage;
-      planned += selectedMonth === 'all' ? (Number(c.plannedTotalMeterage) || 0) : s.plannedMeterage;
-    });
+    activityLines.real.forEach(l => { if (inSector(l.chantierId) && inSelectedPeriod(l.date)) meterage += l.meters; });
+    activityLines.plan.forEach(l => { if (inSector(l.chantierId) && inSelectedPeriod(l.date)) planned += l.meters; });
     return {
       id: cfg.id,
       label: cfg.label,
@@ -2420,21 +2466,6 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             {/* Lower Decorative Gold Line */}
             <div className="subtle-glow-line w-full max-w-xl mx-auto opacity-70" />
 
-            {/* Comparaison active (centrée) */}
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1.5">
-              {selectedMonth !== 'all' && previousMonth && (
-                <div className="inline-flex items-center gap-1.5 bg-white/90 backdrop-blur-md border border-[#E2C675] px-3 py-1.5 rounded-xl text-[#7C6A3E] text-[9.5px] font-black uppercase tracking-wider shadow-sm">
-                  <TrendingUp className="w-3.5 h-3.5 text-[#C9962E]" />
-                  <span>{formatMonthLabel(selectedMonth)} comparé à {formatMonthLabel(previousMonth)}</span>
-                </div>
-              )}
-              {selectedMonth === 'all' && (
-                <div className="inline-flex items-center gap-1.5 bg-white/90 backdrop-blur-md border border-[#E2C675] px-3 py-1.5 rounded-xl text-[#7C6A3E] text-[9.5px] font-black uppercase tracking-wider shadow-sm">
-                  <TrendingUp className="w-3.5 h-3.5 text-[#C9962E]" />
-                  <span>Vue globale : tout l'historique</span>
-                </div>
-              )}
-            </div>
           </div>
         </div>
       </div>
@@ -2442,10 +2473,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
       {/* Navigation Principale Centrée (Option A - Grille 3 zones équilibrées) */}
       <div className="mb-5 flex flex-col md:flex-row items-center justify-between gap-4">
         {/* Zone Gauche : Rappel contextuel discret pour équilibrer la grille */}
-        <div className="hidden md:flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-[#9C8552] flex-1">
-          <span className="w-2 h-2 rounded-full bg-[#C9962E]" />
-          <span>SMI • Division Fond</span>
-        </div>
+        <div className="hidden md:flex flex-1" />
 
         {/* Zone Centrale : Segmented Control Haute Finition parfaitement centré */}
         <div className="flex items-center justify-center">
@@ -2479,34 +2507,50 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
         <div className="hidden md:flex items-center justify-end flex-1" />
       </div>
 
-      {/* À surveiller : n'apparaît que s'il y a quelque chose à signaler (chantiers ouverts, dernier registre scellé) */}
-      {watchList.length > 0 && (
-        <div className="rounded-2xl border border-[#F0D9CC] bg-[#FFFAF6] px-4 py-3 flex flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-black uppercase tracking-wider text-[#A0634A] flex items-center gap-1.5">
-              <AlertTriangle className="w-4 h-4" /> À surveiller ({watchList.length})
-            </span>
-            <span className="text-[10px] font-bold text-[#B3A480]">
-              Au dernier registre scellé ({fmtDayFr(refDate)}) • seuils réglables dans Administration › Paramètres opérationnels
-            </span>
+      {/* À surveiller : une ligne repliée (compteurs par motif), la liste s'ouvre au clic */}
+      {watchList.length > 0 && !presentation.on && (() => {
+        const n = (k: ChantierAlert['kind']) => watchList.filter(w => w.a.kind === k).length;
+        const counts = [
+          { k: 'inactive' as const, label: 'sans volée récente', icon: <Clock className="w-3.5 h-3.5 text-[#B7791F]" /> },
+          { k: 'failed' as const, label: 'volées ratées répétées', icon: <AlertTriangle className="w-3.5 h-3.5 text-[#C1633F]" /> },
+          { k: 'decline' as const, label: 'rendement en baisse', icon: <TrendingDown className="w-3.5 h-3.5 text-[#C1633F]" /> }
+        ].map(x => ({ ...x, count: n(x.k) })).filter(x => x.count > 0);
+        return (
+          <div className="rounded-2xl border border-[#F0D9CC] bg-[#FFFAF6] px-4 py-2.5">
+            <button type="button" onClick={() => setWatchOpen(v => !v)} className="w-full flex flex-wrap items-center gap-x-4 gap-y-1 text-left cursor-pointer">
+              <span className="text-[11px] font-black uppercase tracking-wider text-[#A0634A] flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4" /> À surveiller · {watchList.length} alerte{watchList.length > 1 ? 's' : ''}
+              </span>
+              {counts.map(x => (
+                <span key={x.k} className="inline-flex items-center gap-1 text-[11px] font-bold text-[#7C6A3E]">{x.icon}{x.count} {x.label}</span>
+              ))}
+              <span className="ml-auto text-[10px] font-black text-[#A0634A]">{watchOpen ? 'Replier' : 'Voir la liste'}</span>
+            </button>
+            {watchOpen && (
+              <div className="mt-2.5 pt-2.5 border-t border-[#F0D9CC]">
+                <p className="text-[10px] font-bold text-[#B3A480] mb-2">
+                  Au dernier registre scellé ({fmtDayFr(refDate)}) • seuils réglables dans Administration › Paramètres opérationnels
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {watchList.map(({ c, a }, i) => (
+                    <button
+                      key={`${c.id}-${a.kind}-${i}`}
+                      type="button"
+                      onClick={() => setFocusedChantier(c)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-[#F0D9CC] hover:border-[#C1633F] text-[11px] text-[#3A3226] cursor-pointer transition-colors text-left"
+                      title="Ouvrir la fiche du chantier"
+                    >
+                      {a.kind === 'inactive' ? <Clock className="w-3.5 h-3.5 text-[#B7791F] shrink-0" /> : a.kind === 'failed' ? <AlertTriangle className="w-3.5 h-3.5 text-[#C1633F] shrink-0" /> : <TrendingDown className="w-3.5 h-3.5 text-[#C1633F] shrink-0" />}
+                      <strong>{chantierLabel(c)}</strong>
+                      <span className="text-[#7C6A3E]">{alertText(a)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-          <div className="flex flex-wrap gap-2">
-            {watchList.map(({ c, a }, i) => (
-              <button
-                key={`${c.id}-${a.kind}-${i}`}
-                type="button"
-                onClick={() => setFocusedChantier(c)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-[#F0D9CC] hover:border-[#C1633F] text-[11px] text-[#3A3226] cursor-pointer transition-colors text-left"
-                title="Ouvrir la fiche du chantier"
-              >
-                {a.kind === 'inactive' ? <Clock className="w-3.5 h-3.5 text-[#B7791F] shrink-0" /> : a.kind === 'failed' ? <AlertTriangle className="w-3.5 h-3.5 text-[#C1633F] shrink-0" /> : <TrendingDown className="w-3.5 h-3.5 text-[#C1633F] shrink-0" />}
-                <strong>{chantierLabel(c)}</strong>
-                <span className="text-[#7C6A3E]">{alertText(a)}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {activeTab === 'dashboard' && (
         <div className={presentation.on ? PRESENTATION_WRAPPER : 'contents'}>
@@ -2535,7 +2579,11 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 <h3 className="text-sm sm:text-base font-black text-[#1B2A44] tracking-tight mt-0.5">
                   {selectedMonth === 'all'
                     ? 'Cumul de tout l\'historique'
-                    : `Mois de ${formatMonthLabel(selectedMonth)}`}
+                    : (() => {
+                      // « Mois de septembre 2026 », « Mois d'août 2026 » : minuscule et élision devant voyelle
+                      const lower = formatMonthLabel(selectedMonth).toLocaleLowerCase('fr-FR');
+                      return /^[aeiouéâ]/.test(lower) ? `Mois d'${lower}` : `Mois de ${lower}`;
+                    })()}
                 </h3>
                 {selectedMonth !== 'all' && (() => {
                   const per = getMonthPeriod(selectedMonth, closuresMap);
@@ -2627,87 +2675,53 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             </div>
           </div>
 
+          {/* Total métrage de la période et son détail par type (même total que l'Espace DT) */}
+          <ActivityTotalPlate totals={periodTotals} periodLabel={selectedMonth === 'all' ? 'tout l\'historique' : formatMonthLabel(selectedMonth)} />
+
           {/* Nouveau bandeau KPI (Phase 4/8) — habillage marbre/or (Phase 2/7 style) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
 
-            {/* KPI 1: Avancement Métrage */}
-            <KpiCard
-              label={<>Avancement métrage {selectedMonth !== 'all' && `(${formatMonthLabel(selectedMonth)})`}</>}
-              value={<CountUp value={siteMetrics.totalMeterage} decimals={0} suffix=" m" />}
-              unit={siteMetrics.effectivePlanned > 0 ? `(${siteMetrics.progressPercent} %)` : undefined}
-              note={selectedMonth === 'all'
-                ? `Objectif cumulé des chantiers : ${fmtNum(siteMetrics.totalPlanned)} m`
-                : siteMetrics.plannedMeterageMonth > 0
-                  ? `Prévu du mois (planning) : ${fmtNum(siteMetrics.plannedMeterageMonth)} m`
-                  : 'Aucun prévu dans la planification ce mois'}
-              icon={<Target className="w-5 h-5" />}
-            >
-              {selectedMonth !== 'all' && siteMetrics.prevTotalMeterage > 0 && (
-                <span className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-md ${siteMetrics.deltaPercent >= 0 ? 'bg-[#F1F7F1] text-[#3B8F5C]' : 'bg-[#FBF1EC] text-[#C1633F]'}`}>
-                  {siteMetrics.deltaPercent >= 0 ? '+' : ''}{siteMetrics.deltaPercent} % vs mois précédent{selectedMonth === monthKeyOfDate(serverTodayStr()) ? ' (mois non terminé)' : ''}
-                </span>
-              )}
-              {(() => {
-                const vals = curveSeries.filter(p => p.meterage !== null).map(p => p.meterage as number);
-                if (vals.length < 2) return null;
-                const max = Math.max(...vals, 1);
-                const min = Math.min(...vals, 0);
-                const range = max - min || 1;
-                const points = vals.map((v, i) => `${(i / (vals.length - 1)) * 90},${20 - ((v - min) / range) * 18}`).join(' ');
-                return (
-                  <svg viewBox="0 0 90 22" style={{ width: '100%', height: 20, marginTop: 6 }} aria-hidden="true">
-                    <polyline points={points} fill="none" stroke="#C9962E" strokeWidth="1.5" />
-                  </svg>
-                );
-              })()}
-            </KpiCard>
-
-            {/* KPI 2: Moyenne de Rendement */}
+            {/* KPI 1: Taux d'avancement — avancement seul (cheminée, creusement divers et sondage à part) */}
             {(() => {
-              const kpiAvg18 = avgPerRound(siteMetrics.meterage18m, siteMetrics.rounds18m);
-              const kpiAvg24 = avgPerRound(siteMetrics.meterage24m, siteMetrics.rounds24m);
-              // Autres barres (cheminée) : moyenne à part, neutre si aucun seuil n'est réglé
-              const otherBars = barsIn(siteMetrics.byBar).filter(b => b !== '1.8m' && b !== '2.4m');
-              const empty = kpiAvg18 === null && kpiAvg24 === null && otherBars.length === 0;
+              const adv = periodTotals.rows.filter(r => r.kind === 'Avancement');
+              const advReal = adv.reduce((t, r) => t + r.meters, 0);
+              const advPlan = adv.reduce((t, r) => t + r.planMeters, 0);
+              const pct = advPlan > 0 ? Math.round((advReal / advPlan) * 100) : null;
               return (
                 <KpiCard
-                  label="Moyenne de rendement"
-                  value={empty ? '—' : ''}
-                  icon={<TrendingUp className="w-5 h-5" />}
-                >
-                  {!empty && (
-                    <div className="space-y-1.5">
-                      {kpiAvg18 !== null && (
-                        <div className="flex items-baseline flex-wrap gap-1.5">
-                          <span className={`text-xl font-black font-mono ${yieldColorClass(kpiAvg18, '1.8m')}`}>
-                            <CountUp value={kpiAvg18} decimals={2} />
-                          </span>
-                          <span className="text-xs font-bold text-[#9C8552]">m/volée</span>
-                          <span className="text-[#2E6FA8] bg-[#EAF2FA] border border-[#C7DCF0] px-2 py-0.5 rounded-md text-[10px] font-black">{siteMetrics.rounds18m} × 1,8 m</span>
-                        </div>
-                      )}
-                      {kpiAvg24 !== null && (
-                        <div className="flex items-baseline flex-wrap gap-1.5">
-                          <span className={`text-xl font-black font-mono ${yieldColorClass(kpiAvg24, '2.4m')}`}>
-                            <CountUp value={kpiAvg24} decimals={2} />
-                          </span>
-                          <span className="text-xs font-bold text-[#9C8552]">m/volée</span>
-                          <span className="text-[#3B8F5C] bg-[#F1F7F1] border border-[#DCEBDD] px-2 py-0.5 rounded-md text-[10px] font-black">{siteMetrics.rounds24m} × 2,4 m</span>
-                        </div>
-                      )}
-                      {otherBars.map(b => {
-                        const v = siteMetrics.byBar[b]!;
-                        const avg = avgPerRound(v.meters, v.rounds);
-                        if (avg === null) return null;
-                        const lvl = classifyYieldOrNull(avg, b);
+                  label={<>Taux d'avancement {selectedMonth !== 'all' && `(${formatMonthLabel(selectedMonth)})`}</>}
+                  value={pct === null ? '—' : <CountUp value={pct} decimals={0} suffix=" %" />}
+                  tone={pct === null ? 'neutral' : pct >= 100 ? 'ok' : pct >= RED_BELOW_PCT ? 'warn' : 'bad'}
+                  note={advPlan > 0
+                    ? `Avancement : ${fmtNum(advReal)} m réalisés / ${fmtNum(advPlan)} m prévus`
+                    : `Avancement : ${fmtNum(advReal)} m réalisés · aucun prévu`}
+                  icon={<Target className="w-5 h-5" />}
+                />
+              );
+            })()}
+
+            {/* KPI 2: Moyenne par type et par barre = mètres ÷ volées réalisées (volées à 0 m comprises) */}
+            {(() => {
+              const rows = periodTotals.rows.filter(r => r.kind !== 'Sondage T28' && r.rounds > 0 && r.avg !== null);
+              return (
+                <KpiCard label="Moyenne par volée" value={rows.length === 0 ? '—' : ''} icon={<TrendingUp className="w-5 h-5" />}>
+                  {rows.length > 0 && (
+                    <div className="mt-1 divide-y divide-[#F0E6CF]">
+                      {rows.map(r => {
+                        // Les seuils de rendement concernent l'avancement : les autres types restent neutres
+                        const lvl = r.kind === 'Avancement' && r.bar ? classifyYieldOrNull(r.avg as number, r.bar) : null;
                         return (
-                          <div key={b} className="flex items-baseline flex-wrap gap-1.5">
-                            <span className={`text-base font-black font-mono ${lvl === 'performant' ? 'text-[#3B8F5C]' : lvl === 'faible' ? 'text-[#C1633F]' : lvl === 'acceptable' ? 'text-[#D97706]' : 'text-slate-700'}`}>{toFixedFr(avg, 2)}</span>
-                            <span className="text-xs font-bold text-[#9C8552]">m/volée</span>
-                            <span className="text-[#7C6A3E] bg-[#FCF3E3] border border-[#E2C675] px-2 py-0.5 rounded-md text-[10px] font-black">{v.rounds} × {barLabelOf(b)}</span>
+                          <div key={`${r.kind}|${r.bar}`} className="flex items-center gap-2 py-1">
+                            <span className="w-1 h-4 rounded-full shrink-0" style={{ background: ACTIVITY_COLOR[r.kind] }} />
+                            <span className="flex-1 min-w-0 text-[10.5px] font-bold text-[#5B4A24] leading-tight">
+                              {ACTIVITY_LABEL[r.kind]}
+                              <span className="block text-[9.5px] font-semibold text-[#9C8552]">{r.rounds} vol.{r.bar ? ` · barre ${barLabelOf(r.bar)}` : ''}</span>
+                            </span>
+                            <span className={`text-sm font-black font-mono ${lvl === 'performant' ? 'text-[#3B8F5C]' : lvl === 'faible' ? 'text-[#C1633F]' : lvl === 'acceptable' ? 'text-[#D97706]' : 'text-slate-700'}`}>{toFixedFr(r.avg as number, 2)}</span>
                           </div>
                         );
                       })}
+                      <p className="pt-1 text-[9.5px] font-semibold text-[#9C8552]">m/volée = mètres ÷ volées réalisées</p>
                     </div>
                   )}
                 </KpiCard>
@@ -2750,28 +2764,30 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 
           {/* Courbe d'avancement (Phase 5/8) — habillage marbre/or (Phase 3/7 style) */}
           <div className="chantiers-flat-card p-5 mb-8">
+            <ActivityTabs value={activity} onChange={setActivity} meters={metersByFilter} />
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4 relative">
               <div>
                 <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest">
                   Courbe d'avancement {selectedMonth === 'all' ? `— année ${curveYear}` : `— ${formatMonthLabel(selectedMonth)}`}
+                  {activity !== 'all' && <span className="text-[#9C7A2B]"> · {ACTIVITY_LABEL[activity]}</span>}
                 </h3>
                 <div className="flex flex-wrap items-center gap-3 mt-1 text-[10px] font-bold text-[#9C8552]">
                   <span className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#C9962E]" />
                     {selectedMonth === 'all' ? 'Métrage mensuel réalisé (m)' : 'Métrage journalier réalisé (m)'}
                   </span>
-                  {selectedMonth !== 'all' && (
+                  {selectedMonth !== 'all' && curvePlanned > 0 && (
                     <span className="flex items-center gap-1.5">
                       <span className="w-3.5 h-0.5 border-t-2 border-dashed border-[#B3A480]" />
                       Prévu par jour (planning)
                     </span>
                   )}
-                  {(selectedMonth === 'all' ? curveYearPlanned : siteMetrics.plannedMeterageMonth) > 0 && (
+                  {curvePlanned > 0 && (
                     <span className="flex items-center gap-1.5">
                       <span className="w-3.5 h-0.5 border-t border-dotted border-[#B3A480]" />
                       {selectedMonth === 'all'
-                        ? `Cumul vs prévu de l'année (planning : ${fmtNum(curveYearPlanned)} m)`
-                        : `Cumul vs prévu du mois (planning : ${fmtNum(siteMetrics.plannedMeterageMonth)} m)`}
+                        ? `Cumul vs prévu de l'année (planning : ${fmtNum(curvePlanned)} m)`
+                        : `Cumul vs prévu du mois (planning : ${fmtNum(curvePlanned)} m)`}
                     </span>
                   )}
                 </div>
@@ -2787,12 +2803,17 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 </button>
               )}
             </div>
+            {activity !== 'all' && (metersByFilter[activity] || 0) === 0 && (
+              <p className="mb-3 text-[11px] font-bold text-[#9C8552]">
+                {activity === 'Sondage T28' ? 'Aucun sondage' : `Aucun mètre de ${ACTIVITY_LABEL[activity].toLowerCase()}`} sur la période.
+              </p>
+            )}
             <div className="flex flex-col lg:flex-row gap-5 relative">
               <div className="flex-1 min-w-0">
                 <ProgressCurve
                   series={curveSeries}
                   granularity={selectedMonth === 'all' ? 'month' : 'day'}
-                  target={selectedMonth === 'all' ? curveYearPlanned : siteMetrics.plannedMeterageMonth}
+                  target={curvePlanned}
                   targetLabel={selectedMonth === 'all' ? "Cumul vs prévu de l'année" : 'Cumul vs prévu du mois'}
                   onPointClick={(point) => {
                     if (selectedMonth === 'all') {
@@ -2839,71 +2860,14 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             </div>
           </div>
 
-{/* 3 grandes cartes (Phase 6/8) — habillage marbre/or (Phase 4/7 style) */}
-<div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
-
-  {/* Carte 1 : Réalisé vs prévu — un seul chiffre global masque les écarts, d'où le détail par chantier */}
-  <div className="chantiers-flat-card p-5">
-    <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest mb-4">
-      {selectedMonth === 'all' ? 'Réalisé vs objectif' : 'Réalisé vs prévu'}
-    </h3>
-    <div className="flex items-end justify-between mb-3 gap-3">
-      <div>
-        <span className="text-[10px] font-black text-[#9C8552] uppercase tracking-wide block mb-0.5">Réalisé</span>
-        <span className="text-xl font-black text-[#1B2A44] font-mono">{fmtNum(siteMetrics.totalMeterage)} m</span>
-      </div>
-      <div className="text-right">
-        <span className="text-[10px] font-black text-[#9C8552] uppercase tracking-wide block mb-0.5">
-          {selectedMonth === 'all' ? 'Objectif cumulé' : 'Prévu (planning)'}
-        </span>
-        <span className="text-xl font-black text-[#B3A480] font-mono">
-          {siteMetrics.effectivePlanned > 0 ? `${fmtNum(siteMetrics.effectivePlanned)} m` : '—'}
-        </span>
-      </div>
-    </div>
-    {siteMetrics.effectivePlanned > 0 ? (
-      <span className={`inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-1 rounded-lg bg-white border border-[#ECE4D3] ${rateTextClass(siteMetrics.progressPercent)}`}>
-        {siteMetrics.progressPercent >= 100 ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
-        {siteMetrics.progressPercent} % {selectedMonth === 'all' ? 'de l\'objectif cumulé' : 'du prévu'}
-      </span>
-    ) : (
-      <span className="text-[11px] font-bold text-[#B3A480] italic">Aucun prévu dans la planification pour cette période</span>
-    )}
-    {(() => {
-      // Détail par chantier ouvert : le total peut être « dans la cible » alors qu'un chantier dépasse et un autre est à l'arrêt
-      const open = chantierGapList;
-      const above = open.filter(c => c.totalMeterage >= c.plannedMeterage).length;
-      const below = open.filter(c => c.totalMeterage > 0 && c.totalMeterage < c.plannedMeterage).length;
-      const zero = open.filter(c => c.totalMeterage <= 0).length;
-      if (open.length === 0) return null;
-      return (
-        <div className="mt-3 grid grid-cols-3 gap-1.5 text-center">
-          <div className="rounded-lg bg-[#F1F7F1] border border-[#DCEBDD] py-1.5"><div className="text-sm font-black text-[#3B8F5C] font-mono">{above}</div><div className="text-[9px] font-bold text-[#5B7F63] uppercase">{selectedMonth === 'all' ? 'Objectif atteint' : 'Prévu atteint'}</div></div>
-          <div className="rounded-lg bg-[#FDF6E7] border border-[#F1E0B8] py-1.5"><div className="text-sm font-black text-[#B7791F] font-mono">{below}</div><div className="text-[9px] font-bold text-[#9C7A3A] uppercase">En dessous</div></div>
-          <div className="rounded-lg bg-[#FBF1EC] border border-[#F0D9CC] py-1.5"><div className="text-sm font-black text-[#C1633F] font-mono">{zero}</div><div className="text-[9px] font-bold text-[#A0634A] uppercase">Sans avancement</div></div>
-        </div>
-      );
-    })()}
-    {worstGapChantier && worstGapChantier.deltaPercent < 0 && (
-      <div className="mt-3 pt-3 border-t border-dashed border-[#ECE0C4]">
-        <span className="text-[10px] font-black text-[#B3A480] uppercase tracking-wide block mb-1">
-          {selectedMonth === 'all' ? 'Chantier ouvert le moins avancé' : 'Plus gros retard sur le prévu'}
-        </span>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold text-[#3A3226] truncate">{chantierLabel(worstGapChantier)}</span>
-          <span className={`text-xs font-black whitespace-nowrap ${rateTextClass(worstGapChantier.pct)}`}>
-            {fmtNum(worstGapChantier.totalMeterage)} / {fmtNum(worstGapChantier.plannedMeterage)} m ({worstGapChantier.pct} %)
-          </span>
-        </div>
-      </div>
-    )}
-  </div>
+{/* 2 grandes cartes — le réalisé vs prévu est déjà porté par la plaque « Total métrage » */}
+<div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
 
   {/* Carte 2: Métrage par Secteur */}
   <div className="chantiers-flat-card p-5">
     <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest mb-2 relative">Métrage par secteur</h3>
     <div className="relative">
-      <SectorDonut segments={sectorDonutSegments} totalMeterage={siteMetrics.totalMeterage} planLabel={selectedMonth === 'all' ? "de l'objectif" : 'du prévu'} />
+      <SectorDonut segments={sectorDonutSegments} totalMeterage={periodTotals.total.meters} planLabel={selectedMonth === 'all' ? "de l'objectif" : 'du prévu'} />
     </div>
   </div>
 
@@ -3149,6 +3113,18 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 </button>
                 <button
                   type="button"
+                  onClick={() => setTableSortBy('type')}
+                  className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                    tableSortBy === 'type'
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-xs'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                  }`}
+                  title="Trier par type : avancement, cheminée, creusement divers, sondage T28, puis métrage"
+                >
+                  Type
+                </button>
+                <button
+                  type="button"
                   onClick={() => setTableSortBy('progress')}
                   className={`px-2.5 py-1 rounded-lg text-[9.5px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                     tableSortBy === 'progress'
@@ -3207,7 +3183,9 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
           {SECTOR_CONFIG.map((cfg, cfgIdx) => {
             // Mode présentation : un secteur par écran (flèches ← →)
             if (presentation.on && presSector !== null && presSector !== cfgIdx) return null;
-            const secChantiers = filteredChantiers.filter(c => cfg.matches(c.sector));
+            // Le bouton de type au-dessus de la courbe filtre aussi les lignes
+            const secChantiers = filteredChantiers.filter(c => cfg.matches(c.sector)
+              && (activity === 'all' || (chantierActivity.get(c.id)?.kinds.has(activity) ?? false)));
             if (secChantiers.length === 0) return null;
 
             // Tri intelligent et réactif des chantiers selon le filtre actif
@@ -3216,10 +3194,19 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               const statsB = getChantierMonthBreakdown(b.id, selectedMonth);
 
               if (tableSortBy === 'meterage') {
-                if (statsB.totalMeterage !== statsA.totalMeterage) {
-                  return statsB.totalMeterage - statsA.totalMeterage;
-                }
+                const ra = chantierActivity.get(a.id)?.real || 0, rb = chantierActivity.get(b.id)?.real || 0;
+                if (rb !== ra) return rb - ra;
                 return (Number(b.plannedTotalMeterage) || 0) - (Number(a.plannedTotalMeterage) || 0);
+              }
+              if (tableSortBy === 'type') {
+                const rank = (id: string, c: Chantier) => {
+                  const kinds = [...(chantierActivity.get(id)?.kinds ?? new Set(chantierAdvanceTypes(c) as ActivityKind[]))];
+                  const idx = kinds.map(k => ACTIVITY_KINDS.indexOf(k)).filter(i => i >= 0);
+                  return idx.length ? Math.min(...idx) : ACTIVITY_KINDS.length;
+                };
+                const ra = rank(a.id, a), rb = rank(b.id, b);
+                if (ra !== rb) return ra - rb;
+                return (chantierActivity.get(b.id)?.real || 0) - (chantierActivity.get(a.id)?.real || 0);
               }
               if (tableSortBy === 'progress') {
                 const planA = selectedMonth === 'all' ? (Number(a.plannedTotalMeterage) || 0) : statsA.plannedMeterage;
@@ -3240,6 +3227,15 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               }
               return a.name.localeCompare(b.name);
             });
+            // Inactif sur le mois = ni ligne de registre (minage, annexes, sondage) ni prévu sur la période
+            const isIdle = (c: Chantier) => {
+              if (selectedMonth === 'all') return false;
+              const st = getChantierMonthBreakdown(c.id, selectedMonth);
+              const ca = chantierActivity.get(c.id);
+              return st.totalRounds === 0 && st.totalMeterage === 0 && st.failedRounds === 0 && !ca;
+            };
+            const idleChantiers = sortedSecChantiers.filter(isIdle);
+            const shownChantiers = showInactive ? sortedSecChantiers : sortedSecChantiers.filter(c => !isIdle(c));
 
             return (
               <div key={cfg.id} className="mb-8 rounded-2xl overflow-hidden border border-[#ECE4D3] chantiers-flat-card">
@@ -3258,14 +3254,14 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                     <thead>
                       <tr className="bg-[#FCF9F1]">
                         <th className="text-left px-4 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Chantier</th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Section</th>
+                        <th className="text-left px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Type</th>
                         <th className="text-right px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
                           {selectedMonth === 'all' ? 'Objectif' : 'Prévu mois'}
                         </th>
                         <th className="text-right px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
                           {selectedMonth === 'all' ? 'Réalisé cumulé' : 'Réalisé mois'}
                         </th>
-                        <th className="text-left px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap w-[18%]">
+                        <th className="text-left px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap w-[13%]">
                           {selectedMonth === 'all' ? 'Galerie • % de l\'objectif' : '% du prévu'}
                         </th>
                         <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title={`Métrage par mois clôturé, de ${monthShortLabel(lastClosedMonths[0])} à ${monthShortLabel(lastClosedMonths[lastClosedMonths.length - 1])}`}>
@@ -3275,41 +3271,64 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                         <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Ratées</th>
                         <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Succès</th>
                         <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title="Mètres par volée, chaque barre avec ses propres seuils">Cadence par barre</th>
-                        <th className="text-center px-4 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Activité</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {sortedSecChantiers.map((c, idx) => {
+                      {shownChantiers.map((c, idx) => {
                         const stats = getChantierMonthBreakdown(c.id, selectedMonth);
+                        const ca = chantierActivity.get(c.id);
                         const isMonthView = selectedMonth !== 'all';
-                        const hasActivity = stats.totalRounds > 0 || stats.totalMeterage > 0;
+                        // Réalisé de la ligne = minage du type regardé + sondage T28 (Tout = les deux)
+                        const realValue = ca?.real || 0;
+                        const sondageValue = ca?.sondage || 0;
+                        const hasActivity = stats.totalRounds > 0 || stats.totalMeterage > 0 || realValue > 0 || (ca?.kinds.size ?? 0) > 0;
                         const plannedValue = isMonthView
-                          ? stats.plannedMeterage
+                          ? (ca?.planned || 0)
                           : (c.plannedTotalMeterage || stats.plannedMeterage);
                         // Pourcentage réel (non plafonné) ; seule la barre graphique est limitée à sa largeur
+                        // Le sondage T28 n'est jamais planifié : le % du prévu se lit sur le minage seul
                         const progressPct = plannedValue > 0
-                          ? Math.round((stats.totalMeterage / plannedValue) * 100)
+                          ? Math.round(((realValue - sondageValue) / plannedValue) * 100)
                           : null;
+                        const kindsShown: ActivityKind[] = ca && ca.kinds.size > 0
+                          ? ACTIVITY_KINDS.filter(k => ca.kinds.has(k))
+                          : (chantierAdvanceTypes(c) as ActivityKind[]).filter(k => ACTIVITY_KINDS.includes(k));
                         return (
                           <tr
                             key={c.id}
                             onClick={() => setFocusedChantier(c)}
                             className={`border-t border-[#F1EAD6] hover:bg-[#FCF3E3] cursor-pointer transition-colors ${idx % 2 === 1 ? 'bg-[#FEFCF7]' : ''}`}
                           >
-                            <td className="px-4 py-2.5 font-bold text-[#3A3226] whitespace-nowrap">
-                              <div className="flex items-center gap-1.5">
-                                <span>{chantierLabel(c)}</span>
+                            <td className="px-4 py-2.5 font-bold text-[#3A3226] min-w-[180px] max-w-[250px]">
+                              <div className="flex items-start gap-1.5">
                                 {isMonthView && hasActivity && (
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Actif sur ce mois" />
+                                  <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Actif sur ce mois" />
                                 )}
+                                <span className="leading-snug">{chantierLabel(c)}<span className="block text-[9.5px] font-semibold text-[#B3A480]">Section {sectionLabelTxt(chantierSection(c))}{!isMonthView && c.status !== 'ouvert' && <span className="ml-1.5 px-1.5 rounded bg-[#F1EEE6] text-[#9C8552]">Fermé</span>}</span></span>
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5 text-center text-[#9C8552] whitespace-nowrap">{sectionLabelTxt(chantierSection(c))}</td>
+                            <td className="px-2.5 py-2.5">
+                              <div className="flex flex-wrap gap-1 max-w-[150px]">
+                                {kindsShown.length === 0
+                                  ? <span className="text-[9.5px] font-bold text-slate-400">Annexes</span>
+                                  : kindsShown.map(k => (
+                                    <span key={k} className="inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.5 rounded-md border whitespace-nowrap"
+                                      style={{ color: ACTIVITY_COLOR[k], borderColor: ACTIVITY_COLOR[k] + '55', background: ACTIVITY_COLOR[k] + '12' }}>
+                                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: ACTIVITY_COLOR[k] }} />
+                                      {k === 'Creusement divers' ? 'Creus. divers' : k}
+                                    </span>
+                                  ))}
+                              </div>
+                            </td>
                             <td className="px-2.5 py-2.5 text-right text-[#9C8552] font-mono whitespace-nowrap">
                               {plannedValue > 0 ? `${fmtNum(plannedValue)} m` : '—'}
                             </td>
-                            <td className="px-2.5 py-2.5 text-right text-[#3A3226] font-mono font-semibold whitespace-nowrap">
-                              {stats.totalMeterage > 0 ? `${fmtNum(stats.totalMeterage)} m` : '0 m'}
+                            <td
+                              className="px-2.5 py-2.5 text-right text-[#3A3226] font-mono font-semibold whitespace-nowrap"
+                              title={sondageValue > 0 ? `Minage ${fmtNum(realValue - sondageValue)} m · Sondage T28 ${fmtNum(sondageValue)} m` : undefined}
+                            >
+                              {realValue > 0 ? `${fmtNum(realValue)} m` : '0 m'}
+                              {sondageValue > 0 && <span className="block text-[9px] font-bold text-[#7A5CA8]">dont sondage {fmtNum(sondageValue)} m</span>}
                             </td>
                             <td className="px-2.5 py-2.5">
                               {!isMonthView && insightsByChantier.get(c.id) ? (
@@ -3344,24 +3363,24 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                                 ? <YieldByBar byBar={stats.byBar} size="sm" showCount={false} />
                                 : <span className="text-[#5B4A2A]">-</span>}
                             </td>
-                            <td className="px-4 py-2.5 text-center">
-                              {isMonthView ? (
-                                <span className={`text-[9.5px] font-black px-2 py-0.5 rounded-md whitespace-nowrap ${
-                                  hasActivity ? 'bg-[#F1F7F1] text-[#3B8F5C] border border-[#DCEBDD]' : 'bg-slate-100 text-slate-400 border border-slate-200'
-                                }`}>
-                                  {hasActivity ? 'Actif ce mois' : 'Inactif'}
-                                </span>
-                              ) : (
-                                <span className={`text-[10px] font-black px-2 py-0.5 rounded-md whitespace-nowrap ${
-                                  c.status === 'ouvert' ? 'bg-[#F1F7F1] text-[#3B8F5C]' : 'bg-[#F1EEE6] text-[#9C8552]'
-                                }`}>
-                                  {c.status === 'ouvert' ? 'Ouvert' : 'Fermé'}
-                                </span>
-                              )}
-                            </td>
                           </tr>
                         );
                       })}
+                      {idleChantiers.length > 0 && (
+                        <tr className="border-t border-[#F1EAD6]">
+                          <td colSpan={10} className="px-4 py-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowInactive(v => !v)}
+                              className="text-[10px] font-black text-[#9C8552] hover:text-[#5B4A2A] cursor-pointer"
+                            >
+                              {showInactive
+                                ? 'Replier les chantiers inactifs'
+                                : `${idleChantiers.length} chantier${idleChantiers.length > 1 ? 's' : ''} inactif${idleChantiers.length > 1 ? 's' : ''} ce mois — afficher`}
+                            </button>
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>

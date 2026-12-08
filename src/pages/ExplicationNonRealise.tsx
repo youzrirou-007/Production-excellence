@@ -50,7 +50,7 @@ import { KpiCard } from '../components/KpiCard';
 import { PresenceExplanations } from '../components/PresenceExplanations';
 import { findChantierForRow } from '../lib/chantierProgress';
 import { isDateInClosedMonth } from '../lib/registerSeal';
-import { actorFromAuth, writeAudit } from '../lib/auditTrail';
+import { actorFromAuth, commitWithAudit } from '../lib/auditTrail';
 
 // Types inside the page
 interface Chantier {
@@ -443,18 +443,16 @@ export const ExplicationNonRealise: React.FC = () => {
 
     setSavingId(gap.id);
     try {
-      await setDoc(doc(db, 'non_realisation_explanations', gap.id), payload);
       // Traçabilité : l'ancienne version (cause, remarque, auteur) reste aussi dans le journal d'audit
-      await writeAudit(
-        actorFromAuth(user, profile),
+      // Action et trace : un seul lot (tout ou rien).
+      await commitWithAudit([{ type: 'set', ref: doc(db, 'non_realisation_explanations', gap.id), data: payload }], actorFromAuth(user, profile),
         before ? 'MODIFICATION_EXPLICATION' : 'CREATION_EXPLICATION',
         `${GAP_KIND_LABELS[gap.kind]} du ${frDate(gap.date)} (${gap.posteLabel}, ${gap.chantierName}) : ${STATUS_LABEL[finalStatus]}${finalStatus === 'explained' ? ` — ${causeLabel}` : ''}.`,
         {
           targetId: gap.id,
           before: before ? { status: before.status, cause: before.cause, causeLabel: before.causeLabel, remarks: before.remarks ?? before.otherDetails ?? null, reportedBy: before.reportedBy, reportedAt: before.reportedAt } : null,
           after: { status: finalStatus, cause: finalCause, causeLabel, remarks: remarks || null }
-        }
-      );
+        });
       clearDraft(gap.id);
       // Arriéré (mois calendaire de l'écart) : un écart qui était à justifier vient d'être traité → un de moins.
       // Écriture best-effort : un échec ne bloque pas l'explication déjà enregistrée.

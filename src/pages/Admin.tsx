@@ -5,7 +5,8 @@ import { collection, query, onSnapshot, deleteDoc, doc, getDocs, orderBy, limit,
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { approvePlanningUnlock, rejectPlanningUnlock, formatDateTimeFr, approveApprovalRequest, rejectApprovalRequest, APPROVAL_TYPE_LABEL, type ApprovalRequest } from '../lib/approvals';
-import { actorFromAuth, writeAudit } from '../lib/auditTrail';
+import { actorFromAuth, commitWithAudit, type AuditedOp } from '../lib/auditTrail';
+import { fmtKg } from '../lib/formatNumber';
 import { serverIso, serverNow, serverTodayStr } from '../lib/serverClock';
 import { isFutureMonth, validateClosure } from '../lib/closureRules';
 import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
@@ -99,12 +100,12 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
             if (payload.archive) {
               // Le collaborateur figure dans des plannings / registres : sa fiche est conservée (Inactif) pour que son nom
               // reste affiché dans tous les anciens rapports. Il n'est plus proposé en saisie.
-              await updateDoc(doc(db, 'personnel', payload.id), { status: 'inactif', retireLe: serverIso(), retirePar: user?.email || '' });
-              void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_RETRAIT', `Retrait du collaborateur ${payload.id} (${payload.name || ''}) : fiche conservée en Inactif, présent dans ${payload.count || 0} journée(s).`, { matricule: payload.id });
+              // Action et trace : un seul lot (tout ou rien).
+              await commitWithAudit([{ type: 'update', ref: doc(db, 'personnel', payload.id), data: { status: 'inactif', retireLe: serverIso(), retirePar: user?.email || '' } }], actorFromAuth(user, profile), 'EFFECTIF_RETRAIT', `Retrait du collaborateur ${payload.id} (${payload.name || ''}) : fiche conservée en Inactif, présent dans ${payload.count || 0} journée(s).`, { matricule: payload.id });
               showCustomAlert('success', `${payload.name || payload.id} est retiré de l'effectif actif. Son nom reste visible dans les anciens rapports.`);
             } else {
-              await deleteDoc(doc(db, 'personnel', payload.id));
-              void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_SUPPRESSION', `Suppression du collaborateur ${payload.id} (${payload.name || ''}), sans historique.`, { matricule: payload.id });
+              // Action et trace : un seul lot (tout ou rien).
+              await commitWithAudit([{ type: 'delete', ref: doc(db, 'personnel', payload.id) }], actorFromAuth(user, profile), 'EFFECTIF_SUPPRESSION', `Suppression du collaborateur ${payload.id} (${payload.name || ''}), sans historique.`, { matricule: payload.id });
             }
           } catch (err: any) {
             console.error("Error deleting employee: ", err);
@@ -120,20 +121,18 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
           }
           try {
             const closedAtIso = serverIso();
-            await setDoc(doc(db, 'settings', 'closures'), {
+            // Action et trace : un seul lot (tout ou rien).
+            await commitWithAudit([{ type: 'set', ref: doc(db, 'settings', 'closures'), data: {
               [m]: {
                 closedBy: user?.displayName || user?.email || 'Administrateur SMI',
                 closedAt: closedAtIso,
                 closureDate,
                 month: m
               }
-            }, { merge: true });
-            await writeAudit(
-              actorFromAuth(user, profile),
+            }, options: { merge: true } }], actorFromAuth(user, profile),
               'CLOTURE_MOIS',
               `Clôture du mois ${m} (date de clôture ${closureDate}).`,
-              { month: m, closureDate }
-            );
+              { month: m, closureDate });
             showCustomAlert('success', `Mois ${m} clôturé.`);
           } catch (err: any) {
             showCustomAlert('error', `Erreur lors de la clôture : ${err.message}`);
@@ -142,13 +141,11 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
           const m = payload.month;
           const cls = payload.closure;
           try {
-            await updateDoc(doc(db, 'settings', 'closures'), { [m]: deleteField() });
-            await writeAudit(
-              actorFromAuth(user, profile),
+            // Action et trace : un seul lot (tout ou rien).
+            await commitWithAudit([{ type: 'update', ref: doc(db, 'settings', 'closures'), data: { [m]: deleteField() } }], actorFromAuth(user, profile),
               'REOUVERTURE_MOIS',
               `Réouverture du mois ${m} (clôturé à l'origine par ${cls?.closedBy || '—'}).`,
-              { month: m, originalClosedBy: cls?.closedBy || '', originalClosedAt: cls?.closedAt || '' }
-            );
+              { month: m, originalClosedBy: cls?.closedBy || '', originalClosedAt: cls?.closedAt || '' });
             showCustomAlert('success', `Mois ${m} réouvert avec succès.`);
           } catch (err: any) {
             showCustomAlert('error', `Erreur lors de la réouverture : ${err.message}`);
@@ -528,6 +525,8 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
 
       let deletedCount = 0;
       let updatedCount = 0;
+      // Toutes les écritures du nettoyage et leur trace partent dans un seul lot (tout ou rien).
+      const cleanOps: AuditedOp[] = [];
 
       for (const [key, docList] of groups.entries()) {
         // Keep the document whose id equals the matricule; otherwise keep the richest one
@@ -550,18 +549,14 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
           }
         }
         if (Object.keys(mergedFill).length > 0) {
-          try { await updateDoc(keepDoc.ref, mergedFill); Object.assign(keepDoc.data, mergedFill); } catch (err) { console.error('Fusion des champs impossible:', keepDoc.id, err); }
+          cleanOps.push({ type: 'update', ref: keepDoc.ref, data: mergedFill }); Object.assign(keepDoc.data, mergedFill);
         }
 
         // Delete all extra duplicate documents
         for (const duplicate of docList) {
           if (duplicate.id !== keepDoc.id) {
-            try {
-              await deleteDoc(duplicate.ref);
-              deletedCount++;
-            } catch (err) {
-              console.error("Erreur suppression doublon:", duplicate.id, err);
-            }
+            cleanOps.push({ type: 'delete', ref: duplicate.ref });
+            deletedCount++;
           }
         }
 
@@ -575,17 +570,13 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
         }
 
         if (Object.keys(updates).length > 0) {
-          try {
-            await updateDoc(keepDoc.ref, updates);
-            updatedCount++;
-          } catch (err) {
-            console.error("Erreur mise à jour document conservé:", keepDoc.id, err);
-          }
+          cleanOps.push({ type: 'update', ref: keepDoc.ref, data: updates });
+          updatedCount++;
         }
       }
 
       const msg = `${deletedCount} doublons supprimés avec succès, ${updatedCount} affectations harmonisées.`;
-      if (deletedCount > 0 || updatedCount > 0) void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_NETTOYAGE_DOUBLONS', msg);
+      if (cleanOps.length > 0) await commitWithAudit(cleanOps, actorFromAuth(user, profile), 'EFFECTIF_NETTOYAGE_DOUBLONS', msg);
       if (!isAuto || deletedCount > 0) {
         showCustomAlert("success", `Nettoyage terminé : ${msg}`);
       }
@@ -634,7 +625,8 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
     setLoading(true);
     try {
       // Use matricule as document ID to guarantee uniqueness in Firestore
-      await setDoc(doc(db, 'personnel', cleanMat), {
+      // Ajout et trace : un seul lot (tout ou rien).
+      await commitWithAudit([{ type: 'set', ref: doc(db, 'personnel', cleanMat), data: {
         matricule: cleanMat,
         nom: formData.nom.trim().toUpperCase(),
         prenom: formData.prenom.trim(),
@@ -643,7 +635,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
         status: formData.status,
         currentPost: formData.currentPost || 'Poste 1',
         rotationGroup: formData.rotationGroup || 'default'
-      });
+      } }], actorFromAuth(user, profile), 'EFFECTIF_AJOUT', `Ajout du collaborateur ${cleanMat} (${formData.nom.trim().toUpperCase()} ${formData.prenom.trim()}).`, { matricule: cleanMat });
       setShowAdd(false);
       setFormData({
         matricule: '',
@@ -655,7 +647,6 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
         currentPost: 'Poste 1',
         rotationGroup: 'default'
       });
-      void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_AJOUT', `Ajout du collaborateur ${cleanMat} (${formData.nom.trim().toUpperCase()} ${formData.prenom.trim()}).`, { matricule: cleanMat });
       showCustomAlert("success", `Collaborateur ${cleanMat} ajouté avec succès.`);
     } catch (err: any) {
       console.error("Error adding employee: ", err);
@@ -715,14 +706,12 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
     };
 
     try {
-      if (matriculeChanged) {
-        // Migrate: create the new doc (id = new matricule), then remove the old one.
-        await setDoc(doc(db, 'personnel', newMat), payload);
-        await deleteDoc(doc(db, 'personnel', id));
-      } else {
-        await updateDoc(doc(db, 'personnel', id), payload);
-      }
-      void writeAudit(actorFromAuth(user, profile), 'EFFECTIF_MODIFICATION',
+      // Modification et trace : un seul lot (tout ou rien). Changement de matricule : nouvelle fiche + suppression
+      // de l'ancienne dans le même lot, donc jamais de fiche perdue ou en double.
+      const editOps: AuditedOp[] = matriculeChanged
+        ? [{ type: 'set', ref: doc(db, 'personnel', newMat), data: payload }, { type: 'delete', ref: doc(db, 'personnel', id) }]
+        : [{ type: 'update', ref: doc(db, 'personnel', id), data: payload }];
+      await commitWithAudit(editOps, actorFromAuth(user, profile), 'EFFECTIF_MODIFICATION',
         `Modification du collaborateur ${id}${matriculeChanged ? ` (nouveau matricule ${newMat})` : ''} : ${newNom} ${payload.prenom}, ${payload.fonction}, ${payload.sector}, ${payload.status}.`, { matricule: newMat });
       setEditingId(null);
     } catch (err: any) {
@@ -907,7 +896,10 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
             
             {/* Premium Gold Shimmer Title */}
             <h1 className="gold-title my-1 select-none text-[15px] sm:text-lg md:text-[20px] lg:text-[22px] tracking-[0.06em] whitespace-normal sm:whitespace-nowrap leading-none text-center">
-              GESTION DU PERSONNEL
+              {subTab === 'parametres' ? 'PARAMÈTRES DE LA PLATEFORME'
+                : subTab === 'comptes' ? 'COMPTES ET ACCÈS'
+                : subTab === 'demandes' ? 'DEMANDES À DÉCIDER'
+                : 'GESTION DU PERSONNEL'}
             </h1>
             
             {/* Lower Decorative Gold Line */}
@@ -915,7 +907,10 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
 
             {/* Elegant Subtitle directly on banner */}
             <p className="uppercase tracking-[0.2em] my-1.5 block text-[9px] md:text-[10px] font-extrabold text-slate-700 text-center">
-              HYDROMINES • Personnel, affectations et effectifs
+              {subTab === 'parametres' ? 'HYDROMINES • Règles de saisie, explosifs théoriques et clôtures'
+                : subTab === 'comptes' ? 'HYDROMINES • Rôles, activations et suspensions'
+                : subTab === 'demandes' ? 'HYDROMINES • Descellements et réouvertures de mois'
+                : 'HYDROMINES • Personnel, affectations et effectifs'}
             </p>
           </div>
 
@@ -1030,7 +1025,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
           )}
 
           {/* SEARCH AND SECTOR QUICK TABS */}
-          <div className="bg-white border border-slate-200 p-4 space-y-4 shadow-sm">
+          <div className="bg-white rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3 shadow-sm">
             <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
               <div className="relative w-full md:max-w-md">
                 <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
@@ -1275,7 +1270,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                           <div className="mx-auto w-12 h-12 rounded-full bg-amber-50 flex items-center justify-center text-[#b8860b]">
                             <Briefcase className="w-6 h-6" />
                           </div>
-                          <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider">
+                          <h4 className="text-[17px] font-black tracking-[-.01em] text-slate-900">
                             Aucun collaborateur enregistré dans la base de données
                           </h4>
                           <p className="text-[11px] text-slate-500 leading-relaxed font-medium">
@@ -1300,7 +1295,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
         !isSuperAdmin ? (
           <div className="bg-white border border-slate-200 p-10 shadow-sm text-center space-y-3">
             <AlertTriangle className="w-10 h-10 text-[#8B0000] mx-auto" />
-            <h3 className="text-sm font-black uppercase text-[#8B0000] tracking-wide">Accès refusé</h3>
+            <h3 className="text-[19px] font-black tracking-[-.015em] text-slate-900">Accès refusé</h3>
             <p className="text-xs font-bold text-slate-500 uppercase tracking-wider max-w-md mx-auto">
               L'onglet Paramètres est réservé au super-administrateur. Rapproche-toi de lui pour toute modification de la configuration de la plateforme.
             </p>
@@ -1308,11 +1303,12 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
         ) : (
         /* PARAMETERS PLATEFORME - EXTREMELY POLISHED SECTORS, ENGINES AND LUBRICANTS EDITOR */
         <div className="bg-white border border-slate-200 p-6 space-y-6 shadow-sm">
-          <div className="border-b border-slate-100 pb-3">
-            <h3 className="text-sm font-black uppercase text-[#8B0000] tracking-wide">
-              Paramètres Globaux de la Plateforme S.M.I
+          <div className="border-b-2 border-slate-900 pb-3">
+            <div className="text-[9.5px] font-black uppercase tracking-[.22em] text-[#B8860B]">Administration · Paramètres</div>
+            <h3 className="text-[21px] font-black tracking-[-.015em] text-slate-900 mt-1">
+              Paramètres globaux de la plateforme SMI
             </h3>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">
+            <p className="text-[11.5px] text-slate-500 mt-1">
               Configuration des listes restrictives pour le Registre de poste (la saisie manuelle est interdite).
             </p>
           </div>
@@ -1320,9 +1316,9 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             
             {/* CARD 1: ENGINS (LHD) */}
-            <div className="border border-slate-200 p-4 space-y-4">
+            <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
               <div className="flex items-center justify-between border-b pb-2">
-                <span className="font-black text-xs uppercase text-slate-800">Engins de Charge (LHD)</span>
+                <span className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em]">Engins de Charge (LHD)</span>
                 <span className="font-mono text-[9px] font-bold text-slate-400">({platformSettings.engines.length} actifs)</span>
               </div>
               <div className="space-y-1 max-h-80 overflow-y-auto">
@@ -1357,8 +1353,8 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                             const nextSectors = { ...(platformSettings.engineSectors || {}) };
                             delete nextSectors[eng];
                             setPlatformSettings(prev => ({ ...prev, engines: updated, engineSectors: nextSectors }));
-                            await setDoc(doc(db, 'settings', 'platform'), { engines: updated, engineSectors: nextSectors }, { mergeFields: ['engines', 'engineSectors'] });
-                            void writeAudit(actorFromAuth(user, profile), 'PARAMETRES_ENGIN_SUPPRIME', `Engin ${eng} retiré de la liste des engins.`);
+                            // Action et trace : un seul lot (tout ou rien).
+                            await commitWithAudit([{ type: 'set', ref: doc(db, 'settings', 'platform'), data: { engines: updated, engineSectors: nextSectors }, options: { mergeFields: ['engines', 'engineSectors'] } }], actorFromAuth(user, profile), 'PARAMETRES_ENGIN_SUPPRIME', `Engin ${eng} retiré de la liste des engins.`);
                           } catch (err) {
                             console.error("Erreur de suppression de l'engin:", err);
                           }
@@ -1405,8 +1401,8 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                       try {
                         const updated = [...platformSettings.engines, trimmedEng];
                         setPlatformSettings(prev => ({ ...prev, engines: updated }));
-                        await setDoc(doc(db, 'settings', 'platform'), { engines: updated }, { merge: true });
-                        void writeAudit(actorFromAuth(user, profile), 'PARAMETRES_ENGIN_AJOUTE', `Engin ${trimmedEng} ajouté à la liste des engins.`);
+                        // Action et trace : un seul lot (tout ou rien).
+                        await commitWithAudit([{ type: 'set', ref: doc(db, 'settings', 'platform'), data: { engines: updated }, options: { merge: true } }], actorFromAuth(user, profile), 'PARAMETRES_ENGIN_AJOUTE', `Engin ${trimmedEng} ajouté à la liste des engins.`);
                         setNewEngine('');
                       } catch (err) {
                         console.error("Erreur d'ajout de l'engin:", err);
@@ -1428,9 +1424,9 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                 await setDoc(doc(db, 'settings', 'platform'), { pumpingPoints: updated }, { merge: true });
               };
               return (
-                <div className="border border-slate-200 p-4 space-y-4">
+                <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
                   <div className="flex items-center justify-between border-b pb-2">
-                    <span className="font-black text-xs uppercase text-slate-800">Points de Pompage</span>
+                    <span className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em]">Points de Pompage</span>
                     <span className="font-mono text-[9px] font-bold text-slate-400">({points.length} actifs)</span>
                   </div>
                   <div className="space-y-1 max-h-60 overflow-y-auto">
@@ -1515,47 +1511,50 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
           {/* SECTION: PARAMÈTRES OPÉRATIONNELS */}
           <OperationRulesPanel canEdit={isSuperAdmin} />
 
-          <div className="border-t border-slate-100 pt-5 mt-4 space-y-4">
-            <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider flex items-center gap-2">
+          <div className="border-t border-slate-100 pt-6 mt-5 space-y-4">
+            <div className="border-b-2 border-slate-900 pb-3">
+            <div className="text-[9.5px] font-black uppercase tracking-[.22em] text-[#B8860B]">Administration · Paramètres</div>
+            <h4 className="text-[21px] font-black tracking-[-.015em] text-slate-900 mt-1 flex items-center gap-2">
               <Settings className="w-4 h-4" /> Paramètres Opérationnels
             </h4>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+            <p className="text-[11.5px] text-slate-500">
               Configuration globale des rendements, KPI de minage et consommations d'explosifs théoriques.
             </p>
+            </div>
             
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {/* Groupe 1: Avancement par type de barre */}
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
-                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
+                <h5 className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em] border-b border-slate-100 pb-2 flex items-center gap-1.5">
                   <Ruler className="w-3.5 h-3.5" /> Avancement par barre
                 </h5>
                 <div className="grid grid-cols-2 gap-2">
                   <div className="flex flex-col gap-1">
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Barre 1,8m (m)</label>
+                    <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">Barre 1,8m (m)</label>
                     <input 
                       type="number" 
                       step="0.1" 
                       value={operationalSettings.advance_18m}
                       onChange={(e) => setOperationalSettings(prev => ({ ...prev, advance_18m: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white"
                     />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Barre 2,4m (m)</label>
+                    <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">Barre 2,4m (m)</label>
                     <input 
                       type="number" 
                       step="0.1" 
                       value={operationalSettings.advance_24m}
                       onChange={(e) => setOperationalSettings(prev => ({ ...prev, advance_24m: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white"
                     />
                   </div>
                 </div>
               </div>
 
               {/* Seuils de rendement ÉDITABLES (src/lib/yieldClassification.ts). Appliqués à toutes les pages après enregistrement. */}
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
-                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
+                <h5 className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em] border-b border-slate-100 pb-2 flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5" /> KPI Barre 1,8 m (m/volée)
                 </h5>
                 <div className="grid grid-cols-2 gap-2">
@@ -1563,20 +1562,20 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                     <label className="text-[9px] font-bold uppercase tracking-wider text-emerald-700">Performant ≥</label>
                     <input type="number" step="0.1" min="0" value={configEdits.yP18}
                       onChange={(e) => setConfigEdits(p => ({ ...p, yP18: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                   </div>
                   <div className="flex flex-col gap-1">
                     <label className="text-[9px] font-bold uppercase tracking-wider text-rose-700">Faible ≤</label>
                     <input type="number" step="0.1" min="0" value={configEdits.yF18}
                       onChange={(e) => setConfigEdits(p => ({ ...p, yF18: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                   </div>
                 </div>
                 <p className="text-[9px] text-slate-400 italic">Entre les deux : Acceptable.</p>
               </div>
 
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
-                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
+                <h5 className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em] border-b border-slate-100 pb-2 flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5" /> KPI Barre 2,4 m (m/volée)
                 </h5>
                 <div className="grid grid-cols-2 gap-2">
@@ -1584,88 +1583,88 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                     <label className="text-[9px] font-bold uppercase tracking-wider text-emerald-700">Performant ≥</label>
                     <input type="number" step="0.1" min="0" value={configEdits.yP24}
                       onChange={(e) => setConfigEdits(p => ({ ...p, yP24: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                   </div>
                   <div className="flex flex-col gap-1">
                     <label className="text-[9px] font-bold uppercase tracking-wider text-rose-700">Faible ≤</label>
                     <input type="number" step="0.1" min="0" value={configEdits.yF24}
                       onChange={(e) => setConfigEdits(p => ({ ...p, yF24: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                   </div>
                 </div>
                 <p className="text-[9px] text-slate-400 italic">Entre les deux : Acceptable.</p>
               </div>
 
               {/* Tolérance écart explosifs ÉDITABLE (src/lib/explosifsDeviation.ts). */}
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
-                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
+                <h5 className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em] border-b border-slate-100 pb-2 flex items-center gap-1.5">
                   <Bomb className="w-3.5 h-3.5" /> Tolérance écart explosifs
                 </h5>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">± Pourcentage</label>
+                  <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">± Pourcentage</label>
                   <input type="number" step="1" min="1" max="100" value={configEdits.tolerancePct}
                     onChange={(e) => setConfigEdits(p => ({ ...p, tolerancePct: Number(e.target.value) || 0 }))}
-                    className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                    className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                 </div>
                 <p className="text-[9px] text-slate-400 italic">Au-delà de ± cette valeur, l'écart ANFO réel / théorique est signalé (sur ou sous-consommation).</p>
               </div>
 
               {/* Délai libre terrain ÉDITABLE (src/lib/operationalDelays.ts). Les règles Firestore lisent la même valeur. */}
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
-                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
+                <h5 className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em] border-b border-slate-100 pb-2 flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5" /> Délai libre terrain
                 </h5>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Heures</label>
+                  <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">Heures</label>
                   <input type="number" step="1" min="1" value={configEdits.freeWindowHours}
                     onChange={(e) => setConfigEdits(p => ({ ...p, freeWindowHours: Number(e.target.value) || 0 }))}
-                    className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                    className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                 </div>
                 <p className="text-[9px] text-slate-400 italic">Fenêtre pendant laquelle le terrain supprime un tir raté ou descelle un registre sans validation. Au-delà : demande à la Direction.</p>
               </div>
 
               {/* Seuils du bandeau « À surveiller » de la page Chantiers (src/lib/chantierInsights.ts) */}
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
-                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
+                <h5 className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em] border-b border-slate-100 pb-2 flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5" /> Chantiers à surveiller
                 </h5>
                 <div className="grid grid-cols-3 gap-2">
                   <div className="flex flex-col gap-1">
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Sans volée (jours)</label>
+                    <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">Sans volée (jours)</label>
                     <input type="number" step="1" min="1" value={operationalSettings.chantierAlertInactiveDays}
                       onChange={(e) => setOperationalSettings(p => ({ ...p, chantierAlertInactiveDays: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Volées ratées</label>
+                    <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">Volées ratées</label>
                     <input type="number" step="1" min="1" value={operationalSettings.chantierAlertFailedCount}
                       onChange={(e) => setOperationalSettings(p => ({ ...p, chantierAlertFailedCount: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">En (jours)</label>
+                    <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">En (jours)</label>
                     <input type="number" step="1" min="1" value={operationalSettings.chantierAlertFailedWindowDays}
                       onChange={(e) => setOperationalSettings(p => ({ ...p, chantierAlertFailedWindowDays: Number(e.target.value) || 0 }))}
-                      className="text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                   </div>
                 </div>
                 <p className="text-[9px] text-slate-400 italic">Un chantier ouvert est signalé s'il n'a aucune volée depuis ce nombre de jours, ou s'il cumule ce nombre de volées ratées sur la période indiquée. Le rendement en baisse 3 semaines de suite est toujours signalé. Les arrêts du ruban de galerie utilisent le même nombre de jours.</p>
                 <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 flex-1">Rotation : signaler un agent au même poste depuis (semaines)</label>
+                  <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400 flex-1">Rotation : signaler un agent au même poste depuis (semaines)</label>
                   <input type="number" step="1" min="2" max="8" value={operationalSettings.rotationStuckWeeks}
                     onChange={(e) => setOperationalSettings(p => ({ ...p, rotationStuckWeeks: Number(e.target.value) || 0 }))}
-                    className="w-20 text-xs border border-slate-300 p-2 font-black outline-none focus:border-[#8B0000] bg-white text-center rounded shadow-xs" />
+                    className="w-20 h-9 rounded-lg border border-slate-200 px-3 text-[13px] font-semibold tabular-nums text-center outline-none focus:border-slate-900 bg-white" />
                 </div>
                 <p className="text-[9px] text-slate-400 italic">Page Rotation, onglet « Historique 8 semaines » : un agent qui tourne normalement et reste au même poste depuis ce nombre de semaines est signalé (entre 2 et 8).</p>
               </div>
 
               {/* Nom de marque des rapports PDF ÉDITABLE (src/lib/reportBranding.ts). Appliqué aux rapports générés. */}
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3">
-                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3">
+                <h5 className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em] border-b border-slate-100 pb-2 flex items-center gap-1.5">
                   <Settings className="w-3.5 h-3.5" /> Nom du site (rapports PDF)
                 </h5>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500">Nom affiché en tête des rapports</label>
+                  <label className="text-[9.5px] font-black uppercase tracking-[.1em] text-slate-400">Nom affiché en tête des rapports</label>
                   <input type="text" value={configEdits.reportSiteName}
                     onChange={(e) => setConfigEdits(p => ({ ...p, reportSiteName: e.target.value }))}
                     placeholder={REPORT_SITE_NAME_DEFAULT}
@@ -1675,8 +1674,8 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
               </div>
 
               {/* Explosifs : le calcul technique est la source unique (src/pages/TechniqueMiniere/explosifsCalc.ts) — lecture seule */}
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded space-y-3 col-span-1 md:col-span-2 lg:col-span-2">
-                <h5 className="text-[10px] font-black uppercase text-slate-700 tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1">
+              <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,.04),0_8px_24px_-18px_rgba(15,23,42,.35)] p-5 space-y-3 col-span-1 md:col-span-2 lg:col-span-2">
+                <h5 className="text-[11.5px] font-black uppercase text-slate-900 tracking-[.09em] border-b border-slate-100 pb-2 flex items-center gap-1">
                   <Bomb className="w-3.5 h-3.5" /> Explosifs — calcul technique (lecture seule)
                 </h5>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[10px] font-bold">
@@ -1688,7 +1687,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                         return (
                           <div key={bar} className="flex justify-between gap-2 bg-white border border-slate-200 rounded px-2 py-1.5">
                             <span className="text-slate-600 uppercase">Barre {bar}m</span>
-                            <span className="font-mono text-slate-800">{d.totalHoles} trous • {d.anfoKgTotal} kg ANFO • {d.tovexCartouches} cart. TOVEX • {d.amorces} amorces</span>
+                            <span className="font-mono text-slate-800">{d.totalHoles} trous • {fmtKg(d.anfoKgTotal)} kg ANFO • {d.tovexCartouches} cart. TOVEX • {d.amorces} amorces</span>
                           </div>
                         );
                       })}
@@ -1732,39 +1731,45 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                     return;
                   }
                   try {
-                    await setDoc(doc(db, 'platform_settings', 'config'), {
+                    const cfgData = {
                       advance_18m: adv18,
                       advance_24m: adv24,
                       chantierAlertInactiveDays: Math.round(Number(operationalSettings.chantierAlertInactiveDays)) || 4,
                       chantierAlertFailedCount: Math.round(Number(operationalSettings.chantierAlertFailedCount)) || 2,
                       chantierAlertFailedWindowDays: Math.round(Number(operationalSettings.chantierAlertFailedWindowDays)) || 7,
                       rotationStuckWeeks: Math.round(Number(operationalSettings.rotationStuckWeeks)) || 4,
-                    }, { merge: true });
+                    };
+
                     const yieldPayload = {
                       '1.8m': { performant: Number(yP18), faible: Number(yF18) },
                       '2.4m': { performant: Number(yP24), faible: Number(yF24) },
                     };
                     const siteNameClean = (reportSiteName || '').trim() || REPORT_SITE_NAME_DEFAULT;
-                    await setDoc(doc(db, 'settings', 'platform'), {
+                    const platData = {
                       yieldThresholds: yieldPayload,
                       explosifsTolerancePct: Number(tolerancePct),
                       freeWindowHours: Number(freeWindowHours),
                       reportSiteName: siteNameClean,
-                    }, { merge: true });
+                    };
+
+                    // Les deux réglages et leur trace : un seul lot (tout ou rien).
+                    await commitWithAudit([
+                      { type: 'set', ref: doc(db, 'platform_settings', 'config'), data: cfgData, options: { merge: true } },
+                      { type: 'set', ref: doc(db, 'settings', 'platform'), data: platData, options: { merge: true } },
+                    ], actorFromAuth(user, profile), 'PARAMETRES_MODIFIES',
+                      `Paramètres opérationnels enregistrés : avancement 1,8 m = ${adv18} m, 2,4 m = ${adv24} m ; seuils de rendement 1,8 m (${yP18}/${yF18}) et 2,4 m (${yP24}/${yF24}) ; tolérance explosifs ${tolerancePct} % ; délai libre ${freeWindowHours} h ; rotation bloquée ${operationalSettings.rotationStuckWeeks} sem. ; chantiers à surveiller (${chantierAlertInactiveDays} j, ${chantierAlertFailedCount} ratés/${chantierAlertFailedWindowDays} j).`);
                     // Application immédiate dans cette session ; les autres postes appliquent au prochain chargement.
                     setYieldThresholds(yieldPayload);
                     setExplosifsTolerancePct(Number(tolerancePct));
                     setFreeWindowHours(Number(freeWindowHours));
                     setReportSiteName(siteNameClean);
-                    void writeAudit(actorFromAuth(user, profile), 'PARAMETRES_MODIFIES',
-                      `Paramètres opérationnels enregistrés : avancement 1,8 m = ${adv18} m, 2,4 m = ${adv24} m ; seuils de rendement 1,8 m (${yP18}/${yF18}) et 2,4 m (${yP24}/${yF24}) ; tolérance explosifs ${tolerancePct} % ; délai libre ${freeWindowHours} h ; rotation bloquée ${operationalSettings.rotationStuckWeeks} sem. ; chantiers à surveiller (${chantierAlertInactiveDays} j, ${chantierAlertFailedCount} ratés/${chantierAlertFailedWindowDays} j).`);
                     showCustomAlert('success', "Paramètres opérationnels enregistrés avec succès !");
                   } catch (err) {
                     console.error("Erreur de sauvegarde des paramètres:", err);
                     showCustomAlert('error', "Une erreur est survenue lors de l'enregistrement des paramètres.");
                   }
                 }}
-                className="px-5 py-2.5 bg-[#8B0000] text-white text-[10px] font-black uppercase tracking-wider rounded-none hover:bg-red-800 transition-colors flex items-center gap-2 shadow-sm"
+                className="px-5 py-2.5 bg-[#8B0000] text-white text-[11px] font-black uppercase tracking-wider rounded-lg hover:bg-red-800 transition-colors flex items-center gap-2 shadow-sm"
               >
                 <Save className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Enregistrer les paramètres opérationnels
               </button>
@@ -1772,13 +1777,16 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
           </div>
 
           {/* SECTION: CAPACITÉS DES ENGINS LHD */}
-          <div className="border-t border-slate-100 pt-5 mt-4 space-y-2">
-            <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider flex items-center gap-2">
+          <div className="border-t border-slate-100 pt-6 mt-5 space-y-2">
+            <div className="border-b-2 border-slate-900 pb-3">
+            <div className="text-[9.5px] font-black uppercase tracking-[.22em] text-[#B8860B]">Administration · Paramètres</div>
+            <h4 className="text-[21px] font-black tracking-[-.015em] text-slate-900 mt-1 flex items-center gap-2">
               <Tractor className="w-3.5 h-3.5 text-slate-700" /> Capacités des Godets LHD (en m³ foisonné)
             </h4>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+            <p className="text-[11.5px] text-slate-500">
               Définissez la capacité du godet par engin LHD, en m³ foisonné (déblai stérile). Valeurs actuelles : ST2D (ancienne, 3 t) ≈ 1,7 m³ · ST2G (nouvelle, 3,6 t) ≈ 2,0 m³.
             </p>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-3 bg-slate-50 border border-slate-200 p-4 rounded">
               {(() => {
                 const DEFAULT_CAPS: Record<string, number> = {
@@ -1815,8 +1823,8 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                             return;
                           }
                           try {
-                            await setDoc(doc(db, 'settings', 'platform'), { lhdBucketCapacities: { ...caps, [key]: val } }, { merge: true });
-                            void writeAudit(actorFromAuth(user, profile), 'PARAMETRES_GODET_LHD', `Capacité du godet ${key} réglée à ${val} m³.`);
+                            // Action et trace : un seul lot (tout ou rien).
+                            await commitWithAudit([{ type: 'set', ref: doc(db, 'settings', 'platform'), data: { lhdBucketCapacities: { ...caps, [key]: val } }, options: { merge: true } }], actorFromAuth(user, profile), 'PARAMETRES_GODET_LHD', `Capacité du godet ${key} réglée à ${val} m³.`);
                           } catch (err) {
                             console.error("Erreur de mise à jour lhdBucketCapacities:", err);
                             showCustomAlert('error', "La capacité du godet n'a pas pu être enregistrée.");
@@ -1833,13 +1841,16 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
           </div>
 
           {/* SECTION: CLÔTURE MENSUELLE DES ACTIVITÉS MINE */}
-          <div className="border-t border-slate-100 pt-5 mt-4 space-y-2">
-            <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider flex items-center gap-2">
+          <div className="border-t border-slate-100 pt-6 mt-5 space-y-2">
+            <div className="border-b-2 border-slate-900 pb-3">
+            <div className="text-[9.5px] font-black uppercase tracking-[.22em] text-[#B8860B]">Administration · Paramètres</div>
+            <h4 className="text-[21px] font-black tracking-[-.015em] text-slate-900 mt-1 flex items-center gap-2">
               <Lock className="w-4 h-4" /> Clôture Mensuelle des Activités de Production &amp; Planning
             </h4>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+            <p className="text-[11.5px] text-slate-500">
               Verrouiller définitivement l'ensemble des données d'un mois de l'exercice. Plus aucune modification ne sera autorisée après clôture.
             </p>
+            </div>
 <div className="flex items-center gap-2">
               <label className="text-[10px] font-black uppercase tracking-wider text-slate-500">Année</label>
               <select value={closureYear} onChange={(e) => setClosureYear(e.target.value)} className="text-xs border border-slate-300 bg-white px-2 py-1 font-bold rounded cursor-pointer" aria-label="Année de clôture">
@@ -1911,7 +1922,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                               payload: { month: m, closureDate }
                             });
                           }}
-                          className="w-full bg-[#141414] hover:bg-red-700 text-white font-black text-[9.5px] uppercase py-1 px-2.5 transition-colors cursor-pointer text-center rounded border-0"
+                          className="w-full h-9 bg-slate-900 hover:bg-[#8B0000] text-white font-black text-[10.5px] uppercase tracking-[.06em] transition-colors cursor-pointer text-center rounded-lg border-0"
                         >
                           <Lock className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Clôturer le mois
                         </button>
@@ -1929,10 +1940,10 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
         <div className="bg-white border border-slate-200 p-6 space-y-6 shadow-sm font-sans">
           <div className="border-b border-slate-100 pb-3 flex justify-between items-center">
             <div>
-              <h3 className="text-sm font-black uppercase text-[#8B0000] tracking-wide">
+              <h3 className="text-[19px] font-black tracking-[-.015em] text-slate-900">
                 <Lock className="w-4 h-4 inline-block mr-1.5 align-[-3px]" />Demandes de Déverrouillage Exceptionnel (Niveau 2)
               </h3>
-              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">
+              <p className="text-[11.5px] text-slate-500 mt-1">
                 Historique des demandes de dérogation sur les plannings de plus de 24 h. Le traitement se fait aussi depuis la cloche de l'en-tête.
               </p>
             </div>

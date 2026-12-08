@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Hammer, Clock, X, TrendingUp, Sparkles, AlertTriangle, Save, RotateCcw, CheckCircle, Info, Layers, Wrench, Gauge, Trash2, Clock3, UserCheck, User, Lock, Pencil, Sun, CloudSun, Moon, Siren, Calendar, ClipboardList, Archive, Package, BookOpen, Star, HelpCircle } from 'lucide-react';
-import { collection, query, onSnapshot, setDoc, doc, where, getDoc, runTransaction, serverTimestamp, deleteField } from 'firebase/firestore';
+import { collection, query, onSnapshot, setDoc, doc, where, getDoc, getDocs, runTransaction, serverTimestamp, deleteField } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useSite } from '../contexts/SiteContext';
 import { getDocId } from '../lib/siteHelpers';
 import { barLabelOf, classifyYieldOrNull, countsInYieldAverage } from '../lib/yieldClassification';
-import { ADVANCE_TYPES, ALL_BARS, ANNEX_TYPES, addToBarTotals, advanceOf, advanceTypeOfRow, allowedBars, annexTypesOf, barOfRow, barsIn, chantierAdvanceTypes, chantierSection, defaultBar, normalizeAdvanceTypeName, parseBar, parseSection, readAnnexType, sectionOfRow as sectionOfMinageRow, theoreticalExplosives, type AdvanceType, type BarTotalsMap, type BarType, type ChantierSondage, type SectionM2 } from '../lib/operationTypes';
+import { ADVANCE_TYPES, ALL_BARS, ANNEX_TYPES, addToBarTotals, rendementOverBar, advanceOf, advanceTypeOfRow, allowedBars, annexTypesOf, barOfRow, barsIn, chantierAdvanceTypes, chantierSection, defaultBar, normalizeAdvanceTypeName, parseBar, parseSection, readAnnexType, sectionOfRow as sectionOfMinageRow, theoreticalExplosives, type AdvanceType, type BarTotalsMap, type BarType, type ChantierSondage, type SectionM2 } from '../lib/operationTypes';
 import { YieldByBar } from '../components/YieldByBar';
 import { AnnexRealCell } from '../components/registre/AnnexRealCell';
 import { annexDetailText, annexFieldsReset, tenth, whole } from '../lib/annexPlanRow';
@@ -25,11 +25,14 @@ import { isSealedRegister, effectiveRegisterStatus } from '../lib/registerStatus
 import { monthKeyForDate, ClosuresMap } from '../lib/closurePeriods';
 import { buildAlignedDays } from '../lib/alignedDays';
 import { buildDaySummaries } from '../lib/daySummaries';
-import { toFixedFr } from '../lib/formatNumber';
+import { fmtKg, fmtTovexKg, toFixedFr } from '../lib/formatNumber';
 import { serverNow, serverIso } from '../lib/serverClock';
 import { actorFromAuth, buildAuditEntry } from '../lib/auditTrail';
 import { submitApprovalRequest, formatDateTimeFr, type ApprovalRequest } from '../lib/approvals';
 import { UNSEAL_REASON_MIN, buildUnsealWrite, firstSealedMsOf, isDateInClosedMonth, isUnsealWindowOpen, sealDocRef, unsealWindowEndsAt } from '../lib/registerSeal';
+import { cleanForStore, diffPostes, summarizeChanges } from '../lib/changeTrace';
+import { getFreeWindowHours } from '../lib/operationalDelays';
+import { TraceEntry } from '../components/TraceChanges';
 import { format } from 'date-fns';
 import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
 import { confirmDialog, infoDialog } from '../components/ConfirmHost';
@@ -694,6 +697,20 @@ export const Production: React.FC = () => {
   // fenêtre de descellement libre de 48 h pour le terrain. `null` = inconnu (registre scellé avant cette règle, ou pas encore scellé).
   const [firstSealedMs, setFirstSealedMs] = useState<number | null>(null);
   // Demande de descellement (> 48 h) déjà envoyée par l'utilisateur pour le registre affiché, en attente de la Direction.
+  // Historique tracé du registre affiché (descellements, rescellements avec avant → après)
+  const [registerHistory, setRegisterHistory] = useState<any[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  useEffect(() => {
+    setHistoryOpen(false);
+    if (!selectedDate) { setRegisterHistory([]); return; }
+    const q = query(collection(db, 'audit_logs'), where('targetDate', '==', selectedDate));
+    const unsub = onSnapshot(q, snap => {
+      setRegisterHistory(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }))
+        .filter((l: any) => l.action === 'DESCELLAGE' || l.action === 'RESCELLEMENT')
+        .sort((a: any, b: any) => String(b.timestamp || '').localeCompare(String(a.timestamp || ''))));
+    }, () => setRegisterHistory([]));
+    return () => unsub();
+  }, [selectedDate]);
   const [pendingUnsealRequest, setPendingUnsealRequest] = useState<ApprovalRequest | null>(null);
   // Dialogue « motif » du descellement (direct) ou de la demande à la Direction.
   const [unsealDialog, setUnsealDialog] = useState<{ mode: 'direct' | 'request'; reason: string; busy: boolean; error: string } | null>(null);
@@ -728,13 +745,6 @@ export const Production: React.FC = () => {
   const [planFoundType, setPlanFoundType] = useState<'same_date' | 'yesterday' | 'none'>('none');
   const [structureEditMode, setStructureEditMode] = useState<boolean>(false);
   
-  // Chef checklist modal states for Module 2
-  const [showChefChecklistModal, setShowChefChecklistModal] = useState(false);
-  const [checklistAlignment, setChecklistAlignment] = useState<'conforme' | 'non_conforme' | null>(null);
-  const [checklistDepth, setChecklistDepth] = useState<'conforme' | 'non_conforme' | null>(null);
-  const [checklistTamping, setChecklistTamping] = useState<'conforme' | 'non_conforme' | null>(null);
-  const [checklistTovex, setChecklistTovex] = useState<'conforme' | 'non_conforme' | null>(null);
-  const [checklistSequence, setChecklistSequence] = useState<'conforme' | 'non_conforme' | null>(null);
   
   // Custom non-blocking popups
   // Explications déjà traitées pour la date affichée (expliquées ou « non justifiées »).
@@ -1817,22 +1827,6 @@ export const Production: React.FC = () => {
         setIsTemplateLoaded(false);
         localTemplateLoaded = false;
 
-        // Load chef checklist for Module 2
-        const checklistData = docData?.chefChecklist || null;
-        if (checklistData) {
-          setChecklistAlignment(checklistData.alignment || null);
-          setChecklistDepth(checklistData.depth || null);
-          setChecklistTamping(checklistData.tamping || null);
-          setChecklistTovex(checklistData.tovex || null);
-          setChecklistSequence(checklistData.sequence || null);
-        } else {
-          setChecklistAlignment(null);
-          setChecklistDepth(null);
-          setChecklistTamping(null);
-          setChecklistTovex(null);
-          setChecklistSequence(null);
-        }
-
         // Poste absent du registre déjà enregistré : on le reprend de la planification de la veille (s'il y en a une),
         // au lieu de le vider en « saisie libre ».
         const fillPostFromPlan = (postName: string, postKey: 'poste1' | 'poste2' | 'poste3'): boolean => {
@@ -1928,12 +1922,6 @@ export const Production: React.FC = () => {
 
       } else {
         // No production, try loaded daily_planning_sheets
-        setChecklistAlignment(null);
-        setChecklistDepth(null);
-        setChecklistTamping(null);
-        setChecklistTovex(null);
-        setChecklistSequence(null);
-        
         // Force loading only from yesterday's planning (D-1) as today's production is linked to yesterday's plan
         const planSnap = await getDoc(doc(db, 'daily_planning_sheets', getDocId(activeSiteId, yesterdayDateStr)));
         if (stale()) return;
@@ -2246,6 +2234,9 @@ export const Production: React.FC = () => {
     const { setMinageRows, minageRows } = getPostState(postName);
     const clone = [...minageRows];
     const rowWrapper = clone[index];
+    // Entiers ≥ 0 : un demi-trou, un demi-trou chargé ou une demi-amorce n'existent pas sur le terrain.
+    // Même garde-fou que le tableau des travaux annexes (updateBoulonnageCell).
+    if (['realHoles', 'chargedHoles', 'amorces'].includes(field as string)) value = whole(value) ?? 0;
     const updatedReel = { ...rowWrapper.reel, [field]: value };
     
     // If volée is marked as failed/ratée, force quantities to zero for production metrics
@@ -2519,31 +2510,6 @@ export const Production: React.FC = () => {
     setBoulonnageRows(clone);
   };
 
-  // Helper to calculate daily totals of planned vs realized meterage for checklist validation
-  const calculateTotalsForChecklist = () => {
-    let totalMeteragePlanned = 0;
-    let totalMeterageRealised = 0;
-    const postsListCheck = ['Poste 1', 'Poste 2', 'Poste 3'];
-    
-    for (const pName of postsListCheck) {
-      const { minageRows } = getPostState(pName);
-      if (Array.isArray(minageRows)) {
-        for (const row of minageRows) {
-          // Planned meterage
-          const planMet = Number(row.plan?.meterage) || 0;
-          totalMeteragePlanned += planMet;
-
-          // Realised meterage
-          const rMet = row.reel?.realMeterage !== undefined && row.reel?.realMeterage !== null
-            ? row.reel.realMeterage
-            : (row.reel?.meterage !== undefined ? row.reel?.meterage : 0);
-          totalMeterageRealised += (Number(rMet) || 0);
-        }
-      }
-    }
-    return { totalPlanned: totalMeteragePlanned, totalRealised: totalMeterageRealised };
-  };
-
   const validateEnteredMatricules = (): boolean => {
     if (!employees || employees.length === 0) {
       // liste RH pas encore chargée : on ne laisse rien passer sans contrôle
@@ -2639,7 +2605,7 @@ export const Production: React.FC = () => {
     return true;
   };
 
-  // Save Workbook (Opens Checklist Modal first for Module 2)
+  // Save Workbook : contrôles, puis scellement
   const saveWorkbook = async () => {
     if (isMonthClosed) {
       safeAlert("ERREUR : Ce mois est clôturé et verrouillé. Aucune modification n'est permise.", "Mois Clôturé", "error");
@@ -2663,6 +2629,10 @@ export const Production: React.FC = () => {
         if ((r.reel?.chantierId) && !r.reel?.advanceType) {
           annexIssues.push(`${pName}, minage ligne ${i + 1} (${chantiers.find(c => c.id === r.reel.chantierId)?.name || 'chantier'}) : choisissez le type d'avancement`);
         }
+        // Un rendement ne peut pas dépasser la longueur de la barre (physiquement impossible)
+        if (r.reel?.chantierId && !r.reel?.volee_ratee && rendementOverBar(r.reel?.realMeterage, r.reel?.barType)) {
+          annexIssues.push(`${pName}, minage ligne ${i + 1} (${chantiers.find(c => c.id === r.reel.chantierId)?.name || 'chantier'}) : le rendement ${toFixedFr(Number(r.reel.realMeterage), 2)} m dépasse la barre de ${r.reel.barType} — corrigez le rendement ou la barre`);
+        }
       });
       const chName = (i: number) => chantiers.find(c => c.id === (boulonnageRows[i]?.reel?.chantierId || boulonnageRows[i]?.plan?.chantierId))?.name || 'chantier';
       annexRowsMissingDone(boulonnageRows).forEach(i => annexIssues.push(`${pName}, ligne ${i + 1} (${chName(i)}, ${boulonnageRows[i]?.reel?.type}) : indiquez Fait ou Non fait`));
@@ -2673,8 +2643,7 @@ export const Production: React.FC = () => {
       return;
     }
 
-    // Open the checklist modal first
-    setShowChefChecklistModal(true);
+    await commitSealAndSave();
   };
 
   // Final Sealing and Database Commit
@@ -2822,29 +2791,6 @@ export const Production: React.FC = () => {
           };
         }
 
-        // Métrage planifié / réalisé de la journée (3 postes) : sert uniquement à l'alerte d'incohérence anti-fraude.
-        // Les autres totaux (déblayage, wagons, explosifs…) ne sont plus copiés : les pages d'analyse les recalculent
-        // toujours depuis les registres, ils ne peuvent donc jamais diverger.
-        let totalMeteragePlanned = 0;
-        let totalMeterageRealised = 0;
-        for (const pName of postsList) {
-          const pKey = pName === 'Poste 1' ? 'poste1' : pName === 'Poste 2' ? 'poste2' : 'poste3';
-          (postesObj[pKey]?.minage || []).forEach((r: any) => {
-            totalMeteragePlanned += Number(r.plan?.meterage) || 0;
-            const rMet = r.reel?.realMeterage !== undefined && r.reel?.realMeterage !== null
-              ? r.reel.realMeterage
-              : (r.reel?.meterage !== undefined ? r.reel?.meterage : 0);
-            totalMeterageRealised += (Number(rMet) || 0);
-          });
-        }
-
-        const isAllConforme = checklistAlignment === 'conforme' &&
-                              checklistDepth === 'conforme' &&
-                              checklistTamping === 'conforme' &&
-                              checklistTovex === 'conforme' &&
-                              checklistSequence === 'conforme';
-        const isLieDetected = totalMeteragePlanned > 0 && totalMeterageRealised < 0.8 * totalMeteragePlanned && isAllConforme;
-
         // Heure SERVEUR (jamais l'horloge du PC) pour tout ce qui date le scellement.
         const actor = actorFromAuth(user, profile);
         const nowIso = serverIso();
@@ -2856,16 +2802,6 @@ export const Production: React.FC = () => {
           sealedByName: actor.name,
           timestamp: nowIso,
           postes: postesObj,
-          chefChecklist: {
-            alignment: checklistAlignment,
-            depth: checklistDepth,
-            tamping: checklistTamping,
-            tovex: checklistTovex,
-            sequence: checklistSequence,
-            filledBy: user?.email || 'Secrétaire de Direction SMI',
-            filledAt: nowIso,
-            alertTriggered: isLieDetected
-          },
           // Re-scellement après un descellement : les traces du descellement précédent quittent le registre
           // (elles restent, avec le motif, dans le journal d'audit).
           unsealedAt: deleteField(),
@@ -2878,6 +2814,17 @@ export const Production: React.FC = () => {
         const prodDocRef = doc(db, 'production', prodDocId);
         const closuresDocRef = doc(db, 'settings', 'closures');
         const sealRef = sealDocRef(prodDocId);
+
+        // Traçage avant / après : copie du registre gardée au DERNIER descellement de ce jour (journal d'audit).
+        // Lue avant la transaction (requête) ; comparée au registre rescellé dans la transaction.
+        let lastUnseal: any = null;
+        try {
+          const unsealSnap = await getDocs(query(collection(db, 'audit_logs'), where('targetDate', '==', selectedDate)));
+          lastUnseal = unsealSnap.docs.map(d => d.data()).filter((d: any) => d.action === 'DESCELLAGE')
+            .sort((x: any, y: any) => String(y.timestamp || '').localeCompare(String(x.timestamp || '')))[0] || null;
+        } catch (traceErr) {
+          console.warn('Traçage : journal du descellement illisible', traceErr);
+        }
 
         await runTransaction(db, async (transaction) => {
           const closureSnap = await transaction.get(closuresDocRef);
@@ -2892,7 +2839,9 @@ export const Production: React.FC = () => {
           const sealSnap = await transaction.get(sealRef);
           const isFirstSeal = !sealSnap.exists();
 
-          transaction.set(prodDocRef, payload, { merge: true });
+          // La trace du scellement est créée dans la même transaction ; le registre porte son identifiant (lastAuditId).
+          const sealAuditRef = doc(collection(db, 'audit_logs'));
+          transaction.set(prodDocRef, { ...payload, lastAuditId: sealAuditRef.id }, { merge: true });
 
           // Premier scellement : date SERVEUR figée (création seule) = début de la fenêtre de descellement libre de 48 h.
           if (isFirstSeal) {
@@ -2905,13 +2854,27 @@ export const Production: React.FC = () => {
             });
           }
 
+          // Rescellement : chaque différence avec le registre tel qu'il était scellé (avant → après), avec le motif du descellement.
+          let trace: Record<string, any> = {};
+          let traceText = '';
+          if (!isFirstSeal) {
+            const unsealReason = existingSnap.exists() ? (existingSnap.data() as any)?.unsealReason : null;
+            if (lastUnseal?.sealedPostes) {
+              const changes = cleanForStore(diffPostes(lastUnseal.sealedPostes, postesObj));
+              trace = { changes, changesCount: changes.length, unsealReason: unsealReason || lastUnseal.reason || null, unsealedByName: lastUnseal.userName || null };
+              traceText = ` ${changes.length ? `Modifications : ${summarizeChanges(changes)}.` : 'Aucune différence avec le registre scellé.'}`;
+            } else {
+              trace = { changesUnavailable: true, unsealReason: unsealReason || null };
+              traceText = ' Changements non disponibles (descellement antérieur au traçage).';
+            }
+          }
           transaction.set(
-            doc(collection(db, 'audit_logs')),
+            sealAuditRef,
             buildAuditEntry(
               actor,
               isFirstSeal ? 'SCELLEMENT' : 'RESCELLEMENT',
-              `Registre du ${formatFrenchDate(selectedDate)} ${isFirstSeal ? 'scellé' : 're-scellé'} par ${actor.name}.`,
-              { targetDate: selectedDate, alertTriggered: isLieDetected }
+              `Registre du ${formatFrenchDate(selectedDate)} ${isFirstSeal ? 'scellé' : 're-scellé'} par ${actor.name}.${traceText}`,
+              { targetDate: selectedDate, ...trace }
             )
           );
         });
@@ -2924,7 +2887,6 @@ export const Production: React.FC = () => {
         setIsTemplateLoaded(false);
         setTemplateDateHint('');
         setSaveStatus('saved');
-        setShowChefChecklistModal(false);
         
         // Show the beautiful Hydromines success toast
         notify({ type: 'success', title: 'Enregistrement confirmé', message: `Le registre journalier du ${formatFrenchDate(selectedDate)} a été enregistré avec succès et gravé au Registre SMI.` });
@@ -3052,7 +3014,7 @@ export const Production: React.FC = () => {
           throw new Error("DEJA_DESCELLE");
         }
 
-        const { payload, audit } = buildUnsealWrite({
+        const { payload, audit, auditRef } = buildUnsealWrite({
           currentData: docSnap.data(),
           date: selectedDate,
           siteId: activeSiteId,
@@ -3060,7 +3022,7 @@ export const Production: React.FC = () => {
           reason: motif
         });
         transaction.set(docRef, payload);
-        transaction.set(doc(collection(db, 'audit_logs')), audit);
+        transaction.set(auditRef, audit);
       });
 
       setUnsealDialog(null);
@@ -3077,7 +3039,7 @@ export const Production: React.FC = () => {
       else if (err?.message === "DEJA_DESCELLE") message = "Ce registre n'est plus scellé (déjà descellé). Rechargez la page.";
       else if (err?.code === 'permission-denied' && !isDecider) {
         // Délai de 48 h dépassé côté serveur : on bascule le dialogue sur la demande à la Direction (motif conservé).
-        message = "Le délai de 48 h est dépassé : le descellement direct est refusé. Envoyez votre demande à la Direction.";
+        message = `Le délai libre de ${getFreeWindowHours()} h est dépassé : le descellement direct est refusé. Envoyez votre demande à la Direction.`;
         nextMode = 'request';
       }
       setUnsealDialog({ mode: nextMode, reason: motif, busy: false, error: message });
@@ -3687,12 +3649,12 @@ export const Production: React.FC = () => {
 
                           {/* Plan ANFO */}
                           <td className={`p-1 text-center border-r border-slate-200 font-mono text-slate-400 select-none bg-slate-50/30 ${dataFadeClass}`}>
-                            {plan.anfo || 0}
+                            {fmtKg(plan.anfo || 0)}
                           </td>
 
                           {/* Plan Tovex */}
                           <td className={`p-1 text-center border-r border-slate-200 font-mono text-slate-400 select-none bg-slate-50/30 ${dataFadeClass}`}>
-                            {plan.tovex || 0}
+                            {fmtTovexKg(plan.tovex || 0)}
                           </td>
 
                           {/* Plan Amorces */}
@@ -4435,7 +4397,9 @@ export const Production: React.FC = () => {
               <p className="text-[11px] text-slate-700 font-bold leading-relaxed">
                 {unsealDialog.mode === 'direct'
                   ? "Le registre redevient modifiable. Le motif et l'ancien état sont enregistrés dans le journal d'audit."
-                  : "Ce registre est scellé depuis plus de 48 h : la Direction doit approuver. Dès son approbation, le registre est descellé et vous pouvez le corriger. Le motif est transmis avec la demande."}
+                  : unsealWindowEnd === null
+                    ? "Ce registre a été scellé avant la règle du délai libre : la Direction doit approuver. Dès son approbation, le registre est descellé et vous pouvez le corriger. Le motif est transmis avec la demande."
+                    : `Ce registre est scellé depuis plus de ${getFreeWindowHours()} h (délai libre réglé par l'administration) : la Direction doit approuver. Dès son approbation, le registre est descellé et vous pouvez le corriger. Le motif est transmis avec la demande.`}
               </p>
               {unsealDialog.mode === 'direct' && isFieldRole && unsealWindowEnd !== null && (
                 <p className="text-[10px] text-amber-800 font-bold mt-2">
@@ -4479,232 +4443,6 @@ export const Production: React.FC = () => {
           </div>
         )}
 
-        {showChefChecklistModal && (
-          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 z-50 overflow-y-auto" id="chef-checklist-modal">
-            <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-4 sm:p-6 text-slate-800 shadow-2xl relative flex flex-col my-auto max-h-[92vh]">
-              {/* Close Button */}
-              <button 
-                type="button"
-                onClick={() => setShowChefChecklistModal(false)}
-                className="absolute top-4 right-4 text-slate-400 hover:text-slate-700 cursor-pointer transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              {/* Title Section */}
-              <div className="mb-4">
-                <div className="flex items-center gap-2 mb-1.5">
-                  <UserCheck className="w-5 h-5 text-amber-600" />
-                  <h3 className="text-sm md:text-base font-black uppercase text-slate-900 tracking-wider">
-                    Check-list de validation — chef de poste
-                  </h3>
-                </div>
-                <p className="text-[10.5px] text-slate-500 font-bold leading-relaxed">
-                  Le secrétaire reporte ici les vérifications physiques effectuées et certifiées verbalement par le chef de poste sur le terrain avant le scellement définitif du registre d'exploitation.
-                </p>
-              </div>
-
-              {/* Progress Bar */}
-              {(() => {
-                const filledCount = [checklistAlignment, checklistDepth, checklistTamping, checklistTovex, checklistSequence].filter(v => v !== null).length;
-                const progressPercent = (filledCount / 5) * 100;
-                return (
-                  <div className="mb-5 bg-slate-50 border border-slate-200 p-3 rounded-xl">
-                    <div className="flex justify-between items-center text-[9px] text-slate-500 font-black uppercase tracking-wider mb-1.5">
-                      <span>Progression des vérifications du chef</span>
-                      <span className="font-mono text-amber-700">{filledCount}/5 critères renseignés</span>
-                    </div>
-                    <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden border border-slate-200">
-                      <div 
-                        className="bg-gradient-to-r from-[#b8860b] to-[#ffd700] h-full transition-all duration-300" 
-                        style={{ width: `${progressPercent}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Criteria List */}
-              <div className="space-y-3 mb-5 overflow-y-auto max-h-[380px] pr-1">
-                {[
-                  {
-                    id: 'alignment',
-                    label: "1. Alignement et parallélisme des trous",
-                    desc: "Les lignes de forage sont droites et alignées parallèlement, minimisant tout risque de déviation.",
-                    value: checklistAlignment,
-                    setter: setChecklistAlignment
-                  },
-                  {
-                    id: 'depth',
-                    label: "2. Profondeur de forage conforme",
-                    desc: "La profondeur des trous est uniforme selon le type de barre planifié (1,8 m ou 2,4 m).",
-                    value: checklistDepth,
-                    setter: setChecklistDepth
-                  },
-                  {
-                    id: 'tamping',
-                    label: "3. Bourrage correct (≥ 76 cm)",
-                    desc: "Le bourrage est suffisant (≥ 76 cm de matériau inerte) pour contenir la force de détonation.",
-                    value: checklistTamping,
-                    setter: setChecklistTamping
-                  },
-                  {
-                    id: 'tovex',
-                    label: "4. Tovex au fond des trous",
-                    desc: "La cartouche de Tovex d'amorçage est insérée correctement au fond de chaque trou chargé.",
-                    value: checklistTovex,
-                    setter: setChecklistTovex
-                  },
-                  {
-                    id: 'sequence',
-                    label: "5. Séquence d'amorçage stricte",
-                    desc: "La séquence de micro-retards de tir est conforme au plan (0 → 25 → 50 → 75 → 100 → 125 ms).",
-                    value: checklistSequence,
-                    setter: setChecklistSequence
-                  }
-                ].map((crit) => {
-                  return (
-                    <div key={crit.id} className="p-3 bg-white border border-slate-200 rounded-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
-                      <div className="flex-1 pr-2">
-                        <span className="text-[11px] font-black text-slate-900 uppercase tracking-wide block">
-                          {crit.label}
-                        </span>
-                        <span className="text-[9.5px] text-slate-500 font-bold block mt-0.5 leading-normal">
-                          {crit.desc}
-                        </span>
-                      </div>
-                      
-                      {/* Radio button options */}
-                      <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                        <button
-                          type="button"
-                          disabled={isReadOnly}
-                          onClick={() => crit.setter('conforme')}
-                          className={`px-3 py-1.5 border rounded-lg text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer ${
-                            crit.value === 'conforme'
-                              ? 'bg-emerald-50 border-emerald-500 text-emerald-800 font-extrabold shadow-sm'
-                              : isReadOnly
-                                ? 'border-slate-200 text-slate-400 opacity-60 cursor-not-allowed'
-                                : 'bg-white border-slate-300 text-slate-600 hover:border-slate-400 hover:text-slate-900'
-                          }`}
-                        >
-                          Conforme
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isReadOnly}
-                          onClick={() => crit.setter('non_conforme')}
-                          className={`px-3 py-1.5 border rounded-lg text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer ${
-                            crit.value === 'non_conforme'
-                              ? 'bg-rose-50 border-rose-500 text-rose-800 font-extrabold shadow-sm'
-                              : isReadOnly
-                                ? 'border-slate-200 text-slate-400 opacity-60 cursor-not-allowed'
-                                : 'bg-white border-slate-300 text-slate-600 hover:border-slate-400 hover:text-slate-900'
-                          }`}
-                        >
-                          Non conforme
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Lie Detection Red Alert */}
-              {(() => {
-                const { totalPlanned, totalRealised } = calculateTotalsForChecklist();
-                const isAllConforme = checklistAlignment === 'conforme' &&
-                                      checklistDepth === 'conforme' &&
-                                      checklistTamping === 'conforme' &&
-                                      checklistTovex === 'conforme' &&
-                                      checklistSequence === 'conforme';
-                const isLieDetected = totalPlanned > 0 && totalRealised < 0.8 * totalPlanned && isAllConforme;
-
-                if (!isLieDetected) return null;
-
-                return (
-                  <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl flex gap-3 text-rose-900 mb-5">
-                    <AlertTriangle className="w-5 h-5 shrink-0 text-rose-600" />
-                    <div className="text-[10px] leading-relaxed font-bold">
-                      <p className="font-black uppercase text-rose-700 mb-1 text-[11px] tracking-wide">
-                        <Siren className="w-4 h-4 inline-block mr-1 align-[-2px]" />INCOHÉRENCE PHYSIQUE CRITIQUE (Alerte Anti-Fraude)
-                      </p>
-                      Le chef de poste certifie que tous les paramètres opérationnels sont à 100 % conformes, mais le métrage d'avancement réel journalier cumulé ({toFixedFr(totalRealised, 1)} m) est inférieur à 80 % de l'avancement planifié ({toFixedFr(totalPlanned, 1)} m, soit seulement {toFixedFr((totalPlanned > 0 ? (totalRealised / totalPlanned * 100) : 0), 1)} % d'avancement).
-                      <p className="mt-1">
-                        Physiquement impossible sans un dysfonctionnement dissimulé (ex. : culots résiduels, déviation de forage non signalée, ou tirs ratés). Le scellement est verrouillé.
-                      </p>
-                      <p className="mt-2 font-black text-rose-700 uppercase text-[9px]">
-                        Veuillez corriger le métrage réel, déclarer un critère « Non conforme » ou annuler.
-                      </p>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Footer Buttons */}
-              <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-200">
-                {isReadOnly ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowChefChecklistModal(false)}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-black uppercase text-[10px] tracking-wider rounded-lg transition-all cursor-pointer shadow-md"
-                  >
-                    Fermer (lecture seule)
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setShowChefChecklistModal(false)}
-                      className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-black uppercase text-[10px] tracking-wider rounded-lg transition-all cursor-pointer"
-                    >
-                      Annuler
-                    </button>
-                    {(() => {
-                      const filledCount = [checklistAlignment, checklistDepth, checklistTamping, checklistTovex, checklistSequence].filter(v => v !== null).length;
-                      const { totalPlanned, totalRealised } = calculateTotalsForChecklist();
-                      const isAllConforme = checklistAlignment === 'conforme' &&
-                                            checklistDepth === 'conforme' &&
-                                            checklistTamping === 'conforme' &&
-                                            checklistTovex === 'conforme' &&
-                                            checklistSequence === 'conforme';
-                      const isLieDetected = totalPlanned > 0 && totalRealised < 0.8 * totalPlanned && isAllConforme;
-                      const isComplete = filledCount === 5;
-
-                      let btnStyle = "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed";
-                      let actionFn = undefined;
-                      let labelText = "Renseignez les 5 critères";
-
-                      if (isComplete) {
-                        if (isLieDetected) {
-                          btnStyle = "bg-rose-50 text-rose-700 border border-rose-300 cursor-not-allowed";
-                          labelText = "Scellement bloqué (incohérence)";
-                        } else {
-                          btnStyle = "bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 font-black hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer";
-                          // On ferme la check-list DÈS le clic, avant le scellage, pour qu'elle ne reste
-                          // pas affichée par-dessus la confirmation / le toast de succès.
-                          actionFn = () => { setShowChefChecklistModal(false); commitSealAndSave(); };
-                          labelText = "Confirmer et sceller le registre";
-                        }
-                      }
-
-                      return (
-                        <button
-                          type="button"
-                          disabled={!isComplete || isLieDetected}
-                          onClick={actionFn}
-                          className={`px-5 py-2 uppercase text-[10px] tracking-wider rounded-lg font-black ${btnStyle}`}
-                        >
-                          {labelText}
-                        </button>
-                      );
-                    })()}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
       </>
 
       {isMonthClosed && (
@@ -4796,13 +4534,6 @@ export const Production: React.FC = () => {
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl shadow-xs">
                       <Lock className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Scellé & Gravé
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowChefChecklistModal(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-100 bg-slate-900 border border-slate-800 hover:bg-slate-800 hover:border-slate-700 rounded-xl shadow-xs transition-all cursor-pointer"
-                    >
-                      <UserCheck className="w-3.5 h-3.5 text-amber-500" /> Check-list Chef
-                    </button>
                   </div>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-amber-800 bg-amber-50 border border-amber-200 rounded-xl shadow-xs">
@@ -6594,6 +6325,23 @@ export const Production: React.FC = () => {
             </div>
           )}
 
+          {/* Historique tracé du registre : chaque descellement (motif) et chaque rescellement (avant → après) */}
+          {registerHistory.length > 0 && (
+            <div className="rounded-2xl border border-[#E2C675] bg-[#FFFBF0] px-5 py-3.5">
+              <button type="button" onClick={() => setHistoryOpen(v => !v)} className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer">
+                <span className="text-[11px] font-black uppercase tracking-wider text-[#8A6A12]">
+                  Ce registre a été modifié {registerHistory.filter(l => l.action === 'RESCELLEMENT').length} fois · {registerHistory.length} action{registerHistory.length > 1 ? 's' : ''} tracée{registerHistory.length > 1 ? 's' : ''}
+                </span>
+                <span className="text-[10px] font-black text-[#B8860B]">{historyOpen ? 'Masquer l’historique' : 'Voir l’historique'}</span>
+              </button>
+              {historyOpen && (
+                <div className="mt-3 space-y-2">
+                  {registerHistory.map(l => <TraceEntry key={l.id} log={l} chantierName={(id) => chantiers.find((c: any) => c.id === id)?.name || id} />)}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* LOWER FOOTER COMMAND TRAY AND PERSISTENCE CONTROL */}
           <div className="bg-slate-950 border border-slate-900/60 text-white p-5 md:p-6 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-6 shadow-sm">
             <div>
@@ -6621,10 +6369,10 @@ export const Production: React.FC = () => {
                     {isFieldRole && (
                       <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 text-center sm:text-right">
                         {unsealWindowEnd === null
-                          ? 'Scellé avant la règle des 48 h : accord de la Direction requis'
+                          ? 'Scellé avant la règle du délai libre : accord de la Direction requis'
                           : unsealWindowOpen
                             ? `Descellement libre jusqu'au ${formatDateTimeFr(unsealWindowEnd)}`
-                            : 'Délai de 48 h dépassé : accord de la Direction requis'}
+                            : `Délai libre de ${getFreeWindowHours()} h dépassé : accord de la Direction requis`}
                       </span>
                     )}
                   </div>

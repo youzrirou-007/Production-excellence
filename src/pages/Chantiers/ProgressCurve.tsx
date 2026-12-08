@@ -172,7 +172,7 @@ export const ProgressCurve: React.FC<ProgressCurveProps> = ({ series, granularit
           <ReferenceLine yAxisId="left" y={dayStats.avgDaily} stroke="#3B8F5C" strokeDasharray="5 4" strokeWidth={1.2} />
         )}
 
-        {granularity === 'day' && (
+        {granularity === 'day' && series.some(p => p.planned > 0) && (
           <Line
             yAxisId="left"
             type="monotone"

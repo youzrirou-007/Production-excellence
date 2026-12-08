@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, ArrowUp } from 'lucide-react';
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, ArrowUp, CalendarDays } from 'lucide-react';
 
 /* ──────────────────────────────────────────────────────────────────────────
    Briques de la « Vue d'ensemble » de l'Espace DT :
@@ -15,6 +15,7 @@ export const DEFAULT_OPEN: Record<string, boolean> = {
   alertes: false,
   volees: false,
   audit: false,
+  modifs: false,
 };
 
 export const prefersReducedMotion = (): boolean =>
@@ -274,7 +275,10 @@ export const SectionNav: React.FC<{
   onTop: () => void;
   allOpen: boolean;
   onToggleAll: () => void;
-}> = ({ items, onGo, onTop, allOpen, onToggleAll }) => {
+  /** Mois affiché par toute la Vue d'ensemble (facultatif : sans `onMonth`, aucun sélecteur n'est rendu). */
+  month?: string;
+  onMonth?: (m: string) => void;
+}> = ({ items, onGo, onTop, allOpen, onToggleAll, month, onMonth }) => {
   const [active, setActive] = useState<string>('');
   const ids = items.map((i) => i.id).join('|');
 
@@ -338,8 +342,25 @@ export const SectionNav: React.FC<{
     <nav
       ref={navRef}
       aria-label="Sections de la vue d'ensemble"
-      className="sticky top-0 z-30 mb-6 flex items-center gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white/95 px-2 py-1.5 shadow-sm backdrop-blur"
+      className="sticky top-0 z-30 mb-6 flex items-center gap-1 rounded-2xl border border-slate-200 bg-white/95 px-2 py-1.5 shadow-sm backdrop-blur"
     >
+      {onMonth && (
+        <>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="dt-month" title="Mois affiché par toute la vue d'ensemble">
+              <span className="dt-month__icon" aria-hidden="true"><CalendarDays /></span>
+              <input
+                type="month"
+                value={month || ''}
+                onChange={(e) => e.target.value && onMonth(e.target.value)}
+                aria-label="Mois de la vue d'ensemble"
+              />
+            </span>
+          </div>
+          <span className="mx-1 h-5 w-px shrink-0 bg-slate-200" aria-hidden="true" />
+        </>
+      )}
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
       {items.map((it) => {
         const isActive = active === it.id;
         return (
@@ -361,6 +382,7 @@ export const SectionNav: React.FC<{
           </button>
         );
       })}
+      </div>
       <span className="mx-1 h-5 w-px shrink-0 bg-slate-200" aria-hidden="true" />
       <button
         type="button"

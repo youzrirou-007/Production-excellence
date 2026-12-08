@@ -21,14 +21,14 @@ import { getExplosifsData } from './TechniqueMiniere/explosifsCalc';
 import { isDateInMonthPeriod, monthKeyForDate, getMonthPeriod, previousMonthKey, ClosuresMap } from '../lib/closurePeriods';
 import { motion } from 'motion/react';
 import {
-  Home, ClipboardList, Ruler, Bomb, FileText, BarChart3, Pickaxe, Target, Gauge,
+  Home, ClipboardList, Ruler, Bomb, FileText, BarChart3, Pickaxe, Target, Gauge, History,
   TrendingUp, Timer, AlertTriangle, X, Award
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   collection, doc, query, where, orderBy, limit,
-  onSnapshot, setDoc, updateDoc, arrayUnion
+  onSnapshot, setDoc, updateDoc, arrayUnion, writeBatch
 } from 'firebase/firestore';
 import { format } from 'date-fns';
 import { toFixedFr, fmtNum } from '../lib/formatNumber';
@@ -55,6 +55,7 @@ import { KpiCard } from '../components/KpiCard';
 import { DTHeader } from '../components/dt/DTHeader';
 import type { AttRow, AttState, AttHistory } from '../components/dt/AttachementsView';
 import { subscribeShared } from '../lib/sharedData';
+import { TraceEntry, TRACED_ACTIONS } from '../components/TraceChanges';
 import { Anchor, LazyMount, CollapsibleSection, SummaryPill, NewsTicker, SectionNav, useBlockState, prefersReducedMotion, type TickerItem, type TickerStatus, type NavItem } from '../components/dt/VueEnsembleKit';
 import { MineShaft, type ShaftLevel } from '../components/dt/MineShaft';
 import { SectorDials } from '../components/dt/SectorDials';
@@ -64,10 +65,10 @@ import { theoreticalAnfoOfRow as theoreticalAnfoOfRowLib } from '../lib/theoreti
 import { buildCertifier } from '../lib/certification';
 import { computeRh } from '../lib/rhDossier';
 import { declaredMetersByChantier, comparableDeclaredByChantier, provisionalFromPreviousMonth, certifyMonth, CERT_VERSION, type ConsoReelle } from '../lib/certification';
-import { logPlanningAction } from '../components/AuditLogsDrawer';
+import { planAuditOp } from '../components/AuditLogsDrawer';
 
 // Blocs repliables de la Vue d'ensemble (leur état ouvert/replié est mémorisé).
-const DT_COLLAPSIBLE = ['secteurs', 'kpi', 'bure', 'comparatif', 'rh', 'gonflage', 'alertes', 'volees', 'audit', 'poste'];
+const DT_COLLAPSIBLE = ['secteurs', 'kpi', 'bure', 'comparatif', 'rh', 'gonflage', 'alertes', 'volees', 'audit', 'modifs', 'poste'];
 
 type DTTab = 'vue_ensemble' | 'journal' | 'attachements' | 'explosifs' | 'comparaison';
 
@@ -136,6 +137,12 @@ const MONTH_NAMES_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', '
 const monthLabelFr = (key: string): string => {
   const m = /^(\d{4})-(\d{2})$/.exec(key || '');
   return m ? `${MONTH_NAMES_FR[Number(m[2]) - 1]} ${m[1]}` : key;
+};
+
+/** « de » ou « d' » devant un mois : « cumul d'août 2026 », « cumul de septembre 2026 ». */
+const deMois = (key: string): string => {
+  const label = monthLabelFr(key);
+  return `${/^[aeiouyéèê]/i.test(label) ? "d'" : 'de '}${label}`;
 };
 /** Date du jour selon l'horloge du SERVEUR (jamais celle du PC, jamais en UTC). */
 const todayIso = (): string => format(serverNow(), 'yyyy-MM-dd');
@@ -808,30 +815,81 @@ export const EspaceDT: React.FC = () => {
         });
       });
     });
-    const totalReel = sectors.reduce((sum, v) => sum + v.realMet, 0);
+    // Travaux annexes par secteur (sondage T28, boulons, grillage, ancrage…) : le Bure est compté dans Imiter Est.
+    const annexOfSectors = (names: string[]) => {
+      const inSector = (row: any) => names.includes(String(normalizeSectorName(recordSectorOf(row, allChantiers)) || ''));
+      const t = annexTotals(docs, { annexTypes: annexTypesOf(platformRaw), rowFilter: inSector });
+      // Lignes de sondage réalisées (ratés exclus, lignes à 0 m comprises) : le sondage ne se compte pas en volées
+      let sondageLines = 0;
+      docs.forEach(doc => POSTE_KEYS_DT.forEach(pKey => (doc?.postes?.[pKey]?.boulonnage || []).forEach((row: any) => {
+        const r = row.reel || row;
+        if (inSector(row) && (r.type || row.type) === 'Sondage T28' && !r.volee_ratee) sondageLines += 1;
+      })));
+      return { ...t, sondageLines };
+    };
+    const annexBySector: Record<string, ReturnType<typeof annexOfSectors>> = {
+      'Imiter 1': annexOfSectors(['Imiter 1']),
+      'Imiter 2': annexOfSectors(['Imiter 2']),
+      'Imiter Est': annexOfSectors(['Imiter Est', 'Bure']),
+    };
+    const TYPE_ORDER = ['Avancement', 'Cheminée', 'Creusement divers'];
+    const BAR_ORDER = ['0.8m', '1.2m', '1.6m', '1.8m', '2.4m'];
+    // Activité par type et par barre : tout est affiché, volées à 0 m comprises ; moyenne = mètres ÷ volées réalisées.
+    const activityRows = (activity: Record<string, any>) => Object.values(activity || {})
+      .filter((c: any) => c.rounds > 0 || c.ratees > 0 || c.meters > 0 || c.planRounds > 0)
+      .sort((a: any, b: any) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type) || BAR_ORDER.indexOf(a.bar) - BAR_ORDER.indexOf(b.bar))
+      .map((c: any) => ({
+        type: c.type as string, bar: c.bar as string | null,
+        rounds: c.rounds, ratees: c.ratees, meters: c.meters, planRounds: c.planRounds, planMeters: c.planMeters,
+        avg: c.rounds > 0 ? c.meters / c.rounds : null,
+      }));
+    // Le taux du cadran porte sur les opérations d'avancement seules (décision de Yahya, 4 déc. 2026).
+    const avancementOf = (activity: Record<string, any>) => Object.values(activity || {})
+      .filter((c: any) => c.type === 'Avancement')
+      .reduce((acc: { real: number; plan: number }, c: any) => ({ real: acc.real + c.meters, plan: acc.plan + c.planMeters }), { real: 0, plan: 0 });
+
+    const totalReel = sectors.reduce((sum, v) => sum + v.realMet + (annexBySector[v.name]?.sondageMeters || 0), 0);
     const list = sectors.map(v => {
-      // Rien de planifié (ou registre non scellé) → pas de taux, jamais un faux 100 %.
-      const pct: number | null = hasRegister ? rateOf(v.realMet, v.planMet) : null;
+      const annex = annexBySector[v.name];
+      const sondage = annex?.sondageMeters || 0;
+      const av = avancementOf(v.activity);
+      // Rien de planifié en avancement (ou registre non scellé) → pas de taux, jamais un faux 100 %.
+      const pct: number | null = hasRegister ? rateOf(av.real, av.plan) : null;
       const volPct: number | null = hasRegister ? rateOf(v.realVol, v.planVol) : null;
-      const contribution = totalReel > 0 ? (v.realMet / totalReel) * 100 : 0;
+      const contribution = totalReel > 0 ? ((v.realMet + sondage) / totalReel) * 100 : 0;
       const chantierBreakdown = Object.entries(byChantier[v.name] || {})
         .map(([, v]) => ({ chantier: v.label, meterage: v.meters }))
         .sort((a, b) => b.meterage - a.meterage);
       return {
-        name: v.name, reel: v.realMet, plan: v.planMet, pct, contribution,
+        name: v.name,
+        reel: av.real, plan: av.plan, pct,
+        minage: v.realMet,
+        totalMet: v.realMet + sondage,
+        activity: activityRows(v.activity),
+        sondage: { meters: sondage, lines: annex?.sondageLines || 0, ratees: annex?.sondageRatees || 0 },
+        annex: {
+          bolts: annex?.bolts || 0, grillage: annex?.grillageM2 || 0, anchorHoles: annex?.anchorHoles || 0,
+          petards: annex?.petards || 0, madHours: annex?.madHours || 0,
+        },
+        contribution,
         rounds: v.realRounds, vol: v.realVol, planVol: v.planVol, volPct,
-        // Rendement de tir par barre (jamais mélangées) et explosifs par mètre foré : chiffres du calcul partagé des secteurs.
-        yield18: v.r18 > 0 ? v.m18 / v.r18 : null,
-        yield24: v.r24 > 0 ? v.m24 / v.r24 : null,
         anfoPerMeter: v.realMet > 0 ? v.specificAnfo : null,
+        anfo: v.anfo, tovex: v.tovex,
         chantierBreakdown,
       };
     });
-    // Le Bure Imiter Est : compté dans Imiter Est et suivi à part (son propre taux, pas celui du secteur).
+    // Total du mois affiché au-dessus des cadrans : minage de tous les secteurs + sondage T28.
+    const totals = {
+      minage: sectors.reduce((sum, v) => sum + v.realMet, 0),
+      sondage: Object.values(annexBySector).reduce((sum, v) => sum + (v.sondageMeters || 0), 0),
+    };
+    // Le Bure Imiter Est : compté dans Imiter Est et suivi à part, au même taux d'avancement.
+    const bureAv = avancementOf(bure.activity);
     return {
       hasRegister,
+      totals,
       sectors: list,
-      bure: { reel: bure.realMet, plan: bure.planMet, pct: hasRegister ? rateOf(bure.realMet, bure.planMet) : null },
+      bure: { reel: bureAv.real, plan: bureAv.plan, pct: hasRegister ? rateOf(bureAv.real, bureAv.plan) : null },
     };
   };
 
@@ -1234,7 +1292,7 @@ export const EspaceDT: React.FC = () => {
       const consoReelle = hasConso ? { ...saisieConso, saisiPar: profile?.name || 'DT', saisiLe: serverIso() } : null;
       const nbReportees = chantiersPayload.filter(c => c.mesureReportee).length;
       const nbCumul = chantiersPayload.filter(c => c.cumulPrecedent && c.metrageGeometre !== null).length;
-      await setDoc(doc(db, 'attachements', docId), {
+      const attPayload = {
         siteId: 'SMI',
         mois: selectedMois,
         dateSaisie: serverIso(),
@@ -1256,16 +1314,19 @@ export const EspaceDT: React.FC = () => {
         motifAnnulation: currentAttachement?.motifAnnulation ?? null,
         annulePar: currentAttachement?.annulePar ?? null,
         dateAnnulation: currentAttachement?.dateAnnulation ?? null,
-      });
-      try {
-        const nbMesures = saisieData.filter(c => c.metrageGeometre !== null && c.metrageGeometre !== undefined).length;
-        await logPlanningAction(profile?.email || profile?.name || 'DT', 'SAISIE MÉTRAGES GÉOMÈTRE', 'TOUS LES SECTEURS', todayIso(),
+      };
+      // Saisie et trace : un seul lot (tout ou rien)
+      const nbMesures = saisieData.filter(c => c.metrageGeometre !== null && c.metrageGeometre !== undefined).length;
+      const geoAudit = planAuditOp(profile?.email || profile?.name || 'DT', 'SAISIE MÉTRAGES GÉOMÈTRE', 'TOUS LES SECTEURS', todayIso(),
           `${nbMesures - nbReportees} chantier(s) mesuré(s), total géomètre ${totalGeometre.toFixed(1)} m`
           + (nbReportees ? `, ${nbReportees} mesure(s) reportée(s)` : '') + (nbCumul ? `, ${nbCumul} mesure(s) cumulée(s) avec le mois précédent` : '')
           + (consoReelle ? ` ; consommation réelle : ANFO ${consoReelle.anfoKg ?? '—'} kg, Tovex ${consoReelle.tovexKg ?? '—'} kg, amorces ${consoReelle.amorces ?? '—'}` : '')
           + (currentAttachement?.consoReelle ? ` (avant : ANFO ${currentAttachement.consoReelle.anfoKg ?? '—'}, Tovex ${currentAttachement.consoReelle.tovexKg ?? '—'}, amorces ${currentAttachement.consoReelle.amorces ?? '—'})` : '')
           + ` (par ${profile?.name || 'DT'}).`);
-      } catch { /* la trace est secondaire : la saisie est déjà enregistrée */ }
+      const geoBatch = writeBatch(db);
+      geoBatch.set(doc(db, 'attachements', docId), attPayload);
+      geoBatch.set(geoAudit.ref, geoAudit.data);
+      await geoBatch.commit();
       setSaisieMode(false);
     } catch (err) {
       console.error(err);
@@ -1413,7 +1474,13 @@ export const EspaceDT: React.FC = () => {
     const now = serverIso();
     const motifClean = (motif || '').trim();
     if (!valide && motifClean.length < 5) throw new Error('motif');
-    await updateDoc(doc(db, 'attachements', `SMI_${selectedMois}`), valide
+    // Signature (ou annulation) et sa trace : un seul lot (tout ou rien)
+    const sigAudit = planAuditOp(profile?.email || profile?.name || 'DT', valide ? 'SIGNATURE ATTACHEMENTS' : 'ANNULATION SIGNATURE ATTACHEMENTS', 'TOUS LES SECTEURS', todayIso(),
+        valide
+          ? `Signature des attachements de ${monthLabelFr(selectedMois)} par ${who} : mois verrouillé.`
+          : `Annulation de la signature des attachements de ${monthLabelFr(selectedMois)} par ${who}. Motif : ${motifClean}`);
+    const sigBatch = writeBatch(db);
+    sigBatch.update(doc(db, 'attachements', `SMI_${selectedMois}`), valide
       ? {
           valide: true, validePar: who, dateValidation: now,
           historiqueSignatures: arrayUnion({ action: 'signature', par: who, le: now }),
@@ -1423,12 +1490,8 @@ export const EspaceDT: React.FC = () => {
           motifAnnulation: motifClean, annulePar: who, dateAnnulation: now,
           historiqueSignatures: arrayUnion({ action: 'annulation', par: who, le: now, motif: motifClean }),
         });
-    try {
-      await logPlanningAction(profile?.email || profile?.name || 'DT', valide ? 'SIGNATURE ATTACHEMENTS' : 'ANNULATION SIGNATURE ATTACHEMENTS', 'TOUS LES SECTEURS', todayIso(),
-        valide
-          ? `Signature des attachements de ${monthLabelFr(selectedMois)} par ${who} : mois verrouillé.`
-          : `Annulation de la signature des attachements de ${monthLabelFr(selectedMois)} par ${who}. Motif : ${motifClean}`);
-    } catch { /* la trace est secondaire */ }
+    sigBatch.set(sigAudit.ref, sigAudit.data);
+    await sigBatch.commit();
   };
 
   const bilan = getBilanJournal();
@@ -1986,6 +2049,27 @@ export const EspaceDT: React.FC = () => {
     };
   };
 
+  /**
+   * Vue d'ensemble : un seul mois pilote la page (décision de Yahya, 4 déc. 2026).
+   * Le mois de clôture en cours laisse « Santé des secteurs » sur le jour en direct ; un autre mois bascule
+   * les cadrans sur « Mois » et place le Journal sur le dernier jour scellé de ce mois (navigation libre ensuite).
+   * « Poste en cours » n'est jamais concerné : il reste toujours en direct.
+   */
+  const overviewCurrentMonth = monthKeyForDate(miningDayIso(), closures);
+  const chooseOverviewMonth = (m: string) => {
+    if (!m) return;
+    setSelectedMois(m);
+    setRapportMonth(m);
+    setSectorScope(m === overviewCurrentMonth ? 'day' : 'month');
+    const today = miningDayIso();
+    const per = getMonthPeriod(m, closures);
+    const sealedDays = allProductionDocs
+      .map(d => String(d.date || d.id))
+      .filter(d => d >= per.start && d <= per.end && d <= today)
+      .sort();
+    pickJournalDate(sealedDays[sealedDays.length - 1] || (per.end < today ? per.end : today));
+  };
+
   const heroSynthesis = getHeroSynthesis();
   const overviewSectorHealth = getSectorHealth(sectorScope, heroSynthesis.days, heroSynthesis.monthAgg);
   const bureFocusData = getBureFocusData(bureFocusPeriod);
@@ -2327,12 +2411,14 @@ export const EspaceDT: React.FC = () => {
     return out;
   })();
   const blastRatees = blastRows.filter(r => r.ratee).length;
+  // Tirs = volées tirées ou ratées ; une ligne avec des explosifs sans volée n'est pas un tir (même compte que la carte « Réussite des tirs »)
+  const blastTirs = blastRows.filter(r => r.tir).length;
 
   // Sélecteur de période partagé par « Classements RH » et « Volées ratées & explosifs ».
   const periodBar = (
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4 bg-white border border-slate-200 rounded-2xl px-5 py-3">
               <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">
-                Période de la comparaison · {compareScope === 'month' ? `cumul de ${monthLabelFr(selectedMois)} (période de clôture)` : `journée du ${formatDateFr(journalDate)}`}
+                Période de la comparaison · {compareScope === 'month' ? `cumul ${deMois(selectedMois)} (période de clôture)` : `journée du ${formatDateFr(journalDate)}`}
               </p>
               <div className="flex gap-1 bg-slate-100 rounded-lg p-1">
                 {([['month', 'Mois de clôture'], ['day', 'Journée du Journal']] as const).map(([key, label]) => (
@@ -2392,7 +2478,21 @@ export const EspaceDT: React.FC = () => {
     : undefined;
   const voleesSummary = blastRows.length === 0 ? undefined : (
     <SummaryPill tone={blastRatees > 0 ? 'warn' : 'ok'}>
-      {blastRatees} volée{blastRatees > 1 ? 's' : ''} ratée{blastRatees > 1 ? 's' : ''} sur {blastRows.length} tir{blastRows.length > 1 ? 's' : ''}
+      {blastRatees} volée{blastRatees > 1 ? 's' : ''} ratée{blastRatees > 1 ? 's' : ''} sur {blastTirs} tir{blastTirs > 1 ? 's' : ''}
+    </SummaryPill>
+  );
+  // Modifications tracées du mois : descellements, rescellements (avant → après), fiches modifiées, explications…
+  const tracedLogs = auditLogs.filter((log: any) => {
+    if (!TRACED_ACTIONS.has(log.action)) return false;
+    if (log.month) return log.month === selectedMois;
+    const d = log.date || (log.timestamp ? String(log.timestamp).substring(0, 10) : '');
+    return !!d && isDateInMonthPeriod(d, selectedMois, closures);
+  });
+  const tracedChangesCount = tracedLogs.reduce((t: number, l: any) => t + (Array.isArray(l.changes) ? l.changes.length : 0), 0);
+  const chantierNameOf = (id: string) => allChantiers.find((c: any) => c.id === id)?.name || id;
+  const tracedSummary = (
+    <SummaryPill tone="none">
+      {tracedLogs.length === 0 ? 'Aucune modification ce mois' : `${tracedLogs.length} action${tracedLogs.length > 1 ? 's' : ''} · ${tracedChangesCount} changement${tracedChangesCount > 1 ? 's' : ''}`}
     </SummaryPill>
   );
   const auditSummary = (
@@ -2439,6 +2539,7 @@ export const EspaceDT: React.FC = () => {
     { id: 'alertes', label: 'Alertes', badge: critCount > 0 ? { count: critCount, tone: 'bad' } : attCount > 0 ? { count: attCount, tone: 'warn' } : undefined },
     { id: 'volees', label: 'Volées & Explosifs' },
     { id: 'audit', label: 'Audit' },
+    { id: 'modifs', label: 'Modifications' },
   ];
 
   const shaftLevels: ShaftLevel[] = [
@@ -2518,6 +2619,8 @@ export const EspaceDT: React.FC = () => {
                 onTop={scrollToTop}
                 allOpen={blocks.allOpen}
                 onToggleAll={() => blocks.setAll(!blocks.allOpen)}
+                month={selectedMois}
+                onMonth={chooseOverviewMonth}
               />
             )}
 
@@ -2539,9 +2642,10 @@ export const EspaceDT: React.FC = () => {
               sectors={overviewSectorHealth.sectors}
               bure={overviewSectorHealth.bure}
               sealed={overviewSectorHealth.hasRegister}
+              totals={overviewSectorHealth.totals}
               scope={sectorScope}
               onScope={setSectorScope}
-              periodLabel={sectorScope === 'month' ? `cumul de ${monthLabelFr(selectedMois)}` : formatDateFr(journalDate)}
+              periodLabel={sectorScope === 'month' ? `cumul ${deMois(selectedMois)}` : formatDateFr(journalDate)}
               expanded={expandedSector}
               onToggle={setExpandedSector}
               onBure={() => goToSection('bure')}
@@ -2832,6 +2936,30 @@ export const EspaceDT: React.FC = () => {
                 <Suspense fallback={<div className="text-[11px] text-slate-400 text-center py-8">Chargement...</div>}>
                   <EngagementAudit users={userEngagement} monthLabel={monthLabelFr(selectedMois)} truncated={auditLogs.length >= 2000} logLimit={2000} />
                 </Suspense>
+              </CollapsibleSection>
+            </Anchor>
+
+            {/* 10 bis · MODIFICATIONS TRACÉES (avant → après) */}
+            <Anchor id="modifs">
+              <CollapsibleSection
+                id="modifs"
+                title="Modifications tracées"
+                icon={<History />}
+                summary={tracedSummary}
+                open={presentationMode || blocks.isOpen('modifs')}
+                onToggle={(o) => blocks.setOpen('modifs', o)}
+              >
+                {tracedLogs.length === 0 ? (
+                  <p className="text-[12px] font-bold text-slate-500 text-center py-6">Aucune modification tracée sur {monthLabelFr(selectedMois)}.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] font-semibold text-[#9C8552]">
+                      Chaque descellement garde une copie du registre scellé ; au rescellement, la plateforme compare et trace chaque différence. Le journal ne se modifie ni ne s'efface.
+                    </p>
+                    {tracedLogs.slice(0, 60).map((log: any) => <TraceEntry key={log.id} log={log} chantierName={chantierNameOf} />)}
+                    {tracedLogs.length > 60 && <p className="text-[10px] font-semibold text-slate-400">… {tracedLogs.length - 60} actions plus anciennes ce mois.</p>}
+                  </div>
+                )}
               </CollapsibleSection>
             </Anchor>
 

@@ -20,7 +20,7 @@ import { submitApprovalRequest } from '../lib/approvals';
 import { getFreeWindowMs, getFreeWindowHours } from '../lib/operationalDelays';
 import { getReportSiteName } from '../lib/reportBranding';
 import { printElement } from '../lib/printElement';
-import { actorFromAuth, writeAudit } from '../lib/auditTrail';
+import { actorFromAuth, commitWithAudit } from '../lib/auditTrail';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useSite } from '../contexts/SiteContext';
@@ -531,16 +531,15 @@ export const FailedBlasts: React.FC = () => {
     const id = target.declarationId;
     try {
       const original: any = declarations.find(d => d.id === id);
-      await deleteDoc(doc(db, 'failed_blasts', id));
-      if (original) {
-        const { createdAtTs: _c, ...snapshot } = original;
-        await writeAudit(
-          actorFromAuth(user, profile),
-          'SUPPRESSION_TIR_RATE',
-          `Ancienne déclaration de tir raté supprimée : ${entryLabel(target)} — cause : ${original.cause || 'non renseignée'}.`,
-          { targetId: id, deletedSnapshot: snapshot }
-        );
-      }
+      // Suppression et trace (avec la copie de la déclaration) : un seul lot (tout ou rien).
+      const { createdAtTs: _c, ...snapshot } = original || {};
+      await commitWithAudit(
+        [{ type: 'delete', ref: doc(db, 'failed_blasts', id) }],
+        actorFromAuth(user, profile),
+        'SUPPRESSION_TIR_RATE',
+        `Ancienne déclaration de tir raté supprimée : ${entryLabel(target)} — cause : ${original?.cause || 'non renseignée'}.`,
+        { targetId: id, deletedSnapshot: original ? snapshot : null }
+      );
       triggerToast('Ancienne déclaration supprimée.', 'success');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `failed_blasts/${id}`);
