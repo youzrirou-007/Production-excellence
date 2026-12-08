@@ -268,3 +268,7 @@ body.rv .card.in:hover{transform:translateY(-4px)}
  .card,.btn,.totop,.snav .ink{transition:none!important}
 }
 .card .tag,.card .th .pc,.card .th .pb,.card .th .zm{z-index:5}
+/* bannière : vidéo du chargeur (une lecture, puis arrêt sur la dernière image) */
+.ban .ph .vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:62% 55%;background:transparent;pointer-events:none}
+@media (max-width:640px){.ban .ph .vid{top:auto;height:300px;object-position:66% 100%}}
+@media (max-width:640px){.ban .ph{-webkit-mask-image:linear-gradient(180deg,transparent calc(100% - 300px),#000 calc(100% - 170px));mask-image:linear-gradient(180deg,transparent calc(100% - 300px),#000 calc(100% - 170px))}}
