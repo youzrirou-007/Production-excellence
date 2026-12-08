@@ -975,6 +975,8 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                       {pendingTotal}
                     </span>
                   )}
+                </button>
+              )}
               {isOwner && (
                 <button
                   onClick={() => setActiveAdminSubTab('telemetrie')}
@@ -985,8 +987,6 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                   }`}
                 >
                   <Activity className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Télémétrie
-                </button>
-              )}
                 </button>
               )}
             </div>
