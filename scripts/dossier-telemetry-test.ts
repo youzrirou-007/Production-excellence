@@ -42,6 +42,28 @@ ok(!s1.journal.some(l => /ping/i.test(l.text)), 'les « ping » ne sont jamais a
 ok(buildReport(batches, true).totals.visits === 3, 'avec l’interne : 3 visites');
 ok(formatDuration(83_000) === '1 min 23 s' && formatDuration(3_725_000) === '1 h 02', 'format des durées');
 
+// Visites cochées « ce sont mes visites » (une visite précise, ou tout un appareil)
+const plus: TelemetryBatch[] = [...batches,
+  b('s4', 'd2', 'index', '', [[700, 'enter', 'accueil', 0], [730, 'leave', '', 0]]),
+  b('s5', 'd4', 'index', '', [[800, 'enter', 'accueil', 0], [820, 'leave', '', 0]]),
+];
+const base = buildReport(plus, false);
+ok(base.totals.visits === 4, `sans marque : 4 visites hors interne (obtenu ${base.totals.visits})`);
+const mv = buildReport(plus, false, { sids: ['s2'], dids: [] });
+ok(mv.totals.visits === 3 && !mv.sessions.some(x => x.sid === 's2'), 'visite s2 cochée : masquée');
+ok(mv.sessions.some(x => x.sid === 's4'), 'les autres visites du même appareil restent visibles');
+ok(mv.totals.internalHidden === 2, `2 visites masquées : l'appareil interne + s2 (obtenu ${mv.totals.internalHidden})`);
+ok(mv.devices.find(d => d.did === 'd2')!.visits === 1, 'appareil 2 : il ne lui reste qu’une visite');
+const md = buildReport(plus, false, { sids: [], dids: ['d2'] });
+ok(md.totals.visits === 2 && !md.sessions.some(x => x.did === 'd2'), 'appareil d2 coché : toutes ses visites masquées');
+const all = buildReport(plus, true, { sids: ['s5'], dids: ['d2'] });
+ok(all.sessions.find(x => x.sid === 's5')!.mark === 'visit', 'avec « inclure » : la visite cochée porte la marque « visit »');
+ok(all.sessions.find(x => x.sid === 's2')!.mark === 'device', 'avec « inclure » : l’appareil coché porte la marque « device »');
+ok(all.sessions.find(x => x.sid === 's3')!.mark === 'auto', 'l’appareil ?moi=1 garde la marque « auto »');
+ok(all.sessions.find(x => x.sid === 's1')!.mark === null, 'une visite ordinaire n’a pas de marque');
+const lab = (r2: typeof base, did: string) => r2.devices.find(d => d.did === did)?.label;
+ok(lab(base, 'd4') === lab(md, 'd4') && lab(md, 'd4') === 'Appareil 4', `les numéros d'appareil ne bougent pas quand on masque (obtenu ${lab(base, 'd4')} / ${lab(md, 'd4')})`);
+
 // Paquets réels capturés pendant la visite simulée du dossier
 import { readFileSync } from 'node:fs';
 try {

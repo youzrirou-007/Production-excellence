@@ -489,5 +489,17 @@ service cloud.firestore {
       allow update: if false;
     }
 
+    // Visites cochées par le super-administrateur comme étant les siennes (onglet Télémétrie).
+    // Un seul document : dossier_telemetry_meta/mine = { sids: [...], dids: [...], updatedAt }.
+    match /dossier_telemetry_meta/{docId} {
+      allow read, delete: if isSuperAdmin();
+      allow create, update: if isSuperAdmin()
+        && docId == 'mine'
+        && request.resource.data.keys().hasOnly(['sids', 'dids', 'updatedAt'])
+        && (!('sids' in request.resource.data) || (request.resource.data.sids is list && request.resource.data.sids.size() <= 3000))
+        && (!('dids' in request.resource.data) || (request.resource.data.dids is list && request.resource.data.dids.size() <= 500))
+        && request.resource.data.updatedAt == request.time;
+    }
+
   }
 }

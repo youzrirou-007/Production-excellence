@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, onSnapshot, orderBy, query, limit } from 'firebase/firestore';
+import { collection, onSnapshot, orderBy, query, limit, doc as fsDoc, setDoc, arrayUnion, arrayRemove, serverTimestamp } from 'firebase/firestore';
 import {
   Activity, Smartphone, Monitor, Tablet, Clock, Eye, Download, FileText, FileSpreadsheet, MousePointerClick,
-  Search, ZoomIn, ChevronDown, LogIn, LogOut, EyeOff, Radio, FileDown, Layers, AlertTriangle,
+  Search, ZoomIn, ChevronDown, LogIn, LogOut, EyeOff, Radio, FileDown, Layers, AlertTriangle, UserCheck, Undo2, X,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import {
   buildReport, formatDuration, describeDevice, type TelemetryBatch, type SessionReport, type DocReport, type DeviceReport,
+  type MineMarks, type Mark,
 } from '../../lib/dossierTelemetry';
 
 // Onglet « Télémétrie » (super-administrateur seul) : ce que les visiteurs du dossier public
@@ -40,6 +41,12 @@ const LINE_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
   search: Search, download: Download, click: MousePointerClick, scroll: ChevronDown, hide: EyeOff, show: Eye, error: AlertTriangle,
 };
 
+const MARK_LABEL: Record<Exclude<Mark, null>, string> = { auto: 'interne', device: 'mon appareil', visit: 'ma visite' };
+const MarkBadge: React.FC<{ mark: Mark }> = ({ mark }) => mark ? (
+  <span className="ml-1.5 text-[10px] font-bold uppercase text-amber-700 bg-amber-50 border border-amber-200 rounded px-1 whitespace-nowrap">{MARK_LABEL[mark]}</span>
+) : null;
+const MINE_DOC = () => fsDoc(db, 'dossier_telemetry_meta', 'mine');
+
 function toBatch(id: string, d: any): TelemetryBatch | null {
   if (!d || !Array.isArray(d.events) || typeof d.sid !== 'string') return null;
   return {
@@ -59,6 +66,10 @@ export const DossierTelemetry: React.FC = () => {
   const [includeInternal, setIncludeInternal] = useState(false);
   const [openSid, setOpenSid] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [mine, setMine] = useState<MineMarks>({ sids: [], dids: [] });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; undo?: () => void; error?: boolean } | null>(null);
 
   useEffect(() => {
     const q = query(collection(db, 'dossier_telemetry'), orderBy('receivedAt', 'desc'), limit(4000));
@@ -69,7 +80,57 @@ export const DossierTelemetry: React.FC = () => {
     }, (err) => { setError(err?.code === 'permission-denied' ? 'Accès refusé : cet onglet est réservé au super-administrateur.' : 'Lecture impossible pour le moment.'); setLoading(false); });
   }, []);
 
-  const report = useMemo(() => buildReport(batches, includeInternal), [batches, includeInternal]);
+  // Visites cochées « ce sont mes visites » : un seul document, lu en direct
+  useEffect(() => onSnapshot(MINE_DOC(), (snap) => {
+    const d = snap.data() as any;
+    setMine({ sids: Array.isArray(d?.sids) ? d.sids : [], dids: Array.isArray(d?.dids) ? d.dids : [] });
+  }, () => { /* sans le document, rien n'est masqué en plus */ }), []);
+
+  const report = useMemo(() => buildReport(batches, includeInternal, mine), [batches, includeInternal, mine]);
+  const shownSids = useMemo(() => new Set(report.sessions.map(s => s.sid)), [report.sessions]);
+  const sel = report.sessions.filter(s => selected.has(s.sid));
+  const selToMark = sel.filter(s => s.mark === null).map(s => s.sid);
+  const selToUnmark = sel.filter(s => s.mark === 'visit').map(s => s.sid);
+  const selOther = sel.filter(s => s.mark === 'auto' || s.mark === 'device').length;
+
+  // Une sélection ne garde que les visites encore affichées
+  useEffect(() => { setSelected(prev => { const n = new Set([...prev].filter(id => shownSids.has(id))); return n.size === prev.size ? prev : n; }); }, [shownSids]);
+
+  const writeMine = async (field: 'sids' | 'dids', ids: string[], add: boolean) => {
+    await setDoc(MINE_DOC(), { [field]: add ? arrayUnion(...ids) : arrayRemove(...ids), updatedAt: serverTimestamp() }, { merge: true });
+  };
+  const run = async (fn: () => Promise<void>, text: string, undo?: () => Promise<void>) => {
+    setSaving(true);
+    try {
+      await fn();
+      setNotice({ text, undo: undo ? () => { setNotice(null); run(undo, 'Annulé.'); } : undefined });
+    } catch (e: any) {
+      setNotice({ text: e?.code === 'permission-denied'
+        ? 'Enregistrement refusé : publiez d’abord la nouvelle règle « dossier_telemetry_meta » dans la console Firestore.'
+        : 'Enregistrement impossible pour le moment.', error: true });
+    } finally { setSaving(false); }
+  };
+  const plural = (n: number, w: string) => `${n} ${w}${n > 1 ? 's' : ''}`;
+  const markSelected = () => {
+    const ids = selToMark; if (!ids.length) return;
+    setSelected(new Set());
+    run(() => writeMine('sids', ids, true),
+      includeInternal ? `${plural(ids.length, 'visite')} marquée${ids.length > 1 ? 's' : ''} comme les vôtres.` : `${plural(ids.length, 'visite')} masquée${ids.length > 1 ? 's' : ''} : marquée${ids.length > 1 ? 's' : ''} comme les vôtres.`,
+      () => writeMine('sids', ids, false));
+  };
+  const unmarkSelected = () => {
+    const ids = selToUnmark; if (!ids.length) return;
+    setSelected(new Set());
+    run(() => writeMine('sids', ids, false), `${plural(ids.length, 'visite')} remise${ids.length > 1 ? 's' : ''} dans les rapports.`, () => writeMine('sids', ids, true));
+  };
+  const toggleDevice = (d: DeviceReport) => {
+    const add = d.mark !== 'device';
+    run(() => writeMine('dids', [d.did], add),
+      add ? `${d.label} marqué comme votre appareil : toutes ses visites sont masquées.` : `${d.label} n’est plus marqué comme votre appareil.`,
+      () => writeMine('dids', [d.did], !add));
+  };
+  const toggleOne = (sid: string) => setSelected(prev => { const n = new Set(prev); n.has(sid) ? n.delete(sid) : n.add(sid); return n; });
+  const allSelected = report.sessions.length > 0 && sel.length === report.sessions.length;
   const { totals } = report;
   const activeDocs = report.docs.filter(d => d.opens || d.downloads).sort((a, b) => b.activeMs - a.activeMs || b.opens - a.opens);
   const quietDocs = report.docs.filter(d => !d.opens && !d.downloads);
@@ -92,13 +153,13 @@ export const DossierTelemetry: React.FC = () => {
         { header: 'Date', key: 'date', width: 26 }, { header: 'Entrée', key: 'in', width: 11 }, { header: 'Sortie', key: 'out', width: 11 },
         { header: 'Lecture active', key: 'active', width: 15 }, { header: 'Appareil', key: 'dev', width: 12 }, { header: 'Description', key: 'desc', width: 34 },
         { header: 'Provenance', key: 'src', width: 28 }, { header: 'Aperçus ouverts', key: 'opened', width: 60 }, { header: 'Téléchargements', key: 'dl', width: 60 },
-        { header: 'Interne', key: 'int', width: 9 },
+        { header: 'Marque', key: 'int', width: 14 },
       ];
       report.sessions.forEach(s => v.addRow({
         date: fmtDay(s.start), in: fmtTime(s.start), out: fmtTime(s.end), active: formatDuration(s.activeMs), dev: s.deviceLabel,
         desc: describeDevice(s.device), src: s.source,
         opened: s.opened.map(id => report.docs.find(d => d.entry.id === id)?.entry.title || id).join(' · '),
-        dl: s.downloads.map(id => report.docs.find(d => d.entry.id === id)?.entry.title || id).join(' · '), int: s.internal ? 'oui' : '',
+        dl: s.downloads.map(id => report.docs.find(d => d.entry.id === id)?.entry.title || id).join(' · '), int: s.mark ? MARK_LABEL[s.mark] : '',
       }));
       head(v);
       const d = wb.addWorksheet('Documents');
@@ -152,6 +213,38 @@ export const DossierTelemetry: React.FC = () => {
       </div>
 
       {error && <div className="rounded-xl border border-red-200 bg-red-50 text-red-800 text-[13px] font-semibold p-4">{error}</div>}
+
+      {(sel.length > 0 || notice) && (
+        <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-3 pointer-events-none">
+          {sel.length > 0 ? (
+            <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl bg-[#0E2A38] text-white shadow-2xl ring-1 ring-[#B8862B]/40 px-2.5 sm:px-3 py-2.5 max-w-full">
+              <span className="text-[12px] font-bold px-1.5 tabular-nums"><span className="sm:hidden">{sel.length} ✓</span><span className="hidden sm:inline">{plural(sel.length, 'visite')} sélectionnée{sel.length > 1 ? 's' : ''}</span></span>
+              {selToMark.length > 0 && (
+                <button onClick={markSelected} disabled={saving}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider rounded-xl px-3 py-2 text-slate-950 bg-gradient-to-r from-[#b8860b] to-[#ffd700] disabled:opacity-50 cursor-pointer">
+                  <UserCheck className="w-3.5 h-3.5" /> Ce sont mes visites{selToMark.length !== sel.length ? ` (${selToMark.length})` : ''}
+                </button>
+              )}
+              {selToUnmark.length > 0 && (
+                <button onClick={unmarkSelected} disabled={saving}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider rounded-xl px-3 py-2 bg-white/10 hover:bg-white/15 disabled:opacity-50 cursor-pointer">
+                  <Undo2 className="w-3.5 h-3.5" /> Ce ne sont pas les miennes{selToUnmark.length !== sel.length ? ` (${selToUnmark.length})` : ''}
+                </button>
+              )}
+              {selOther > 0 && !selToMark.length && !selToUnmark.length && (
+                <span className="text-[11px] text-white/70 px-1">Masquées par leur appareil : utilisez la carte de l’appareil.</span>
+              )}
+              <button onClick={() => setSelected(new Set())} aria-label="Annuler la sélection" className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+          ) : notice && (
+            <div className={`pointer-events-auto flex items-center gap-3 rounded-2xl shadow-2xl px-4 py-2.5 text-[12px] font-semibold ${notice.error ? 'bg-red-700 text-white' : 'bg-[#0E2A38] text-white ring-1 ring-[#B8862B]/40'}`}>
+              <span>{notice.text}</span>
+              {notice.undo && <button onClick={notice.undo} className="text-[#E9C77F] font-black uppercase text-[11px] tracking-wider hover:underline cursor-pointer">Annuler</button>}
+              <button onClick={() => setNotice(null)} aria-label="Fermer" className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+            </div>
+          )}
+        </div>
+      )}
       {loading && <div className="py-16 text-center text-[11px] font-bold uppercase tracking-widest text-slate-400">Chargement de la télémétrie…</div>}
 
       {!loading && !error && (
@@ -166,7 +259,7 @@ export const DossierTelemetry: React.FC = () => {
             <Kpi icon={Radio} label="Dernière activité" value={since(totals.lastAt)} small />
           </div>
           {!includeInternal && totals.internalHidden > 0 && (
-            <p className="text-[11px] text-slate-500 -mt-3">{totals.internalHidden} visite{totals.internalHidden > 1 ? 's' : ''} de votre appareil masquée{totals.internalHidden > 1 ? 's' : ''}.</p>
+            <p className="text-[11px] text-slate-500 -mt-3">{plural(totals.internalHidden, 'visite')} à vous masquée{totals.internalHidden > 1 ? 's' : ''} · cochez « Inclure mes visites » pour les revoir.</p>
           )}
 
           {!report.sessions.length ? (
@@ -181,10 +274,16 @@ export const DossierTelemetry: React.FC = () => {
           ) : (
             <>
               {/* Visites */}
-              <Section title="Les visites" sub="La plus récente en premier · cliquez pour voir le parcours complet">
+              <Section title="Les visites" sub="La plus récente en premier · cliquez pour voir le parcours · cochez vos propres visites pour les masquer">
+                <label className="inline-flex items-center gap-2 text-[11px] font-bold text-slate-500 mb-2.5 cursor-pointer select-none">
+                  <input type="checkbox" className="w-4 h-4 accent-[#B8862B] cursor-pointer" checked={allSelected}
+                    onChange={() => setSelected(allSelected ? new Set() : new Set(report.sessions.map(s => s.sid)))} />
+                  Tout sélectionner
+                </label>
                 <div className="space-y-2.5">
                   {report.sessions.map(s => (
-                    <SessionCard key={s.sid} s={s} open={openSid === s.sid} onToggle={() => setOpenSid(openSid === s.sid ? null : s.sid)} />
+                    <SessionCard key={s.sid} s={s} open={openSid === s.sid} onToggle={() => setOpenSid(openSid === s.sid ? null : s.sid)}
+                      checked={selected.has(s.sid)} onCheck={() => toggleOne(s.sid)} />
                   ))}
                 </div>
               </Section>
@@ -205,7 +304,7 @@ export const DossierTelemetry: React.FC = () => {
               {/* Appareils */}
               <Section title="Les appareils" sub="Un même appareil garde son numéro d’une visite à l’autre">
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {report.devices.map(d => <DeviceCard key={d.did} d={d} />)}
+                  {report.devices.map(d => <DeviceCard key={d.did} d={d} busy={saving} onToggleMine={() => toggleDevice(d)} />)}
                 </div>
               </Section>
 
@@ -243,11 +342,15 @@ const Section: React.FC<{ title: string; sub?: string; children: React.ReactNode
   </section>
 );
 
-const SessionCard: React.FC<{ s: SessionReport; open: boolean; onToggle: () => void }> = ({ s, open, onToggle }) => {
+const SessionCard: React.FC<{ s: SessionReport; open: boolean; onToggle: () => void; checked: boolean; onCheck: () => void }> = ({ s, open, onToggle, checked, onCheck }) => {
   const uniqueOpened = [...new Set(s.opened)];
   return (
-    <div className={`rounded-2xl border bg-white transition-shadow ${open ? 'border-[#B8862B]/50 shadow-md' : 'border-slate-200 shadow-xs hover:shadow-sm'}`}>
-      <button onClick={onToggle} className="w-full text-left p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 cursor-pointer">
+    <div className={`rounded-2xl border transition-shadow ${checked ? 'bg-[#FFFBF2] border-[#B8862B] ring-1 ring-[#B8862B]/30' : open ? 'bg-white border-[#B8862B]/50 shadow-md' : 'bg-white border-slate-200 shadow-xs hover:shadow-sm'}`}>
+      <div className="flex items-stretch">
+      <label className="flex items-center pl-3.5 sm:pl-4 pr-0.5 cursor-pointer" title="Cocher si c’est votre visite">
+        <input type="checkbox" checked={checked} onChange={onCheck} className="w-4 h-4 accent-[#B8862B] cursor-pointer" aria-label={`Sélectionner la visite du ${fmtDay(s.start)} à ${fmtTime(s.start).slice(0, 5)}`} />
+      </label>
+      <button onClick={onToggle} className="flex-1 min-w-0 text-left p-4 sm:p-5 pl-3 sm:pl-3 flex flex-col sm:flex-row sm:items-center gap-3 cursor-pointer">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="w-10 h-10 rounded-xl bg-[#0E2A38] text-white flex items-center justify-center shrink-0">
             <DeviceIcon type={s.device.type} className="w-5 h-5" />
@@ -256,7 +359,7 @@ const SessionCard: React.FC<{ s: SessionReport; open: boolean; onToggle: () => v
             <div className="text-[14px] font-black text-[#0E2A38]">{fmtDay(s.start)} · {fmtTime(s.start).slice(0, 5)}</div>
             <div className="text-[12px] text-slate-500 sm:truncate">
               <b className="text-slate-700">{s.deviceLabel}</b> · {describeDevice(s.device)} · {s.source}
-              {s.internal && <span className="ml-1.5 text-[10px] font-bold uppercase text-amber-700 bg-amber-50 border border-amber-200 rounded px-1">interne</span>}
+              <MarkBadge mark={s.mark} />
             </div>
           </div>
         </div>
@@ -267,6 +370,7 @@ const SessionCard: React.FC<{ s: SessionReport; open: boolean; onToggle: () => v
           <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
         </div>
       </button>
+      </div>
       {open && (
         <div className="border-t border-slate-100 px-4 sm:px-5 py-4">
           <div className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-400 mb-2">
@@ -332,14 +436,14 @@ const DocRow: React.FC<{ d: DocReport; first: boolean }> = ({ d, first }) => {
   );
 };
 
-const DeviceCard: React.FC<{ d: DeviceReport }> = ({ d }) => (
-  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+const DeviceCard: React.FC<{ d: DeviceReport; busy: boolean; onToggleMine: () => void }> = ({ d, busy, onToggleMine }) => (
+  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-col">
     <div className="flex items-center gap-3">
       <div className="w-10 h-10 rounded-xl bg-[#FBF7EE] border border-[#EDE2C8] flex items-center justify-center">
         <DeviceIcon type={d.device.type} className="w-5 h-5 text-[#8A6418]" />
       </div>
       <div className="min-w-0">
-        <div className="text-[14px] font-black text-[#0E2A38]">{d.label}{d.internal && <span className="ml-1.5 text-[10px] font-bold uppercase text-amber-700">interne</span>}</div>
+        <div className="text-[14px] font-black text-[#0E2A38]">{d.label}<MarkBadge mark={d.mark} /></div>
         <div className="text-[12px] text-slate-500 truncate">{describeDevice(d.device)}</div>
       </div>
     </div>
@@ -351,5 +455,13 @@ const DeviceCard: React.FC<{ d: DeviceReport }> = ({ d }) => (
       <dt className="text-slate-400">Écran</dt><dd className="font-bold text-slate-700 tabular-nums">{d.device.sw && d.device.sh ? `${d.device.sw} × ${d.device.sh}` : '—'}</dd>
       <dt className="text-slate-400">Langue · fuseau</dt><dd className="font-bold text-slate-700 truncate">{[d.device.lang, d.device.tz].filter(Boolean).join(' · ') || '—'}</dd>
     </dl>
+    {d.mark === 'auto' ? (
+      <p className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-400">Marqué automatiquement (ouvert avec ?moi=1).</p>
+    ) : (
+      <button onClick={onToggleMine} disabled={busy}
+        className={`mt-3 pt-3 border-t border-slate-100 inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider disabled:opacity-50 cursor-pointer ${d.mark === 'device' ? 'text-slate-500 hover:text-slate-700' : 'text-[#8A6418] hover:text-[#B8862B]'}`}>
+        {d.mark === 'device' ? <><Undo2 className="w-3.5 h-3.5" /> Ce n’est pas mon appareil</> : <><UserCheck className="w-3.5 h-3.5" /> C’est mon appareil</>}
+      </button>
+    )}
   </div>
 );

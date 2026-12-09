@@ -60,6 +60,11 @@ export function docFromFile(file: string): CatalogEntry | undefined {
 // tant que l'onglet est visible) ; au-delà, la personne est considérée comme absente.
 const ACTIVE_CAP_MS = 30_000;
 
+// Visites que le super-administrateur a cochées comme étant les siennes (document « dossier_telemetry_meta/mine »).
+// « auto » : appareil ouvert une fois avec ?moi=1 ; « device » : appareil coché ; « visit » : visite cochée seule.
+export type MineMarks = { sids: string[]; dids: string[] };
+export type Mark = 'auto' | 'device' | 'visit' | null;
+
 export type JournalLine = { t: number; icon: string; text: string; doc?: string };
 
 export type SessionReport = {
@@ -68,6 +73,7 @@ export type SessionReport = {
   deviceLabel: string;
   device: TelemetryDevice;
   internal: boolean;
+  mark: Mark;
   start: number;
   end: number;
   activeMs: number;
@@ -96,6 +102,7 @@ export type DeviceReport = {
   label: string;
   device: TelemetryDevice;
   internal: boolean;
+  mark: Mark;
   visits: number;
   activeMs: number;
   firstAt: number;
@@ -165,18 +172,22 @@ function journalLine(e: TelemetryEvent & { page: string; doc: string }): Journal
   }
 }
 
-export function buildReport(batches: TelemetryBatch[], includeInternal: boolean): TelemetryReport {
-  const internalDids = new Set(batches.filter(b => b.internal).map(b => b.did));
-  const kept = batches.filter(b => includeInternal || !internalDids.has(b.did));
-  const internalHidden = includeInternal ? 0 : new Set(batches.filter(b => internalDids.has(b.did)).map(b => b.sid)).size;
+export function buildReport(batches: TelemetryBatch[], includeInternal: boolean, mine: MineMarks = { sids: [], dids: [] }): TelemetryReport {
+  const autoDids = new Set(batches.filter(b => b.internal).map(b => b.did));
+  const mineDids = new Set(mine.dids || []);
+  const mineSids = new Set(mine.sids || []);
+  const markOf = (did: string, sid?: string): Mark =>
+    autoDids.has(did) ? 'auto' : mineDids.has(did) ? 'device' : sid && mineSids.has(sid) ? 'visit' : null;
+  const kept = batches.filter(b => includeInternal || markOf(b.did, b.sid) === null);
+  const internalHidden = includeInternal ? 0 : new Set(batches.filter(b => markOf(b.did, b.sid) !== null).map(b => b.sid)).size;
 
-  // Appareils : numérotés dans l'ordre de leur première apparition
+  // Appareils : numérotés dans l'ordre de leur première apparition, sur toutes les visites,
+  // pour qu'un appareil garde son numéro quand on masque ou affiche des visites.
   const firstSeen = new Map<string, number>();
-  for (const b of kept) for (const e of b.events) firstSeen.set(b.did, Math.min(firstSeen.get(b.did) ?? Infinity, e.t));
-  const deviceOrder = [...firstSeen.entries()].sort((a, b) => a[1] - b[1]).map(([did]) => did);
-  const deviceNum = new Map(deviceOrder.map((did, i) => [did, i + 1]));
+  for (const b of batches) for (const e of b.events) firstSeen.set(b.did, Math.min(firstSeen.get(b.did) ?? Infinity, e.t));
+  const deviceNum = new Map([...firstSeen.entries()].sort((a, b) => a[1] - b[1]).map(([did], i) => [did, i + 1]));
   const deviceInfo = new Map<string, TelemetryDevice>();
-  for (const b of kept) if (!deviceInfo.has(b.did)) deviceInfo.set(b.did, b.dev || {});
+  for (const b of batches) if (!deviceInfo.has(b.did)) deviceInfo.set(b.did, b.dev || {});
 
   // Regroupement par visite
   const bySid = new Map<string, TelemetryBatch[]>();
@@ -201,7 +212,7 @@ export function buildReport(batches: TelemetryBatch[], includeInternal: boolean)
     const first = list[0];
     const s: SessionReport = {
       sid, did: first.did, deviceLabel: `Appareil ${deviceNum.get(first.did) ?? '?'}`, device: deviceInfo.get(first.did) || {},
-      internal: internalDids.has(first.did), start: evs[0].t, end: evs[evs.length - 1].t, activeMs: 0,
+      internal: markOf(first.did, sid) !== null, mark: markOf(first.did, sid), start: evs[0].t, end: evs[evs.length - 1].t, activeMs: 0,
       source: sourceLabel(list.find(b => b.ref)?.ref || ''), opened: [], downloads: [], maxScroll: 0, journal: [],
     };
     const openedInSession = new Set<string>();
@@ -247,10 +258,12 @@ export function buildReport(batches: TelemetryBatch[], includeInternal: boolean)
   for (const r of docs.values()) r.pagesSeen = Object.keys(r.pageMs).length;
   sessions.sort((a, b) => b.start - a.start);
 
-  const devices: DeviceReport[] = deviceOrder.map(did => {
+  const shownDids = [...new Set(sessions.map(s => s.did))].sort((a, b) => (deviceNum.get(a) ?? 0) - (deviceNum.get(b) ?? 0));
+  const devices: DeviceReport[] = shownDids.map(did => {
     const ss = sessions.filter(s => s.did === did);
+    const dm = markOf(did);
     return {
-      did, label: `Appareil ${deviceNum.get(did)}`, device: deviceInfo.get(did) || {}, internal: internalDids.has(did),
+      did, label: `Appareil ${deviceNum.get(did)}`, device: deviceInfo.get(did) || {}, internal: dm !== null, mark: dm,
       visits: ss.length, activeMs: ss.reduce((a, s) => a + s.activeMs, 0),
       firstAt: Math.min(...ss.map(s => s.start)), lastAt: Math.max(...ss.map(s => s.end)),
     };
