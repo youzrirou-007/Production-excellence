@@ -22,8 +22,8 @@ import { HeaderNotifications } from './HeaderNotifications';
 import { ThemeToggle } from './ThemeToggle';
 import { restoreUserTheme } from '../theme/theme';
 import logoImg from '../assets/images/excellence_logo.png';
-import logoTransparent from '../assets/images/hydromines-logo-transparent.webp';
-import sidebarGoldVeil from '../assets/images/sidebar-gold-soft.webp';
+import logoSombre from '../assets/images/hydromines-logo-sombre.webp'; // version « négative » pour fond sombre : slogan ivoire, « MINES » au rouge des briques
+import sidebarBure from '../assets/images/sidebar-bure.webp';
 import { bannerSources } from '../assets/banners';
 const enteteSrc = bannerSources('entete');
 import { LoginScreen } from './auth/LoginScreen';
@@ -767,20 +767,27 @@ export const Layout: React.FC<{
           borderRightWidth: isMobile && !isOpen ? 0 : 1
         }}
         className={cn(
-          "bg-white border-[#0E2A38]/8 flex flex-col z-50 overflow-hidden relative shadow-[2px_0_18px_rgba(14,42,56,0.05)]",
+          "sidebar-photo bg-[#0b0a08] border-[#E2C675]/35 flex flex-col z-50 overflow-hidden relative shadow-[4px_0_22px_rgba(0,0,0,0.35)]",
           "fixed inset-y-0 left-0 lg:relative"
         )}
       >
-        <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none bg-cover bg-center opacity-90" style={{ backgroundImage: `url(${sidebarGoldVeil})` }} />
+        {/* Photo du Bure vu de l'intérieur (cadrage « vitrine » validé par Yaya : la cage sous le logo) + voile en pixels */}
+        <img src={sidebarBure} alt="" aria-hidden="true" decoding="async"
+          className="absolute left-1/2 -translate-x-1/2 max-w-none z-0 pointer-events-none select-none"
+          style={{ width: 683, top: -69 }} />
+        <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none"
+          style={{ background: isOpen
+            ? 'radial-gradient(ellipse 160px 100px at 50% 74px, rgba(8,7,6,.55), rgba(8,7,6,0) 100%), linear-gradient(180deg, rgba(8,7,6,.15) 0px, rgba(8,7,6,.10) 90px, rgba(8,7,6,.18) 198px, rgba(8,7,6,.70) 270px, rgba(8,7,6,.86) 342px, rgba(8,7,6,.88) 675px, rgba(8,7,6,.70) 100%)'
+            : 'linear-gradient(180deg, rgba(8,7,6,.30) 0px, rgba(8,7,6,.82) 70px, rgba(8,7,6,.88) 100%)' }} />
 
         <div className={cn(
-          "relative z-10 border-b border-[#0E2A38]/8",
-          isOpen ? "px-4 pt-4 pb-3" : "p-3 flex justify-center"
+          "relative z-10",
+          isOpen ? "px-4 pt-4 pb-[149px]" : "p-3 flex justify-center border-b border-[#E2C675]/25"
         )}>
           {isOpen && (
             <button
               onClick={() => setIsOpen(false)}
-              className="absolute top-2.5 right-2.5 p-1.5 text-slate-400 hover:text-[#00A0E3] hover:bg-[#00A0E3]/10 rounded-lg transition-all duration-200 flex items-center justify-center"
+              className="absolute top-2.5 right-2.5 p-1.5 text-white/75 hover:text-[#ffd700] hover:bg-white/10 rounded-lg transition-all duration-200 flex items-center justify-center"
               title="Réduire le menu"
             >
               <ChevronsLeft className="w-4.5 h-4.5 stroke-[2.5]" />
@@ -789,16 +796,17 @@ export const Layout: React.FC<{
           <button
             type="button"
             onClick={() => setIsOpen(!isOpen)}
-            className="mx-auto block rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00A0E3]/50 cursor-pointer"
+            className="mx-auto block rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E2C675]/60 cursor-pointer transition-transform duration-200 hover:scale-[1.04] active:scale-95"
             title={isOpen ? "Réduire le menu" : "Ouvrir le menu"}
             aria-label={isOpen ? "Réduire le menu" : "Ouvrir le menu"}
           >
             <img
-              src={logoTransparent}
+              src={logoSombre}
               alt="HYDROMINES — Mines, Eau, Environnement"
+              style={{ filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.85)) drop-shadow(0 0 18px rgba(0,0,0,0.65))' }}
               className={cn(
                 "object-contain mx-auto transition-all duration-300",
-                isOpen ? "w-[118px] h-auto animate-fade-in" : "w-10 h-10"
+                isOpen ? "w-[150px] h-auto animate-fade-in" : "w-12 h-12"
               )}
             />
           </button>
@@ -815,10 +823,10 @@ export const Layout: React.FC<{
               <div key={cat.id} className="space-y-1">
                 {isOpen && cat.label && (
                   <div className="flex items-center gap-2 px-2 mb-2.5">
-                    <span className="flex-1 h-px bg-[#0E2A38]/8" />
-                    <span className="flex items-center justify-center w-[18px] h-[17px] rounded-[5px] text-[10px] font-bold text-[#0B6F9E] bg-[#00A0E3]/10 border border-[#00A0E3]/25 shrink-0">{cat.num}</span>
-                    <span className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-slate-400 whitespace-nowrap">{cat.label}</span>
-                    <span className="flex-1 h-px bg-[#0E2A38]/8" />
+                    <span className="flex-1 h-px bg-[#E2C675]/30" />
+                    <span className="flex items-center justify-center w-[18px] h-[17px] rounded-[5px] text-[10px] font-bold text-[#F3D27A] bg-[#E2C675]/15 border border-[#E2C675]/55 shrink-0">{cat.num}</span>
+                    <span className="text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-[#E9C978] whitespace-nowrap">{cat.label}</span>
+                    <span className="flex-1 h-px bg-[#E2C675]/30" />
                   </div>
                 )}
                 {items.map((item) => {
@@ -848,16 +856,12 @@ export const Layout: React.FC<{
                       className={cn(
                         "w-full flex items-center rounded-lg transition-all duration-200 group relative",
                         isOpen ? "overflow-hidden gap-3 px-3 py-2.5" : "justify-center p-3",
-                        isEspaceDT
-                          ? isActive
-                            ? "bg-[#00A0E3]/12 text-[#0B6F9E] font-bold"
-                            : "text-[#0b5a7a] hover:bg-[#00A0E3]/10 font-semibold"
-                          : isActive
-                            ? "bg-[#00A0E3]/12 text-[#0B6F9E] font-bold"
-                            : "text-[#44565E] hover:bg-[#00A0E3]/[0.07] hover:text-[#13232C] font-medium",
+                        isActive
+                          ? "bg-gradient-to-r from-[#E2C675]/25 to-[#E2C675]/[0.06] text-[#FFE7A3] font-bold"
+                          : cn("text-white/90 hover:bg-white/[0.08] hover:text-white", isEspaceDT ? "font-semibold" : "font-medium"),
                         item.id === 'explications' && unexplainedCount > 0 && activeTab !== 'explications' && [
                           "border-l-2 border-red-500",
-                          "bg-red-50/60"
+                          "bg-red-500/15"
                         ]
                       )}
                       title={undefined}
@@ -865,11 +869,11 @@ export const Layout: React.FC<{
                       <div className={cn(
                         "flex-shrink-0 transition-transform duration-300 relative",
                         isActive && "scale-110",
-                        isEspaceDT && !isActive && "text-[#00A0E3]",
+                        isEspaceDT && !isActive && "text-[#F3D27A]",
                         item.id === 'explications' && unexplainedCount > 0 && activeTab !== 'explications' && "text-red-500 animate-bounce"
                       )}>
                         {isEspaceDT ? (
-                          <Crown className="w-5 h-5 text-[#00A0E3]" />
+                          <Crown className="w-5 h-5 text-[#F3D27A]" />
                         ) : (
                           item.icon
                         )}
@@ -878,7 +882,7 @@ export const Layout: React.FC<{
                         <span className={cn(
                           "text-[11px] uppercase tracking-wide flex-1 text-left",
                           isActive ? "font-bold" : "font-semibold",
-                          isEspaceDT && !isActive && "text-[#0b5a7a] group-hover:text-[#00A0E3]"
+                          isEspaceDT && !isActive && "text-white/90 group-hover:text-[#ffd700]"
                         )}>
                           {item.label}
                         </span>
@@ -886,8 +890,8 @@ export const Layout: React.FC<{
                       {isEspaceDT && isOpen && (
                         <div className="ml-auto flex items-center gap-1.5">
                           <span className="relative flex h-2 w-2">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 bg-[#00A0E3]"></span>
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00A0E3]"></span>
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 bg-[#E2C675]"></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#E2C675]"></span>
                           </span>
                         </div>
                       )}
@@ -944,7 +948,7 @@ export const Layout: React.FC<{
                       {isActive && (
                         <motion.div 
                           layoutId="active-indicator"
-                          className="absolute left-0 w-1 h-full bg-[#00A0E3] rounded-r-full shadow-[0_0_8px_rgba(0,160,227,0.5)]"
+                          className="absolute left-0 w-1 h-full bg-[#E2C675] rounded-r-full shadow-[0_0_8px_rgba(226,198,117,0.55)]"
                         />
                       )}
                     </button>
@@ -955,20 +959,20 @@ export const Layout: React.FC<{
           })}
         </nav>
 
-        <div className={cn("relative z-10 p-4 border-t border-[#0E2A38]/8 space-y-2", !isOpen && "px-2 text-center")}>
+        <div className={cn("relative z-10 p-4 border-t border-[#E2C675]/25 space-y-2", !isOpen && "px-2 text-center")}>
           {isMobile && isOpen && <ThemeToggle uid={user?.uid} variant="menu" />}
           <button 
             onClick={() => setIsOpen(!isOpen)}
             className={cn(
-              "w-full flex items-center gap-3 px-3 py-2 text-[#141414]/60 hover:text-[#141414] hover:bg-slate-100 rounded-lg transition-all",
+              "w-full flex items-center gap-3 px-3 py-2 text-white/75 hover:text-white hover:bg-white/10 rounded-lg transition-all",
               !isOpen && "justify-center"
             )}
             title={!isOpen ? "Agrandir" : "Réduire"}
           >
             {isOpen ? (
-              <ChevronsLeft className="w-5 h-5 text-slate-500 hover:text-[#8B0000] transition-colors" />
+              <ChevronsLeft className="w-5 h-5 text-white/75 hover:text-[#ffd700] transition-colors" />
             ) : (
-              <ChevronsRight className="w-5 h-5 text-[#00BFFF] hover:scale-110 transition-transform" />
+              <ChevronsRight className="w-5 h-5 text-[#F3D27A] hover:scale-110 transition-transform" />
             )}
             {isOpen && <span className="text-xs font-bold uppercase tracking-widest">Réduire</span>}
           </button>
@@ -1142,9 +1146,9 @@ export const Layout: React.FC<{
             exit={{ opacity: 0, x: -10 }}
             transition={{ duration: 0.15 }}
             style={{ top: hoveredItem.top }}
-            className="fixed left-20 z-[99999] bg-[#0E2A38] text-white border border-[#00A0E3]/40 text-[10px] font-black uppercase tracking-wider px-3.5 py-2 rounded-xl shadow-[0_10px_30px_rgba(0,0,0,0.5)] pointer-events-none whitespace-nowrap flex items-center gap-2"
+            className="fixed left-20 z-[99999] bg-[#0E2A38] text-white border border-[#E2C675]/50 text-[10px] font-black uppercase tracking-wider px-3.5 py-2 rounded-xl shadow-[0_10px_30px_rgba(0,0,0,0.5)] pointer-events-none whitespace-nowrap flex items-center gap-2"
           >
-            <div className="w-1.5 h-1.5 rounded-full bg-[#00BFFF] animate-pulse" />
+            <div className="w-1.5 h-1.5 rounded-full bg-[#E2C675] animate-pulse" />
             {hoveredItem.label}
           </motion.div>
         )}

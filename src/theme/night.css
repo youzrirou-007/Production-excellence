@@ -81,8 +81,9 @@
   html.dark ::-webkit-scrollbar-track { background-color: #0f1318; }
 
   /* Barre latérale : le voile doré devient très discret la nuit */
-  html.dark aside { background-color: #0d1116 !important; border-color: #1f262f !important; }
-  html.dark aside > [aria-hidden="true"][style*="background-image"] { opacity: .07 !important; }
+  /* la barre latérale photo (.sidebar-photo) garde le même rendu jour et nuit */
+  html.dark aside:not(.sidebar-photo) { background-color: #0d1116 !important; border-color: #1f262f !important; }
+  html.dark aside:not(.sidebar-photo) > [aria-hidden="true"][style*="background-image"] { opacity: .07 !important; }
 
   /* Titres dorés : les extrémités grises du dégradé deviennent dorées sur fond nuit */
   html.dark .gold-title {

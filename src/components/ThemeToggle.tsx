@@ -14,11 +14,11 @@ export function ThemeToggle({ uid, variant = 'header', className = '' }: { uid?:
       <button
         type="button"
         onClick={() => setTheme(next, uid)}
-        className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[#141414]/70 hover:text-[#141414] hover:bg-slate-100 transition-all ${className}`}
+        className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-all ${className}`}
         aria-label={label}
         title={label}
       >
-        <Icon className={`w-5 h-5 ${theme === 'dark' ? 'text-[#ffd700]' : 'text-[#1a5276]'}`} />
+        <Icon className="w-5 h-5 text-[#F3D27A]" />
         <span className="text-xs font-bold uppercase tracking-widest">{theme === 'dark' ? 'Mode jour' : 'Mode nuit'}</span>
       </button>
     );
