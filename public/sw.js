@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hydromines-production-cache-v5';
+const CACHE_NAME = 'hydromines-production-cache-v6';
 
 // Assets to pre-cache immediately on service worker installation
 const PRECACHE_ASSETS = [
@@ -89,7 +89,7 @@ self.addEventListener('fetch', (event) => {
   // Caching Strategy: Cache-First for assets, images, icons, and CSS/JS chunks
   const isStaticAsset = 
     url.pathname.includes('/assets/') ||
-    url.pathname.match(/\.(png|jpg|jpeg|gif|svg|ico|woff|woff2|css|js)$/i);
+    url.pathname.match(/\.(png|jpg|jpeg|gif|svg|ico|webp|avif|woff|woff2|css|js)$/i);
 
   if (isStaticAsset) {
     event.respondWith(

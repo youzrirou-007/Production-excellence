@@ -121,7 +121,7 @@ export const GestesBoutefeuGraphic: React.FC<GestesBoutefeuGraphicProps> = ({ la
 
         <div className="bg-slate-50 border border-slate-200 hover:border-emerald-400 rounded-xl p-2.5 space-y-1.5 transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-[9px] font-black uppercase bg-emerald-600 text-white px-1.5 py-0.5 rounded">{t.step4}</span>
+            <span className="text-[9px] font-black uppercase bg-emerald-700 text-white px-1.5 py-0.5 rounded">{t.step4}</span>
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-[11px] font-black text-slate-900 leading-tight">{t.step4Title}</div>

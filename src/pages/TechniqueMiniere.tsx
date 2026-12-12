@@ -24,7 +24,7 @@ import { BourrageTab } from './TechniqueMiniere/BourrageTab';
 import { CalculsTab } from './TechniqueMiniere/CalculsTab';
 import { IngenierieTab } from './TechniqueMiniere/IngenierieTab';
 import { GabaritType, TabType } from './TechniqueMiniere/types';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 
 export const TechniqueMiniere: React.FC = () => {
   // Navigation State: 'home' (4 sections), 'hub' (carte des 7 sous-modules de la section), 'detail' (vue onglets)
@@ -78,7 +78,7 @@ export const TechniqueMiniere: React.FC = () => {
           </motion.div>
         )}
 
-        {/* VUE 2 : HUB DE SOUS-CARTES POUR LA SECTION CHOISIE (Plan de tir, 3D, Guide Forage, Explosifs, Bourrage, Rentabilité, Académie) */}
+        {/* VUE 2 : HUB DE SOUS-CARTES POUR LA SECTION CHOISIE (Plan de tir, 3D, Guide Forage, Explosifs, Bourrage, Prévisions, Académie) */}
         {viewMode === 'hub' && (
           <motion.div
             key="hub-modal-view"
@@ -106,12 +106,10 @@ export const TechniqueMiniere: React.FC = () => {
             className="w-full max-w-7xl mx-auto px-4 md:px-8 py-6 space-y-6"
           >
             {/* NAVIGATION / HEADER BANNER WITH BANNER EXCELLENCE IMAGE */}
-            <div className="p-6 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div 
-                className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-                style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-              />
-              <div className="relative z-10 flex items-center gap-3.5 mx-auto md:mx-0 text-center md:text-left">
+            <div className="photo-banner p-6 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col md:items-start justify-between gap-4">
+              {/* Photo de la bannière (technique minière : taillant à boutons) + voile sombre */}
+              <PhotoBannerBg name="technique" pos="75% 50%" />
+              <div className="relative z-10 flex items-center gap-3.5 mx-auto md:mx-0 text-center md:text-left md:items-start">
                 <button
                   onClick={handleBackToHub}
                   className="p-2.5 bg-slate-900/80 hover:bg-slate-900 rounded-xl border border-amber-400/40 transition-colors text-amber-300 flex items-center justify-center cursor-pointer group shadow-md"
@@ -123,15 +121,17 @@ export const TechniqueMiniere: React.FC = () => {
                   <span className="text-[10px] font-black uppercase text-amber-200 tracking-widest block">
                     Galerie active : {gabarit === '9m2' ? '9 m² — Traçage SMI' : gabarit === '9m2_intl' ? '9 m² — Traçage International' : gabarit === '12m2_intl' ? '12 m² — Standard International' : '12 m² — Gabarit SMI'}
                   </span>
-                  <h1 className="text-lg md:text-xl font-black uppercase tracking-wider text-white flex items-center justify-center md:justify-start gap-2 drop-shadow-sm">
-                    <Wrench className="w-5 h-5 text-amber-400 shrink-0" />
-                    DOSSIER DE TIR & INGÉNIERIE DE VOLÉE
+                  <div className="hidden md:block subtle-glow-line w-[230px] opacity-80 mt-3 mb-3" />
+                  <h1 className="text-lg md:text-[30px] md:leading-[1.05] font-black uppercase tracking-wider text-white flex items-center justify-center md:justify-start gap-2 drop-shadow-sm">
+                    <Wrench className="w-5 h-5 text-amber-400 shrink-0 md:hidden" />
+                    <span className="gold-title">DOSSIER DE TIR &<br className="hidden md:block" /> INGÉNIERIE DE VOLÉE</span>
                   </h1>
+                  <div className="hidden md:block subtle-glow-line w-[230px] opacity-80 mt-3" />
                 </div>
               </div>
 
               {/* Accès Badge + Bouton Hub */}
-              <div className="relative z-10 mx-auto md:mx-0 flex items-center gap-2">
+              <div className="relative z-10 mx-auto md:mx-0 flex items-center gap-2 md:mt-auto">
                 <button
                   onClick={handleBackToHub}
                   className="inline-flex items-center gap-1.5 bg-slate-900/90 hover:bg-slate-950 text-amber-300 hover:text-white text-[10px] font-black uppercase tracking-wider px-3 py-2 rounded-xl border border-amber-400/40 shadow-lg cursor-pointer transition-all"
@@ -208,7 +208,7 @@ export const TechniqueMiniere: React.FC = () => {
                     : 'border-transparent text-slate-400 hover:text-slate-900'
                 }`}
               >
-                📊 Prévisions & Rentabilité
+                📊 Prévisions & Simulation
               </button>
 
               {/* TAB 5 */}

@@ -26,7 +26,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSite } from '../contexts/SiteContext';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import {
   ResponsiveContainer,
   LineChart,
@@ -767,24 +767,22 @@ export const FailedBlasts: React.FC = () => {
       {/* EN-TÊTE */}
       <div
         id="failed-blasts-banner"
-        className="max-w-7xl mx-auto mb-6 p-6 md:p-8 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-6"
+        className="photo-banner max-w-7xl mx-auto mb-6 p-6 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-6 md:items-stretch"
       >
-        <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-          style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-        />
-        <div className="relative z-10 w-full flex flex-col lg:flex-row items-center justify-center gap-6">
-          <div className="flex-1 flex flex-col items-center text-center space-y-2.5 w-full">
-            <div className="subtle-glow-line w-full opacity-80" />
-            <h1 className="gold-title text-base sm:text-lg md:text-xl lg:text-2xl tracking-[0.06em] font-black leading-none">
+        {/* Photo de la bannière (volées ratées : lignes nonel au front) + voile sombre */}
+        <PhotoBannerBg name="volees" pos="72% 40%" />
+        <div className="relative z-10 w-full flex flex-col lg:flex-row items-center justify-center gap-6 md:items-stretch md:justify-between md:min-h-[364px]">
+          <div className="flex-1 flex flex-col items-center text-center space-y-2.5 w-full md:items-start md:text-left md:max-w-[620px]">
+            <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
+            <h1 className="gold-title text-base sm:text-lg md:text-[30px] tracking-[0.06em] font-black leading-none">
               VOLÉES RATÉES
             </h1>
-            <div className="subtle-glow-line w-full opacity-80" />
+            <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
             <p className="uppercase tracking-[0.18em] text-[9px] md:text-[10px] font-black text-amber-900">
               Registre alimenté automatiquement par le Registre Journalier
             </p>
           </div>
-          <div className="shrink-0 flex flex-col sm:flex-row lg:flex-col items-center gap-2.5 w-full lg:w-auto">
+          <div className="shrink-0 flex flex-col sm:flex-row lg:flex-col items-center gap-2.5 w-full lg:w-auto md:self-end md:justify-end md:w-auto">
             <button
               onClick={handleDownloadPDF}
               className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white font-black rounded-xl border border-[#b8860b]/30 flex items-center justify-center gap-2 text-[10px] uppercase tracking-wider shadow-sm cursor-pointer transition-all"

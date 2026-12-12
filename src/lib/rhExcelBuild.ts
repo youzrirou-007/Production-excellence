@@ -186,7 +186,7 @@ export function buildRhWorkbook(ExcelJS: any, data: RhExcelData, logo: RhExcelLo
   };
   data.sheets.forEach(buildSheet);
 
-  // bande HydroMines discrète en pied de la vue d'ensemble (rappel de la charte)
+  // bande Hydromines discrète en pied de la vue d'ensemble (rappel de la charte)
   void HYDRO_BLUE; void HYDRO_GREEN;
   return wb;
 }

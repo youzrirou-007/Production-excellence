@@ -151,7 +151,7 @@ export const BourrageTab: React.FC<BourrageTabProps> = ({ gabarit }) => {
             <button
               onClick={() => setViewMode('conforme')}
               className={`px-3 py-1 rounded text-[10px] font-black uppercase tracking-wider transition-all ${
-                viewMode === 'conforme' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-900'
+                viewMode === 'conforme' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               Correct (Optimum)
@@ -456,6 +456,8 @@ export const BourrageTab: React.FC<BourrageTabProps> = ({ gabarit }) => {
             className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
             style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
           />
+          {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+          <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
           
           <div className="absolute top-4 left-4 z-10">
             <span className="text-[9px] font-black uppercase text-[#ffd700] bg-slate-900/80 backdrop-blur-md px-2.5 py-1 rounded-md border border-amber-500/30 shadow-md">
@@ -464,7 +466,7 @@ export const BourrageTab: React.FC<BourrageTabProps> = ({ gabarit }) => {
           </div>
 
           {/* Live Verdict & Losses Dashboard */}
-          <div className="grid grid-cols-2 gap-4 mt-6 z-10">
+          <div className="grid grid-cols-2 gap-4 mt-6 relative z-10">
             {/* Box 1: Safety Verdict */}
             <div className={`p-4 rounded-xl border ${
               isConforme 
@@ -507,7 +509,7 @@ export const BourrageTab: React.FC<BourrageTabProps> = ({ gabarit }) => {
           </div>
 
           {/* Central Compare Block */}
-          <div className="my-6 bg-slate-900/60 border border-slate-800/80 p-4 rounded-xl">
+          <div className="my-6 bg-slate-900/60 border border-slate-800/80 p-4 rounded-xl relative z-10">
             <div className="flex items-center justify-between text-[10px] font-black uppercase text-slate-300 mb-2">
               <span>Profondeur Forée</span>
               <span>Avancement Réel Estimé</span>
@@ -539,7 +541,7 @@ export const BourrageTab: React.FC<BourrageTabProps> = ({ gabarit }) => {
             </div>
           </div>
 
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 text-[10.5px] text-slate-300 font-semibold uppercase leading-relaxed text-center">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 text-[10.5px] text-slate-300 font-semibold uppercase leading-relaxed text-center relative z-10">
             {isConforme 
               ? `Le bourrage est conforme aux spécifications SMI. Vos tirs d'avancement produiront le maximum d'énergie utile et un fracturage optimal.`
               : `Alerte : Bourrage insuffisant ! ${estimatedLossM.toFixed(1)}m de trou seront perdus, créant des culots résiduels inutilisables.`}
@@ -593,7 +595,7 @@ export const BourrageTab: React.FC<BourrageTabProps> = ({ gabarit }) => {
               Perte Financière Majeure
             </h4>
             <p className="text-[10px] text-slate-500 font-semibold leading-relaxed font-mono">
-              Un avancement divisé par deux représente une perte sèche d'explosifs déjà injectés, de métrage d'argent SMI non valorisé, estimée à 15 000 MAD / tir raté. Chaque centimètre de bourrage manquant sous le seuil requis ({requiredMinCm}cm) augmente les risques d'effet canon et de perte d'avancement.
+              Un avancement divisé par deux représente une perte sèche d'explosifs déjà injectés, de métrage d'argent SMI non valorisé. Chaque centimètre de bourrage manquant sous le seuil requis ({requiredMinCm}cm) augmente les risques d'effet canon et de perte d'avancement.
             </p>
           </div>
 

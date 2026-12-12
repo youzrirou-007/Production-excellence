@@ -7,7 +7,7 @@
     <meta name="description" content="Plateforme industrielle pour les opérations minières souterraines : suivi de la production, gestion du matériel, analyses et suivi de la sécurité." />
     <meta property="og:title" content="HYDROMINES — Production" />
     <meta property="og:description" content="Plateforme industrielle pour les opérations minières souterraines : suivi de la production, gestion du matériel, analyses et suivi de la sécurité." />
-    <meta name="application-name" content="HydroMines Production">
+    <meta name="application-name" content="Hydromines Production">
     <meta name="apple-mobile-web-app-title" content="Production">
     <link rel="icon" href="/icons/favicon.svg?v=2" type="image/svg+xml">
     <link rel="icon" href="/icons/favicon.ico?v=2" sizes="48x48">
@@ -16,6 +16,8 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=2">
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#0f172a" />
+    <!-- Mode nuit : appliqué avant l'affichage (pas d'éclair blanc au chargement) -->
+    <script>try{if(localStorage.getItem('hydrosmi-theme')==='dark'){document.documentElement.classList.add('dark');document.querySelector('meta[name="theme-color"]').setAttribute('content','#0b0e13');}}catch(e){}</script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   </head>

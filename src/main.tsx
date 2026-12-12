@@ -2,6 +2,8 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import './theme/night.css';
+import 'virtual:night-theme.css';
 
 // Register Service Worker for 0KB network consumption and full offline support
 if ('serviceWorker' in navigator) {

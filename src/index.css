@@ -1287,3 +1287,74 @@ button.kpi-card { cursor: pointer; width: 100%; font: inherit; }
 .pres-bar__exit kbd { font: inherit; font-size: 8.5px; font-weight: 800; letter-spacing: .04em; padding: 1px 5px; border-radius: 6px; background: rgba(255,255,255,.75); border: 1px solid rgba(156,122,43,.45); color: #7C6A3E; }
 @media (max-width: 640px) { .pres-bar__sub { display: none; } }
 @media (prefers-reduced-motion: reduce) { .pres-btn::before { animation: none; display: none; } .pres-stage { animation: none; } }
+
+/* ═══ BANNIÈRES PHOTO DES PAGES (photo pleine bannière, textes et boutons posés dessus) ═══
+   Le conteneur porte la classe .photo-banner ; <PhotoBannerBg> y pose la photo + le voile.
+   Les couleurs claires d'origine des éléments de la bannière sont converties ici en version
+   « verre sombre » (sans toucher la logique des pages). Ajouter .pb-keep pour garder un élément clair
+   (ex. les champs de date blancs). */
+.photo-banner { background-color: #0b0a08; border-color: rgba(245, 158, 11, .30) !important; isolation: isolate; }
+.photo-banner-shade {
+  background:
+    linear-gradient(180deg, rgba(9,8,6,.80) 0%, rgba(9,8,6,.62) 45%, rgba(9,8,6,.80) 100%);
+}
+@media (min-width: 768px) {
+  .photo-banner { min-height: 430px; }
+  .photo-banner-shade {
+    background:
+      linear-gradient(90deg, rgba(9,8,6,.62) 0%, rgba(9,8,6,.48) 27%, rgba(9,8,6,.22) 47%, rgba(9,8,6,.04) 63%, rgba(9,8,6,0) 72%),
+      linear-gradient(0deg, rgba(9,8,6,.60) 0%, rgba(9,8,6,.30) 17%, rgba(9,8,6,0) 34%);
+  }
+}
+.photo-banner .gold-title {
+  background: linear-gradient(90deg,#c9a24a 0%,#ffd700 22%,#fff1b8 38%,#e5c158 52%,#ffd700 68%,#b8860b 84%,#c9a24a 100%);
+  background-size: 200% auto; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 10px rgba(0,0,0,.55));
+}
+/* Textes sombres -> clairs (sauf boutons dorés et éléments .pb-keep) */
+.photo-banner :is(
+  [class~="text-slate-950"],[class~="text-slate-900"],[class~="text-slate-800"],[class~="text-slate-700"],
+  [class~="text-gray-900"],[class~="text-gray-800"],[class~="text-gray-700"],[class~="text-[#141414]"],
+  [class~="text-amber-950"],[class~="text-amber-900"],[class~="text-amber-900/80"],[class~="text-amber-800"]
+):not([class*="from-["], [class*="from-["] *, .pb-keep, .pb-keep *) { color: #fff; }
+.photo-banner :is(
+  [class~="text-slate-600"],[class~="text-slate-500"],[class~="text-gray-600"],[class~="text-gray-500"],
+  [class~="text-[#141414]/60"],[class~="text-[#141414]/70"],[class~="text-amber-700"]
+):not([class*="from-["], [class*="from-["] *, .pb-keep, .pb-keep *) { color: rgba(255,255,255,.80); }
+.photo-banner :is([class~="text-slate-400"],[class~="text-gray-400"],[class~="text-slate-300"]):not(.pb-keep *) { color: rgba(255,255,255,.62); }
+.photo-banner :is([class~="text-minage"],[class~="text-amber-600"]):not([class*="from-["] *, .pb-keep, .pb-keep *) { color: #f3d27a; }
+/* Fonds clairs -> verre sombre */
+.photo-banner :is(
+  [class~="bg-white"],[class~="bg-white/80"],[class~="bg-white/70"],[class~="bg-white/60"],[class~="bg-white/50"],
+  [class~="bg-slate-50"],[class~="bg-slate-100"],[class~="bg-slate-50/80"],[class~="bg-gray-50"],[class~="bg-gray-100"],
+  [class~="bg-amber-50"],[class~="bg-amber-50/60"],[class~="bg-amber-50/50"],[class~="bg-amber-50/80"],[class~="bg-amber-100/70"],[class~="bg-amber-100"],
+  [class~="bg-[#FFFDF6]"],[class~="bg-[#fffdf6]"]
+):not(.pb-keep, .pb-keep *) {
+  background-color: rgba(14,12,9,.50); border-color: rgba(255,214,128,.28);
+  -webkit-backdrop-filter: blur(8px) saturate(140%); backdrop-filter: blur(8px) saturate(140%);
+}
+.photo-banner :is(
+  [class~="border-slate-200"],[class~="border-slate-100"],[class~="border-amber-100"],[class~="border-amber-100/80"],
+  [class~="border-amber-200"],[class~="border-amber-200/80"],[class~="border-gray-200"]
+):not(.pb-keep, .pb-keep *) { border-color: rgba(255,214,128,.28); }
+.photo-banner button:not([class*="from-["]):not([class*="bg-emerald"]):not([class*="bg-red"]):not(.pb-keep):not(:disabled):hover {
+  background-color: rgba(255,255,255,.14); color: #fff;
+}
+.photo-banner [class~="subtle-glow-line"] { opacity: .85; }
+/* Entête photo : boutons cloche / messages du bandeau (les listes déroulantes gardent leur style clair) */
+.photo-header button[class~="relative"][class~="p-2"] {
+  background-color: rgba(255,255,255,.10); border-color: rgba(255,255,255,.25); color: rgba(255,255,255,.85);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.photo-header button[class~="relative"][class~="p-2"]:hover { background-color: rgba(255,255,255,.20); color: #ffd700; }
+
+/* Couleurs or/crème propres à certaines bannières (rotation…) */
+.photo-banner :is([class~="text-[#7C6A3E]"],[class~="text-[#9C7A3A]"],[class~="text-[#9C7A2B]"],[class~="text-[#C9962E]"],[class~="text-[#9C8552]"]):not([class*="from-["], .pb-keep, .pb-keep *) { color: #f3d27a; }
+.photo-banner :is([class~="bg-white/90"],[class~="bg-[#FDF6E7]"],[class~="bg-[#FCF3E3]"]):not(.pb-keep, .pb-keep *) {
+  background-color: rgba(14,12,9,.50); -webkit-backdrop-filter: blur(8px) saturate(140%); backdrop-filter: blur(8px) saturate(140%);
+}
+.photo-banner :is([class~="border-[#E2C675]"],[class~="border-[#F1E0B8]"]):not(.pb-keep, .pb-keep *) { border-color: rgba(255,214,128,.40); }
+.photo-banner button:disabled:not([class*="from-["]) {
+  background-color: rgba(255,255,255,.06) !important; color: rgba(255,255,255,.45) !important; border-color: rgba(255,255,255,.15) !important;
+}
+.photo-banner button:disabled:not([class*="from-["]) * { color: rgba(255,255,255,.45) !important; }

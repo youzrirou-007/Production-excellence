@@ -17,7 +17,7 @@ import {
 } from '../lib/chantierInsights';
 import { usePresentationMode, PresentationButton, PresentationBar, PRESENTATION_WRAPPER } from '../components/dt/PresentationMode';
 import { SectorDonut } from './Chantiers/SectorDonut';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import { chantierStartDate, chantierEndDate, findChantierForRow, rowReal } from '../lib/chantierProgress';
 import { plannedMeterageOf, productionDateForPlanningId } from '../lib/plannedMeterage';
 import { RED_BELOW_PCT } from '../lib/operationalAlerts';
@@ -588,7 +588,7 @@ export const Chantiers: React.FC = () => {
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <title>HydroMines — Avancement des chantiers — ${escHtml(periodStr)}</title>
+  <title>Hydromines — Avancement des chantiers — ${escHtml(periodStr)}</title>
   <style>
     @page { size: A4 portrait; margin: 14mm; }
     * { box-sizing: border-box; }
@@ -620,7 +620,7 @@ export const Chantiers: React.FC = () => {
 <body>
   <div class="header">
     <div>
-      <div class="eyebrow">HydroMines • Travaux fond SMI Imiter</div>
+      <div class="eyebrow">Hydromines • Travaux fond SMI Imiter</div>
       <h1 class="title">Avancement des chantiers</h1>
       <div class="subtitle">Période : <strong>${escHtml(periodStr)}</strong> • Émis le ${escHtml(dateStr)}</div>
     </div>
@@ -693,7 +693,7 @@ export const Chantiers: React.FC = () => {
   }).join('')}
 
   <div class="footer">
-    HydroMines — sous-traitant SMI Imiter • Registres scellés uniquement • Prévu = Planification (jours écoulés) • Généré par la plateforme le ${escHtml(dateStr)}
+    Hydromines — sous-traitant SMI Imiter • Registres scellés uniquement • Prévu = Planification (jours écoulés) • Généré par la plateforme le ${escHtml(dateStr)}
   </div>
 </body>
 </html>`;
@@ -1897,7 +1897,7 @@ table { width: 100%; border-collapse: collapse; } th { text-align: left; font-si
 .n { text-align: right; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .f { font-size: 8.5px; color: #9C8552; text-align: center; margin-top: 14px; border-top: 1px solid #ECE4D3; padding-top: 7px; }
 </style></head><body>
-<div class="h"><div><div class="eb">HydroMines • Fiche chantier</div><h1>${escHtml(chantierLabel(c))}</h1>
+<div class="h"><div><div class="eb">Hydromines • Fiche chantier</div><h1>${escHtml(chantierLabel(c))}</h1>
 <div class="sub">${escHtml(sectorLabel(c.sector))} • ${sectionLabelTxt(chantierSection(c))} • ${escHtml(chantierPeriodText(c))} • ${c.status === 'ouvert' ? 'Ouvert' : 'Fermé'}</div></div>
 <div class="sub">Émise le ${escHtml(issued)}</div></div>
 <div class="g">
@@ -1921,7 +1921,7 @@ ${miners.length > 12 ? `<tr><td colspan="3">… et ${miners.length - 12} autre(s
 ${months.map(p => `<tr><td>${escHtml(formatMonthLabel(p.month))}</td><td class="n">${fmtNum(p.meters, 1)} m</td><td class="n">${yieldTxt(p.meters18, p.rounds18, p.meters24, p.rounds24, p.byBar)}</td><td class="n">${p.meters > 0 ? `${toFixedFr(p.anfo / p.meters, 1)} kg/m` : '—'}</td></tr>`).join('')}</table></div>
 ${cycles.length > 1 ? `<div class="box"><div class="bt">Cycles du chantier « ${escHtml(c.name)} »</div><table><tr><th>Cycle</th><th>Période</th><th class="n">Métrage</th><th class="n">Rendement</th></tr>
 ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' : ''}</td><td>${fmtDayFr(cy.start)} → ${cy.end ? fmtDayFr(cy.end) : 'en cours'}</td><td class="n">${fmtNum(cy.meters, 1)} m</td><td class="n">${yieldTxt(cy.m18, cy.rounds18, cy.m24, cy.rounds24, cy.byBar)}</td></tr>`).join('')}</table></div>` : ''}
-<div class="f">HydroMines — sous-traitant SMI Imiter • Registres journaliers scellés uniquement • Fiche générée par la plateforme le ${escHtml(issued)}</div>
+<div class="f">Hydromines — sous-traitant SMI Imiter • Registres journaliers scellés uniquement • Fiche générée par la plateforme le ${escHtml(issued)}</div>
 </body></html>`;
   };
 
@@ -2383,7 +2383,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
   // Cercle par secteur : tout le métrage de la période (minage de tous types + sondage T28), comme l'Espace DT
   const sectorOfChantier = new Map(activeChantiers.map(c => [c.id, c.sector] as const));
   const sectorDonutSegments = SECTOR_CONFIG.map(cfg => {
-    const inSector = (id: string) => cfg.matches(sectorOfChantier.get(id) || '');
+    const inSector = (id: string) => cfg.matches(String(sectorOfChantier.get(id) || '')); // String() : le secteur vient de Firestore (type inconnu), la valeur texte est inchangée
     let meterage = 0;
     let planned = 0;
     activityLines.real.forEach(l => { if (inSector(l.chantierId) && inSelectedPeriod(l.date)) meterage += l.meters; });
@@ -2439,32 +2439,29 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
       {/* Unified Executive Header Banner (Slim & Prestige Design) */}
       <div 
         id="chantiers-header-banner" 
-        className="p-5 md:p-6 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-5"
+        className="photo-banner p-5 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-5 md:items-start"
       >
-        {/* Banner Image Background (100% original, untouched) */}
-        <div 
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-          style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-        />
+        {/* Photo de la bannière (carrefour de galeries, plaques Safety first / Chantiers Hydromines) + voile sombre */}
+        <PhotoBannerBg name="chantiers" pos="70% 40%" />
 
-        <div className="relative z-10 w-full flex flex-col items-center justify-center text-center">
+        <div className="relative z-10 w-full flex flex-col items-center justify-center text-center md:items-start md:text-left md:justify-start">
           {/* Centered Title Column: Header Title, Subtitle, Shift Tag & Active Comparison */}
-          <div className="flex flex-col justify-center items-center text-center space-y-2 max-w-3xl px-1 w-full mx-auto">
+          <div className="flex flex-col justify-center items-center text-center space-y-2 max-w-3xl px-1 w-full mx-auto md:items-start md:text-left md:mx-0 md:max-w-[620px] md:px-0 md:space-y-3">
             {/* Upper Decorative Gold Line */}
-            <div className="subtle-glow-line w-full max-w-xl mx-auto opacity-70" />
+            <div className="subtle-glow-line w-full max-w-xl mx-auto opacity-70 md:mx-0 md:w-[230px]" />
             
             {/* Premium Gold Shimmer Title - Centered */}
-            <h1 className="gold-title my-0.5 select-none text-[15px] sm:text-lg md:text-[20px] lg:text-[22px] tracking-[0.05em] whitespace-normal sm:whitespace-nowrap leading-tight text-center">
-              RÉPERTOIRE DES CHANTIERS
+            <h1 className="gold-title my-0.5 select-none text-[15px] sm:text-lg md:text-[20px] lg:text-[22px] tracking-[0.05em] whitespace-normal sm:whitespace-nowrap leading-tight text-center md:text-left md:text-[30px] md:leading-[1.05] md:whitespace-normal">
+              RÉPERTOIRE<br className="hidden md:block" /> DES CHANTIERS
             </h1>
-            
-            {/* Subtitle directly on banner */}
-            <p className="uppercase tracking-[0.2em] block text-[9px] md:text-[10px] font-extrabold text-slate-700 text-center">
-              HYDROMINES • Suivi des chantiers et de leur avancement
-            </p>
 
             {/* Lower Decorative Gold Line */}
-            <div className="subtle-glow-line w-full max-w-xl mx-auto opacity-70" />
+            <div className="subtle-glow-line w-full max-w-xl mx-auto opacity-70 md:mx-0 md:w-[230px]" />
+            
+            {/* Subtitle directly on banner */}
+            <p className="uppercase tracking-[0.2em] block text-[9px] md:text-[10px] font-extrabold text-slate-700 text-center md:text-left">
+              HYDROMINES • Suivi des chantiers et de leur avancement
+            </p>
 
           </div>
         </div>

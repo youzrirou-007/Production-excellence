@@ -133,7 +133,7 @@ export const FamillesTrousGraphic: React.FC<FamillesTrousGraphicProps> = ({ lang
               <span className="w-3 h-3 rounded-full bg-emerald-600 inline-block shadow-sm"></span>
               {t.f4Name}
             </span>
-            <span className="text-[9.5px] font-mono font-black bg-emerald-600 text-white px-2 py-0.5 rounded shadow-xs">
+            <span className="text-[9.5px] font-mono font-black bg-emerald-700 text-white px-2 py-0.5 rounded shadow-xs">
               {t.f4Badge}
             </span>
           </div>

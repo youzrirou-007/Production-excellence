@@ -9,7 +9,7 @@ import {
   Check, CheckCircle2, AlertTriangle, ArrowLeftRight, ArrowRight, CalendarDays, Download, Eye, Printer,
   RefreshCw, Save, Search, ShieldAlert, Sliders, Users, X,
 } from 'lucide-react';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import { planAuditOp } from '../components/AuditLogsDrawer';
 import { RotationBoardTables } from '../components/RotationBoardTables';
 import { RotationPrintPages, PAGE_W, PAGE_H, type PrintScope } from '../components/RotationPrintPages';
@@ -605,19 +605,20 @@ export const RotationPoste: React.FC = () => {
       )}
 
       {/* En-tête */}
-      <div id="unified-planning-banner" className="p-6 md:p-8 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden">
-        <div className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none" style={{ backgroundImage: `url(${bannerExcellenceImg})` }} />
-        <div className="relative z-10 w-full flex flex-col items-center justify-center text-center gap-6">
-          <div className="flex flex-col justify-center items-center text-center space-y-3.5 max-w-3xl px-2 mx-auto w-full">
-            <div className="subtle-glow-line w-full opacity-80" />
-            <h1 className="gold-title my-1 select-none text-[15px] sm:text-lg md:text-[20px] lg:text-[22px] tracking-[0.06em] whitespace-normal sm:whitespace-nowrap leading-none text-center">
-              ROTATION DES POSTES
+      <div id="unified-planning-banner" className="photo-banner p-6 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden">
+        {/* Photo de la bannière (rotation : relève à la cage) + voile sombre */}
+        <PhotoBannerBg name="rotation" pos="62% 40%" />
+        <div className="relative z-10 w-full flex flex-col items-center justify-center text-center gap-6 md:items-stretch md:text-left md:justify-between md:min-h-[364px]">
+          <div className="flex flex-col justify-center items-center text-center space-y-3.5 max-w-3xl px-2 mx-auto w-full md:items-start md:text-left md:mx-0 md:max-w-[620px] md:px-0">
+            <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
+            <h1 className="gold-title my-1 select-none text-[15px] sm:text-lg md:text-[20px] lg:text-[22px] tracking-[0.06em] whitespace-normal sm:whitespace-nowrap leading-none text-center md:text-left md:text-[30px] md:leading-[1.05] md:whitespace-normal">
+              ROTATION<br className="hidden md:block" /> DES POSTES
             </h1>
-            <div className="subtle-glow-line w-full opacity-80" />
-            <p className="uppercase tracking-[0.2em] my-1.5 block text-[9px] md:text-[10px] font-extrabold text-slate-700 text-center">
+            <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
+            <p className="uppercase tracking-[0.2em] my-1.5 block text-[9px] md:text-[10px] font-extrabold text-slate-700 text-center md:text-left">
               HYDROMINES • Rotation hebdomadaire des équipes
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1.5 w-full">
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1.5 w-full md:justify-start">
               <div className="inline-flex items-center gap-2 bg-white/90 border border-[#E2C675] px-3 py-1.5 rounded-xl shadow-sm">
                 <CalendarDays className="w-4 h-4 text-[#C9962E]" />
                 <span className="text-[11px] font-black text-[#7C6A3E] tracking-wide">
@@ -649,7 +650,7 @@ export const RotationPoste: React.FC = () => {
             <p className="text-[11px] font-bold text-[#7C6A3E] bg-white/90 border border-[#E2C675] rounded-xl px-3 py-1.5">Consultation seule : la rotation est préparée et validée par le secrétariat, les responsables ou l'administrateur.</p>
           )}
           {!readOnly && canWrite && (
-            <div className="flex flex-wrap items-center justify-center gap-3 w-full mx-auto">
+            <div className="flex flex-wrap items-center justify-center gap-3 w-full mx-auto md:justify-start">
               {!(isValidated && legacyValidated) && (
                 <button
                   type="button"

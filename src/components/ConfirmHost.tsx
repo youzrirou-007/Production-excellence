@@ -45,7 +45,8 @@ export function infoDialog(options: Omit<DialogOptions, 'cancelLabel'>): Promise
 const TONES: Record<DialogTone, { bar: string; button: string; icon: React.ReactNode }> = {
   primary: {
     bar: 'bg-[#00A0E3]',
-    button: 'bg-[#00A0E3] hover:bg-[#0B6F9E] focus-visible:ring-[#00A0E3]/40',
+    // texte blanc : cyan foncé #0B6F9E (5,55:1) ; le cyan vif #00A0E3 (2,94:1) reste pour la barre et l'icône
+    button: 'bg-[#0B6F9E] hover:bg-[#0A5F87] focus-visible:ring-[#00A0E3]/40',
     icon: <HelpCircle className="w-5 h-5 text-[#00A0E3]" />,
   },
   danger: {
@@ -55,12 +56,14 @@ const TONES: Record<DialogTone, { bar: string; button: string; icon: React.React
   },
   success: {
     bar: 'bg-[#1E8E5A]',
-    button: 'bg-[#1E8E5A] hover:bg-[#166B43] focus-visible:ring-[#1E8E5A]/40',
+    // texte blanc : vert #177A4C (5,35:1) au lieu de #1E8E5A (4,14:1)
+    button: 'bg-[#177A4C] hover:bg-[#166B43] focus-visible:ring-[#1E8E5A]/40',
     icon: <CheckCircle className="w-5 h-5 text-[#1E8E5A]" />,
   },
   info: {
     bar: 'bg-[#00A0E3]',
-    button: 'bg-[#00A0E3] hover:bg-[#0B6F9E] focus-visible:ring-[#00A0E3]/40',
+    // texte blanc : cyan foncé #0B6F9E (5,55:1) ; le cyan vif #00A0E3 (2,94:1) reste pour la barre et l'icône
+    button: 'bg-[#0B6F9E] hover:bg-[#0A5F87] focus-visible:ring-[#00A0E3]/40',
     icon: <Info className="w-5 h-5 text-[#00A0E3]" />,
   },
 };

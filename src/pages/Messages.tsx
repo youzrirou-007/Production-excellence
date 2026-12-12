@@ -1014,7 +1014,7 @@ export const Messages: React.FC = () => {
                         <span className={`inline-flex items-center gap-1 text-[10px] font-bold border rounded-full px-2 py-0.5 ${cat.cls}`}>{cat.icon} {cat.label}</span>
                         {msg.urgency === 'critical' && <span className="text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-200 rounded-full px-2 py-0.5">Critique</span>}
                         {isInForce(msg) && <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#7C6A3E] bg-[#FFF8E1] border border-[#E9D49A] rounded-full px-2 py-0.5"><Pin className="w-2.5 h-2.5" /> En vigueur</span>}
-                        {newReply && <span className="text-[10px] font-bold text-white bg-[#b8860b] rounded-full px-2 py-0.5">Nouvelle réponse</span>}
+                        {newReply && <span className="text-[10px] font-bold text-white bg-[#8C6A1F] rounded-full px-2 py-0.5">Nouvelle réponse</span>}
                         {((msg.attachmentsMeta?.length || 0) + (msg.attachments?.length || 0)) > 0 && <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-400"><Paperclip className="w-3 h-3" />{(msg.attachmentsMeta?.length || 0) + (msg.attachments?.length || 0)}</span>}
                         {stats ? (
                           <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-bold text-slate-500"><Eye className="w-3 h-3" /> {stats.totalReads}/{stats.totalExpected}{stats.blocked > 0 && <span className="text-rose-600"> · {stats.blocked} bloqué{stats.blocked > 1 ? 's' : ''}</span>}</span>
@@ -1199,7 +1199,7 @@ export const Messages: React.FC = () => {
                 <p className="text-[10px] font-black uppercase tracking-wider text-[#9C7A2B] mb-3">Aperçu de la note de service</p>
                 <div className="bg-white rounded-lg shadow-sm border border-[#EBDDB2] p-5 text-[11px] text-slate-700 space-y-3">
                   <div className="flex items-center justify-between border-b-2 border-[#E2C675] pb-2">
-                    <div><p className="text-[8.5px] font-bold uppercase tracking-wider text-[#9C7A2B]">HydroMines · {siteDisplayName}</p><p className="text-sm font-black text-slate-900">NOTE DE SERVICE</p></div>
+                    <div><p className="text-[8.5px] font-bold uppercase tracking-wider text-[#9C7A2B]">Hydromines · {siteDisplayName}</p><p className="text-sm font-black text-slate-900">NOTE DE SERVICE</p></div>
                     <img src={excellenceLogoImg} alt="" className="h-9 w-auto" />
                   </div>
                   <p className="text-[10px] text-slate-500">Référence attribuée à l'envoi · {format(new Date(serverNow()), 'dd/MM/yyyy')}</p>

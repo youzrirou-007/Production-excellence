@@ -154,7 +154,7 @@ export const Step3PrecisionForage: React.FC<Step3Props> = ({
                 onClick={() => setStep3Ex3(val)}
                 className={`p-3 rounded-2xl text-xs font-black border transition-all cursor-pointer ${
                   step3Ex3 === val 
-                    ? 'bg-[#b8860b] border-[#b8860b] text-white ring-2 ring-[#b8860b]/20' 
+                    ? 'bg-[#8C6A1F] border-[#8C6A1F] text-white ring-2 ring-[#b8860b]/20' 
                     : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                 }`}
               >

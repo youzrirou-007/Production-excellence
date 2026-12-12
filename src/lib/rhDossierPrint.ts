@@ -81,7 +81,7 @@ export function buildRhDossierPrintHtml(d: RhPrintData, opts: { libSrc: string; 
     <span><button class="alt" onclick="window.print()">Imprimer</button><button id="download-btn" onclick="downloadPDF()">Télécharger le PDF</button></span></div>
   <div class="page">
     <div class="hd">
-      <div><small>HydroMines · Mine d'Imiter (SMI) · Dossier RH</small><h1>${esc(d.name)}</h1>
+      <div><small>Hydromines · Mine d'Imiter (SMI) · Dossier RH</small><h1>${esc(d.name)}</h1>
         <p>${esc(d.fonction)} · Matricule ${esc(d.matricule)} · Période : ${esc(d.periodLabel)}</p></div>
       <img src="${esc(opts.logoUrl)}" alt="Logo">
     </div>

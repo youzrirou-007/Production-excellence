@@ -43,7 +43,7 @@ export const AnnexRealCell: React.FC<Props> = ({ type, row, sondages, sondageSta
       {([true, false] as const).map(val => (
         <button key={String(val)} type="button" onClick={() => onField('done', val)}
           className={`px-2 py-0.5 rounded border text-[10px] font-black cursor-pointer ${row.done === val
-            ? (val ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-rose-600 text-white border-rose-600')
+            ? (val ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-rose-600 text-white border-rose-600')
             : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`}>
           {val ? 'Fait' : 'Non fait'}
         </button>

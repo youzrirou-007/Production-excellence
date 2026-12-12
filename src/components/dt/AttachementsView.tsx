@@ -247,7 +247,7 @@ export const AttachementsView: React.FC<{
             {([['Registres scellés', `${toFixedFr(p.totals.declare, 1)} m déclarés`, true], ['Métrages du géomètre', 'À saisir chantier par chantier', false], ['Signature du DT', 'Après contrôle des écarts', false]] as const).map(([t, n, done], i) => (
               <li key={t} className={`rounded-xl border px-3 py-2.5 ${done ? 'border-[#D9B45A] bg-[#FFF9E3]' : 'border-dashed border-slate-200'}`}>
                 <p className="flex items-center gap-2 text-[11px] font-bold text-slate-700">
-                  <span className={`w-5 h-5 rounded-full grid place-items-center text-[10px] font-black ${done ? 'bg-[#B8860B] text-white' : 'bg-slate-100 text-slate-400'}`}>{done ? <Check className="w-3 h-3" /> : i + 1}</span>{t}
+                  <span className={`w-5 h-5 rounded-full grid place-items-center text-[10px] font-black ${done ? 'bg-[#8C6A1F] text-white' : 'bg-slate-100 text-slate-400'}`}>{done ? <Check className="w-3 h-3" /> : i + 1}</span>{t}
                 </p>
                 <p className="text-[10px] font-semibold text-slate-400 mt-1 pl-7">{n}</p>
               </li>

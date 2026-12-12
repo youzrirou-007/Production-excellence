@@ -12,7 +12,7 @@
        la ligne garde son déclaré (correction 1) et reste signalée.
      - Mesure cumulée (case cochée) : correction = géomètre ÷ (déclaré du mois + mètres provisoires
        accumulés depuis la dernière mesure), appliquée aux lignes du mois. Les mois provisoires ne sont
-       pas recalculés (leur prime est payée) : ils portent une mention de régularisation.
+       pas recalculés : ils portent une mention de régularisation.
        La chaîne des mois provisoires ne traverse que des attachements saisis avec ce système
        (`certVersion`) : un mois sans attachement, ou un ancien attachement, arrête la chaîne
        (on ne réécrit jamais l'histoire avec d'anciennes cases vides).

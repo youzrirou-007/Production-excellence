@@ -1,5 +1,5 @@
 /**
- * Note de service A4 (clair) d'une directive : en-tête HydroMines, référence, consigne,
+ * Note de service A4 (clair) d'une directive : en-tête Hydromines, référence, consigne,
  * accusés de lecture avec l'heure, cases de signature. Aucun calcul : les valeurs arrivent prêtes.
  */
 export interface DirectivePrintData {
@@ -72,7 +72,7 @@ export function buildDirectivePrintHtml(d: DirectivePrintData, opts: { libSrc: s
     <span><button class="alt" onclick="window.print()">Imprimer</button><button id="download-btn" onclick="downloadPDF()">Télécharger le PDF</button></span></div>
   <div class="page">
     <div class="hd">
-      <div><small>HydroMines · ${esc(opts.site)}</small><h1>NOTE DE SERVICE</h1></div>
+      <div><small>Hydromines · ${esc(opts.site)}</small><h1>NOTE DE SERVICE</h1></div>
       <img src="${esc(opts.logoUrl)}" alt="Logo">
     </div>
     <div class="ref"><span>Référence : <b>${esc(d.ref || 'sans référence')}</b></span><span>Émise le ${esc(d.date)}</span></div>

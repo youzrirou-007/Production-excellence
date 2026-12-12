@@ -19,7 +19,7 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import { fmtNum } from '../lib/formatNumber';
 import { isSealedRegister } from '../lib/registerStatus';
 import { serverIso, serverNow } from '../lib/serverClock';
@@ -650,30 +650,27 @@ export const ExplicationNonRealise: React.FC = () => {
       {/* Corporate Title Banner with Banner excellence image */}
       <div
         id="explication-header-banner"
-        className="p-6 md:p-8 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-6"
+        className="photo-banner p-6 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-6 md:items-stretch"
       >
-        {/* Banner Image Background (100% original, untouched) */}
-        <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-          style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-        />
+        {/* Photo de la bannière (explications : constat au front à moitié foré, galerie au quartz) + voile sombre */}
+        <PhotoBannerBg name="explications" pos="70% 40%" />
 
-        <div className="relative z-10 w-full flex flex-col lg:flex-row items-stretch justify-center gap-6">
-          <div className="flex-1 flex flex-col justify-center text-center items-center">
-            <div className="subtle-glow-line w-full opacity-80 mb-1" />
+        <div className="relative z-10 w-full flex flex-col lg:flex-row items-stretch justify-center gap-6 md:flex-col md:justify-between md:min-h-[364px]">
+          <div className="flex-1 flex flex-col justify-center text-center items-center md:flex-none md:justify-start md:items-start md:text-left md:max-w-[560px]">
+            <div className="subtle-glow-line w-full opacity-80 mb-1 md:w-[230px] md:mb-3" />
             <span className="text-[10px] font-black tracking-[0.3em] text-slate-700 uppercase mb-1">
-              HydroMines • Travaux fond SMI Imiter
+              Hydromines • Travaux fond SMI Imiter
             </span>
-            <h1 className="gold-title text-2xl sm:text-3xl font-extrabold uppercase tracking-tight leading-none">
-              EXPLICATIONS DE NON-RÉALISATION
+            <h1 className="gold-title text-2xl sm:text-3xl md:text-[30px] font-extrabold uppercase tracking-tight leading-none md:leading-[1.05]">
+              EXPLICATIONS<br className="hidden md:block" /> DE NON-RÉALISATION
             </h1>
-            <div className="subtle-glow-line w-full opacity-80 my-1.5" />
+            <div className="subtle-glow-line w-full opacity-80 my-1.5 md:w-[230px] md:my-3" />
             <p className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
               Volées ratées, volées à faible rendement, travaux annexes non faits et personnel planifié absent
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-4 self-center">
+          <div className="flex flex-col sm:flex-row items-center gap-4 self-center md:self-start">
             {/* Month Filter */}
             <div className="flex flex-col bg-white/90 backdrop-blur-md p-3 rounded-2xl border border-[#E2C675] shadow-sm">
               <label className="text-[8.5px] font-black uppercase tracking-[0.1em] text-[#7C6A3E] mb-1 flex items-center gap-1">
@@ -687,7 +684,7 @@ export const ExplicationNonRealise: React.FC = () => {
                   monthAligned.current = true;
                   setFilterMonth(e.target.value);
                 }}
-                className="bg-white border border-[#E4D5A8] p-2 rounded-lg text-xs font-bold text-[#1B2A44] focus:outline-none focus:ring-1 focus:ring-[#C9962E]"
+                className="pb-keep bg-white border border-[#E4D5A8] p-2 rounded-lg text-xs font-bold text-[#1B2A44] focus:outline-none focus:ring-1 focus:ring-[#C9962E]"
               />
               <span className="mt-1.5 text-[9px] font-bold text-[#7C6A3E] leading-tight">
                 du {frDate(period.start)} au {frDate(period.end)}

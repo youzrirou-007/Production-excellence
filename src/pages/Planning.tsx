@@ -53,7 +53,7 @@ import { monthKeyForDate } from '../lib/closurePeriods';
 import { productionDateForPlanningId } from '../lib/plannedMeterage';
 import { format, addDays } from 'date-fns';
 import { MatriculeAutocomplete, MobilisedMatriculesContext } from '../components/MatriculeAutocomplete';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import excellenceLogoImg from '../assets/images/excellence_logo.png';
 import type { PlanningPrintData, PrintPoste } from '../lib/planningPrint';
 import { ExcelExportButton } from '../components/ExcelExportButton';
@@ -3647,27 +3647,24 @@ export const Planning: React.FC = () => {
       {/* Unified Header Banner with Banner excellence image */}
       <div 
         id="unified-planning-banner" 
-        className="p-3 sm:p-6 md:p-8 rounded-2xl sm:rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col items-center justify-center text-center gap-6"
+        className="photo-banner p-3 sm:p-6 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-2xl sm:rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col items-center justify-center text-center gap-6 md:items-stretch md:text-left"
       >
-        {/* Banner Image Background (100% original, untouched) */}
-        <div 
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-          style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-        />
+        {/* Photo de la bannière (planification) + voile sombre */}
+        <PhotoBannerBg name="planification" pos="78% 34%" />
 
-        <div className="relative z-10 w-full flex flex-col items-center justify-center text-center gap-6">
+        <div className="relative z-10 w-full flex flex-col items-center justify-center text-center gap-6 md:items-stretch md:text-left md:justify-between md:min-h-[364px]">
           {/* Centered Column: Header Title on One Line, Subtitle, Date & Shift controls */}
-          <div className="flex flex-col justify-center items-center text-center space-y-3.5 max-w-3xl px-2 pl-6 sm:pl-12 lg:pl-16 mx-auto w-full">
+          <div className="flex flex-col justify-center items-center text-center space-y-3.5 max-w-3xl px-2 pl-6 sm:pl-12 lg:pl-16 mx-auto w-full md:items-start md:text-left md:mx-0 md:max-w-[620px] md:px-0 md:pl-0 lg:pl-0">
             {/* Upper Decorative Gold Line */}
-            <div className="subtle-glow-line w-full opacity-80" />
+            <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
             
             {/* Premium Gold Shimmer Title - Pushed slightly right to avoid hiding the raw gold in the banner image */}
-            <h1 className="gold-title my-1 select-none text-[15px] sm:text-lg md:text-xl lg:text-[23px] tracking-[0.06em] whitespace-normal sm:whitespace-nowrap leading-none text-center">
-              PLANIFICATION JOURNALIÈRE
+            <h1 className="gold-title my-1 select-none text-[15px] sm:text-lg md:text-xl lg:text-[23px] tracking-[0.06em] whitespace-normal sm:whitespace-nowrap leading-none text-center md:text-left md:text-[30px] md:leading-[1.05] md:whitespace-normal">
+              PLANIFICATION<br className="hidden md:block" /> JOURNALIÈRE
             </h1>
             
             {/* Lower Decorative Gold Line */}
-            <div className="subtle-glow-line w-full opacity-80" />
+            <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
 
             <button
               type="button"
@@ -3681,14 +3678,14 @@ export const Planning: React.FC = () => {
             </button>
 
             {/* Centered shift and date options paired inside harmonized Amber/Gold capsules */}
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1.5 w-full">
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1.5 w-full md:justify-start">
               <div className="inline-flex items-center gap-2 bg-amber-50/60 border border-amber-100/80 px-3 py-1.5 rounded-xl shadow-xs">
                 <span className="text-[10px] font-black uppercase text-minage tracking-wider flex items-center gap-1">
                   <CalendarDays className="w-3.5 h-3.5" /> Plan théorique du :
                 </span>
                 {/* Date toujours affichée en jj/mm/aaaa (le champ natif suivrait la langue du navigateur) ;
                     le sélecteur natif reste dessous, invisible, pour choisir la date. */}
-                <label className="relative inline-flex items-center gap-1.5 bg-white hover:bg-amber-50/30 text-slate-950 font-extrabold text-[12px] border border-amber-200 rounded-lg px-2.5 py-1 cursor-pointer transition-colors focus-within:ring-1 focus-within:ring-[#b8860b]/30">
+                <label className="pb-keep relative inline-flex items-center gap-1.5 bg-white hover:bg-amber-50/30 text-slate-950 font-extrabold text-[12px] border border-amber-200 rounded-lg px-2.5 py-1 cursor-pointer transition-colors focus-within:ring-1 focus-within:ring-[#b8860b]/30">
                   <span className="font-mono">{frDate(selectedDate)}</span>
                   <CalendarDays className="w-3.5 h-3.5 text-minage" />
                   <input
@@ -3708,9 +3705,9 @@ export const Planning: React.FC = () => {
           </div>
 
           {/* Centered Controls Row: View toggles & Quick action items */}
-          <div className="flex flex-wrap items-center justify-center gap-4 w-full mx-auto">
+          <div className="flex flex-wrap items-center justify-center gap-4 w-full mx-auto md:justify-between md:flex-nowrap md:items-end">
             {/* Top view switcher buttons - Premium Amber styling */}
-            <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-full max-w-xs border border-slate-200 shadow-xs justify-center">
+            <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-full max-w-xs border border-slate-200 shadow-xs justify-center md:shrink-0 md:w-[320px]">
                 <button 
                   onClick={() => setViewMode('sheet')}
                   className={`flex-1 px-4 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all text-center cursor-pointer ${
@@ -3735,7 +3732,7 @@ export const Planning: React.FC = () => {
 
               {/* Bottom action buttons aligned perfectly at the bottom */}
               {viewMode === 'sheet' && (
-                <div className="flex flex-wrap justify-center lg:justify-end gap-1.5 w-full items-center mt-auto">
+                <div className="flex flex-wrap justify-center lg:justify-end gap-1.5 w-full items-center mt-auto md:w-auto md:flex-1 md:justify-end">
                   {lastAutosaveTime && (
                     <span className="text-[8.5px] text-slate-400 font-medium select-none mr-2 inline-flex items-center gap-1">
                       <HardDrive className="w-3 h-3" /> Brouillon local sauvé à {format(lastAutosaveTime, 'HH:mm')}
@@ -3802,7 +3799,7 @@ export const Planning: React.FC = () => {
                     <button
                       onClick={validatePlanningWorkbook}
                       disabled={saveStatus === 'saving' || loading || !!loadError}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-black px-3.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm active:translate-y-px cursor-pointer"
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white font-black px-3.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm active:translate-y-px cursor-pointer"
                       title="Valider officiellement cette planification"
                     >
                       <Check className="w-3.5 h-3.5" /> Valider
@@ -5726,7 +5723,7 @@ export const Planning: React.FC = () => {
                     }}
                     className={`w-full sm:w-auto px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-wider shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer border ${
                       isEcartAccepted 
-                        ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-500 text-white' 
+                        ? 'bg-emerald-700 hover:bg-emerald-800 border-emerald-700 text-white' 
                         : 'bg-amber-600 hover:bg-amber-700 border-amber-500 text-white'
                     }`}
                   >
@@ -5796,7 +5793,7 @@ export const Planning: React.FC = () => {
                   <button
                     onClick={validatePlanningWorkbook}
                     disabled={saveStatus === 'saving' || loading || !!loadError}
-                    className="w-full md:w-auto bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-6 font-extrabold uppercase tracking-widest text-[10px] rounded-xl transition-all shadow-md hover:shadow-lg active:translate-y-px cursor-pointer flex items-center justify-center gap-1.5"
+                    className="w-full md:w-auto bg-emerald-700 hover:bg-emerald-800 text-white py-2.5 px-6 font-extrabold uppercase tracking-widest text-[10px] rounded-xl transition-all shadow-md hover:shadow-lg active:translate-y-px cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <Check className="w-4 h-4" />
                     Valider la planification
@@ -5809,7 +5806,7 @@ export const Planning: React.FC = () => {
       ) : (
         /* CONSOLIDATED HISTORY LIST VIEW & DELETIONS JOURNAL SUB-TABS */
         <div className="space-y-4">
-          {/* Sub-tabs switcher with a distinct HydroMines look */}
+          {/* Sub-tabs switcher with a distinct Hydromines look */}
           <div className="flex border border-slate-200 bg-slate-50/50 p-1.5 rounded-xl gap-1.5 w-fit">
             <button
               onClick={() => setActiveHistoryTab('books')}

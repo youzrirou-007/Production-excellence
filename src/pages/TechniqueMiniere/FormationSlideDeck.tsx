@@ -2123,12 +2123,11 @@ const SLIDES_DIAGNOSTIC: Slide[] = [
       "La granulométrie du minerai abattu conditionne directement la vitesse de marinage par les chargeuses LHD et l'usure des concasseurs en surface :",
       "• Granulométrie Cible (D50) : 50% des blocs doivent avoir un diamètre inférieur à 250 mm.",
       "• Taille Maximale (D80) : 80% des blocs sous 400 mm.",
-      "• Blocs (> 600 mm) : La présence de blocs non cassés volumineux nécessite un pétardage secondaire ou un brise-roche hydraulique (BRH), représentant un surcoût de 15 MAD/tonne."
+      "• Blocs (> 600 mm) : La présence de blocs non cassés volumineux nécessite un pétardage secondaire ou un brise-roche hydraulique (BRH)."
     ],
     metrics: [
       { label: 'Cible D50', value: '250', unit: 'mm' },
-      { label: 'Seuil D80', value: '400', unit: 'mm' },
-      { label: 'Coût Blocs BRH', value: '+15', unit: 'MAD/t' }
+      { label: 'Seuil D80', value: '400', unit: 'mm' }
     ]
   },
   {
@@ -2690,6 +2689,8 @@ export const FormationSlideDeck: React.FC<FormationSlideDeckProps> = ({ gabarit,
           className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none opacity-90"
           style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
         />
+        {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+        <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
         
         {/* Left: SMI Logo & Course Title */}
         <div className="flex items-center gap-3 sm:gap-4 relative z-10">
@@ -2926,6 +2927,8 @@ export const FormationSlideDeck: React.FC<FormationSlideDeckProps> = ({ gabarit,
                       alt="Banner Excellence SMI" 
                       className="absolute inset-0 w-full h-full object-cover"
                     />
+                    {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+                    <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
                     
                     <div className="relative z-10 space-y-3 max-w-3xl">
                       <div className="inline-flex items-center gap-2 bg-slate-950/80 backdrop-blur-md text-amber-400 border border-amber-400/50 text-xs font-black px-4 py-1.5 rounded-full uppercase tracking-wider shadow-lg">
@@ -3243,7 +3246,7 @@ export const FormationSlideDeck: React.FC<FormationSlideDeckProps> = ({ gabarit,
                           let btnStyle = "bg-white border-slate-200 text-slate-800 hover:border-amber-400 hover:bg-amber-50/50";
                           if (quizSubmitted) {
                             if (isCorrect) {
-                              btnStyle = "bg-emerald-500 text-white border-emerald-600 font-extrabold";
+                              btnStyle = "bg-emerald-700 text-white border-emerald-700 font-extrabold";
                             } else if (isSelected && !isCorrect) {
                               btnStyle = "bg-rose-500 text-white border-rose-600 font-bold";
                             } else {
@@ -3608,7 +3611,7 @@ export const FormationSlideDeck: React.FC<FormationSlideDeckProps> = ({ gabarit,
           <span className="text-xs text-amber-400 font-mono font-bold hidden sm:inline">
             Slide {index + 1} de {totalSlides}
           </span>
-          <div className="hidden md:flex items-center gap-3 text-[10px] text-slate-500 font-mono">
+          <div className="hidden md:flex items-center gap-3 text-[10px] text-slate-400 font-mono">
             <span className="flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-400">←</kbd>
               <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-400">→</kbd>

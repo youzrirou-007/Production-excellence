@@ -1,7 +1,7 @@
 /**
  * Fiche A4 de la planification (PDF, une seule page paysage, les 3 postes).
  * Même charte que l'export Excel « Cahier de planification » : fond blanc, logo en haut à droite,
- * bandeau de poste bleu / vert / rouge HydroMines, couleurs de secteur légères, grille fine.
+ * bandeau de poste bleu / vert / rouge Hydromines, couleurs de secteur légères, grille fine.
  * Aucun calcul métier ici : la page Planning donne les lignes déjà résolues (noms, chantiers, valeurs).
  */
 
@@ -160,7 +160,7 @@ export function buildPlanningPrintHtml(d: PlanningPrintData, opts: { libSrc: str
     <div class="hd">
       <div>
         <h1>PLANIFICATION DU ${esc(longDate(d.planDate).toUpperCase())}</h1>
-        <p>Prépare le registre du ${esc(longDate(d.registreDate).toLowerCase())} · Mine d'Imiter (SMI) · HydroMines <span class="st">${esc(d.statut)}</span></p>
+        <p>Prépare le registre du ${esc(longDate(d.registreDate).toLowerCase())} · Mine d'Imiter (SMI) · Hydromines <span class="st">${esc(d.statut)}</span></p>
       </div>
       <img src="${esc(opts.logoUrl)}" alt="Logo">
     </div>

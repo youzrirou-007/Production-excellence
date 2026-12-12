@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import excellenceCartesImg from '../assets/images/excellence_cartes.webp';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import { FormationSlideDeck, SLIDE_DECKS } from './TechniqueMiniere/FormationSlideDeck';
 import type { FormationModuleCard, ExtendedModuleType } from './TechniqueMiniere/types';
 import { 
@@ -181,35 +181,29 @@ export const Formations: React.FC = () => {
         {/* Header Banner - Fond blanc pur, texture marbre en liseré de bordure discret */}
         <div 
           id="formations-header-banner" 
-          className="p-6 sm:p-8 md:p-10 rounded-3xl shadow-xl border-2 border-amber-400/50 relative overflow-hidden flex flex-col items-center justify-center text-center space-y-5 bg-white"
+          className="photo-banner p-6 sm:p-8 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col items-center justify-center text-center space-y-5 md:items-start md:justify-start md:text-left"
         >
-          {/* Liseré marbre haut */}
-          <div 
-            className="absolute top-0 left-0 right-0 h-16 bg-cover bg-top bg-no-repeat pointer-events-none opacity-40"
-            style={{ backgroundImage: `url(${excellenceCartesImg})`, maskImage: 'linear-gradient(to bottom, black, transparent)', WebkitMaskImage: 'linear-gradient(to bottom, black, transparent)' }}
-          />
-          {/* Liseré marbre bas */}
-          <div 
-            className="absolute bottom-0 left-0 right-0 h-16 bg-cover bg-bottom bg-no-repeat pointer-events-none opacity-40"
-            style={{ backgroundImage: `url(${excellenceCartesImg})`, maskImage: 'linear-gradient(to top, black, transparent)', WebkitMaskImage: 'linear-gradient(to top, black, transparent)' }}
-          />
+          {/* Photo de la bannière (formations : formateur et jeune mineur au T23) + voile sombre */}
+          <PhotoBannerBg name="formations" pos="72% 30%" />
 
-          <div className="relative z-10 max-w-4xl space-y-3">
+          <div className="relative z-10 max-w-4xl space-y-3 md:max-w-[640px] md:space-y-4">
             <div className="inline-flex items-center gap-2 bg-amber-50 text-amber-800 text-[11px] font-black uppercase tracking-widest px-4 py-2 rounded-xl border border-amber-300 shadow-sm">
               <Crown className="w-4 h-4 text-amber-600" />
               INGÉNIERIE MINIÈRE & GÉOTECHNIQUE D'ABATTAGE
             </div>
 
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black uppercase tracking-tight text-slate-900 leading-tight">
-              ACADÉMIE DE FORMATION
+            <div className="hidden md:block subtle-glow-line w-[230px] opacity-80" />
+            <h1 className="gold-title text-3xl sm:text-4xl md:text-[30px] font-black uppercase tracking-tight text-slate-900 leading-tight md:leading-[1.05]">
+              ACADÉMIE<br className="hidden md:block" /> DE FORMATION
             </h1>
+            <div className="hidden md:block subtle-glow-line w-[230px] opacity-80" />
 
-            <p className="text-slate-600 text-xs sm:text-sm md:text-base font-bold max-w-2xl mx-auto leading-relaxed">
+            <p className="text-slate-600 text-xs sm:text-sm md:text-[11px] md:uppercase md:tracking-widest md:font-black font-bold max-w-2xl mx-auto md:mx-0 leading-relaxed">
               Formations immersives & qualifiantes — Schémas vectoriels HD, ateliers de forage, chimie des explosifs et attestations d'excellence.
             </p>
 
             {/* Live Badges Key Indicators */}
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-2 text-[11px] font-black text-slate-700">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2 text-[11px] font-black text-slate-700 md:justify-start">
               <span className="px-3 py-1 bg-slate-100 rounded-lg border border-slate-200">
                 📚 7 Modules Certifiants
               </span>

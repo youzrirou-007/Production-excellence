@@ -87,7 +87,7 @@ const Miner: React.FC<{ walking: boolean }> = ({ walking }) => (
     {/* batterie de la lampe à la ceinture, et son câble jusqu'au casque */}
     <rect x="-9" y="-55.5" width="7" height="6.5" rx="1.2" fill="#2B333A" />
     <path d="M-5.5 -55.5 C-9 -68 -6 -82 -2 -89" fill="none" stroke="#141A1F" strokeWidth="1.1" />
-    {/* écusson HydroMines cousu dans le dos */}
+    {/* écusson Hydromines cousu dans le dos */}
     <rect x="-8.5" y="-78.5" width="18" height="18" rx="2.5" fill="#FFFDF6" stroke="#D9B45A" strokeWidth=".6" />
     <image href={logoHydromines} x="-8.2" y="-78.2" width="17.4" height="17.4" preserveAspectRatio="xMidYMid meet" />
     {/* bras avant */}
@@ -451,7 +451,7 @@ export const ShiftGallery: React.FC<{
                   <p className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-1">
                     {p.steps.map(([n, name]) => (
                       <span key={n} className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 whitespace-nowrap">
-                        <span className={`w-4 h-4 rounded-full grid place-items-center text-[8px] font-black ${state === 'now' ? 'bg-[#B8860B] text-white' : state === 'done' ? 'bg-[#0E2A38] text-white' : 'bg-slate-200 text-slate-500'}`}>{n}</span>
+                        <span className={`w-4 h-4 rounded-full grid place-items-center text-[8px] font-black ${state === 'now' ? 'bg-[#8C6A1F] text-white' : state === 'done' ? 'bg-[#0E2A38] text-white' : 'bg-slate-200 text-slate-500'}`}>{n}</span>
                         {name}
                       </span>
                     ))}

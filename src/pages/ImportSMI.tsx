@@ -155,7 +155,7 @@ export const ImportSMI: React.FC = () => {
   const step = (n: number, title: string, done: boolean, children: React.ReactNode) => (
     <section className={CARD}>
       <h2 className="text-[14px] font-black text-slate-900 flex items-center gap-2">
-        <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] ${done ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{done ? '✓' : n}</span>
+        <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] ${done ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-600'}`}>{done ? '✓' : n}</span>
         {title}
       </h2>
       {children}
@@ -282,7 +282,7 @@ export const ImportSMI: React.FC = () => {
       </>)}
 
       {step(4, 'Importer et contrôler la base', !!finalReport?.ok, <>
-        <button className={`${BTN} bg-emerald-600 hover:bg-emerald-700 text-white`} disabled={!!busy || !purgeOk || !previewOk} onClick={doImport}><Database className="w-4 h-4" /> Importer</button>
+        <button className={`${BTN} bg-emerald-700 hover:bg-emerald-800 text-white`} disabled={!!busy || !purgeOk || !previewOk} onClick={doImport}><Database className="w-4 h-4" /> Importer</button>
         {importLog.map((l, i) => <p key={i} className="text-[11.5px] text-slate-700">{l}</p>)}
         {finalReport && (
           <div className={`rounded-xl p-3 border ${finalReport.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>

@@ -106,8 +106,8 @@ const NAVY = '1B2A44';
 const GOLD_TEXT = '8A6A1F';
 const WHITE = 'FFFFFF';
 const GRID = 'E9ECEF';
-const HYDRO_BLUE = '0090D0';   // bleu du logo HydroMines
-const HYDRO_RED = 'C42B2B';    // rouge du logo HydroMines
+const HYDRO_BLUE = '0090D0';   // bleu du logo Hydromines
+const HYDRO_RED = 'C42B2B';    // rouge du logo Hydromines
 
 interface SheetTheme { tab: string; band: string; bandText: string; head: string; line: string }
 const THEMES: Record<'minage' | 'deblayage' | 'extraction' | 'maintenance' | 'boulonnage', SheetTheme> = {
@@ -308,7 +308,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
 
       const postBand = (ws: any, n: number, post: PostName, label: string, hydro = true, redEnd = true) => {
         if (hydro) {
-          // Variante « charte HydroMines » (Sheet 1) : B bleu · C→J vert #92D050 fusionnés · K rouge
+          // Variante « charte Hydromines » (Sheet 1) : B bleu · C→J vert #92D050 fusionnés · K rouge
           const rh = ws.addRow(['', '', `${post.toUpperCase()}  ·  ${POST_HOURS[post]}  ·  ${label}`]);
           rh.height = 24;
           const gEnd = redEnd ? n : n + 1;
@@ -685,7 +685,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
   return (
     <button
       onClick={exportToExcel}
-      className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-3.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm active:translate-y-px cursor-pointer border border-emerald-500/30"
+      className="bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold px-3.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-sm active:translate-y-px cursor-pointer border border-emerald-500/30"
       title="Télécharger le cahier de planification (Excel, 5 feuilles) pour le donneur d'ordre"
     >
       <FileSpreadsheet className="w-3.5 h-3.5 text-white" />

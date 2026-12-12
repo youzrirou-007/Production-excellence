@@ -211,7 +211,8 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
         className={`${base} ${look} disabled:cursor-default`}
         style={isDef ? ({ ['--tw-ring-color' as any]: GOLD }) : undefined}>
         {barLabelOf(bar)}
-        {isDef && <span className="absolute -top-2 -right-1.5 text-[8px] font-black tracking-[.08em] text-white px-1 py-px rounded" style={{ background: GOLD }}>DÉFAUT</span>}
+        {/* or foncé #8C6A1F : texte blanc lisible (5,00:1) ; l'or vif #B8860B ne donnait que 3,25:1 */}
+        {isDef && <span className="absolute -top-2 -right-1.5 text-[8px] font-black tracking-[.08em] text-white px-1 py-px rounded" style={{ background: '#8C6A1F' }}>DÉFAUT</span>}
       </button>
     );
   };

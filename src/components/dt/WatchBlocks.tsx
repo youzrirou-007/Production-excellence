@@ -77,7 +77,7 @@ export const GonflagePanel: React.FC<{
           {steps.map(([title, note, done], i) => (
             <li key={title} className={`rounded-xl border px-3 py-2.5 ${done ? 'border-[#D9B45A] bg-[#FFF9E3]' : 'border-dashed border-slate-200 bg-white'}`}>
               <p className="flex items-center gap-2 text-[11px] font-bold text-slate-700">
-                <span className={`w-5 h-5 rounded-full grid place-items-center text-[10px] font-black ${done ? 'bg-[#B8860B] text-white' : 'bg-slate-100 text-slate-400'}`}>{done ? <Check className="w-3 h-3" /> : i + 1}</span>
+                <span className={`w-5 h-5 rounded-full grid place-items-center text-[10px] font-black ${done ? 'bg-[#8C6A1F] text-white' : 'bg-slate-100 text-slate-400'}`}>{done ? <Check className="w-3 h-3" /> : i + 1}</span>
                 {title}
               </p>
               <p className="text-[10px] font-semibold text-slate-400 mt-1 pl-7">{note}</p>
@@ -292,7 +292,7 @@ export const EngagementAudit: React.FC<{
             const top = (Object.entries(u.actions) as Array<[string, number]>).sort((a, b) => b[1] - a[1]).slice(0, 3);
             return (
               <div key={u.user} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-[#EEEAE0] px-3 py-2">
-                <span className={`w-9 h-9 rounded-full grid place-items-center text-[11px] font-black ${i === 0 ? 'bg-[#B8860B] text-white' : 'bg-[#F4EFE1] text-[#7C6A3E]'}`}>{initials(u.user)}</span>
+                <span className={`w-9 h-9 rounded-full grid place-items-center text-[11px] font-black ${i === 0 ? 'bg-[#8C6A1F] text-white' : 'bg-[#F4EFE1] text-[#7C6A3E]'}`}>{initials(u.user)}</span>
                 <div className="min-w-0">
                   <p className="truncate text-[12px] font-bold text-slate-800">{u.user}</p>
                   <div className="mt-1 h-1.5 rounded-full bg-[#F3EFE4] overflow-hidden"><div className="h-full rounded-full bg-[#B8860B]" style={{ width: `${(u.count / max) * 100}%` }} /></div>

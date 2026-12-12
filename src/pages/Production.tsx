@@ -34,7 +34,7 @@ import { cleanForStore, diffPostes, summarizeChanges } from '../lib/changeTrace'
 import { getFreeWindowHours } from '../lib/operationalDelays';
 import { TraceEntry } from '../components/TraceChanges';
 import { format } from 'date-fns';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import { confirmDialog, infoDialog } from '../components/ConfirmHost';
 import { notify } from '../components/ToastHost';
 import { KpiCard } from '../components/KpiCard';
@@ -4454,30 +4454,27 @@ export const Production: React.FC = () => {
       {/* Unified Header Banner with Banner excellence image */}
       <div 
         id="unified-production-banner" 
-        className="p-6 md:p-8 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col items-center justify-center text-center gap-6"
+        className="photo-banner p-6 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col items-center justify-center text-center gap-6 md:items-stretch md:text-left"
       >
-        {/* Banner Image Background (100% original, untouched) */}
-        <div 
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-          style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-        />
+        {/* Photo de la bannière (registre journalier : T23 Montabert) + voile sombre */}
+        <PhotoBannerBg name="registre" pos="80% 30%" />
 
-        <div className="relative z-10 w-full flex flex-col items-center justify-center text-center gap-6">
+        <div className="relative z-10 w-full flex flex-col items-center justify-center text-center gap-6 md:items-stretch md:text-left md:justify-between md:min-h-[364px]">
           {/* Centered Column: Header Title on One Line, Subtitle, Date selectors */}
-          <div className="flex flex-col justify-center items-center text-center space-y-3.5 max-w-3xl px-2 mx-auto w-full">
+          <div className="flex flex-col justify-center items-center text-center space-y-3.5 max-w-3xl px-2 mx-auto w-full md:items-start md:text-left md:mx-0 md:max-w-[620px] md:px-0">
             {/* Upper Decorative Gold Line */}
-            <div className="subtle-glow-line w-full opacity-80" />
+            <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
             
             {/* Premium Gold Shimmer Title */}
-            <h1 className="gold-title my-1 select-none text-[15px] sm:text-lg md:text-[20px] lg:text-[22px] tracking-[0.06em] whitespace-normal sm:whitespace-nowrap leading-none text-center">
-              REGISTRE JOURNALIER
+            <h1 className="gold-title my-1 select-none text-[15px] sm:text-lg md:text-[20px] lg:text-[22px] tracking-[0.06em] whitespace-normal sm:whitespace-nowrap leading-none text-center md:text-left md:text-[30px] md:leading-[1.05] md:whitespace-normal">
+              REGISTRE<br className="hidden md:block" /> JOURNALIER
             </h1>
             
             {/* Lower Decorative Gold Line */}
-            <div className="subtle-glow-line w-full opacity-80" />
+            <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
 
             {/* Subtitle directly on banner */}
-            <p className="uppercase tracking-[0.2em] my-1.5 block text-[9px] md:text-[10px] font-extrabold text-slate-700 text-center">
+            <p className="uppercase tracking-[0.2em] my-1.5 block text-[9px] md:text-[10px] font-extrabold text-slate-700 text-center md:text-left">
               HYDROMINES • Saisie et scellement du réalisé du jour
             </p>
 
@@ -4493,13 +4490,13 @@ export const Production: React.FC = () => {
             </button>
 
             {/* Date selection and state badges */}
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1.5 w-full">
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1.5 w-full md:justify-start">
               <div className="inline-flex items-center gap-2 bg-amber-50/60 border border-amber-100/80 px-3 py-1.5 rounded-xl shadow-xs">
                 <span className="text-[10px] font-black uppercase text-[#b8860b] tracking-wider">
                   <Calendar className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Registre du :
                 </span>
                 {/* Date toujours affichée en jj/mm/aaaa, quelle que soit la langue du navigateur ; le calendrier natif s'ouvre au clic. */}
-                <label className="relative inline-flex items-center gap-1.5 bg-white hover:bg-amber-50/30 text-slate-950 font-extrabold text-[12px] border border-amber-200 rounded-lg px-2.5 py-1 focus-within:ring-1 focus-within:ring-[#b8860b]/30 cursor-pointer transition-colors">
+                <label className="pb-keep relative inline-flex items-center gap-1.5 bg-white hover:bg-amber-50/30 text-slate-950 font-extrabold text-[12px] border border-amber-200 rounded-lg px-2.5 py-1 focus-within:ring-1 focus-within:ring-[#b8860b]/30 cursor-pointer transition-colors">
                   <span className="font-mono">{selectedDate ? selectedDate.split('-').reverse().join('/') : 'jj/mm/aaaa'}</span>
                   <Calendar className="w-3.5 h-3.5 text-[#b8860b]" />
                   <input
@@ -4545,9 +4542,9 @@ export const Production: React.FC = () => {
           </div>
 
           {/* Centered Controls Row: Real-time Status counters and view toggle pills */}
-          <div className="flex flex-wrap items-center justify-center gap-4 w-full mx-auto">
+          <div className="flex flex-wrap items-center justify-center gap-4 w-full mx-auto md:justify-between md:items-end">
             {/* S Mode vs Archive Mode tabs as PILLED selectors */}
-            <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-full max-w-xs border border-slate-200 shadow-xs justify-center">
+            <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-full max-w-xs border border-slate-200 shadow-xs justify-center md:w-[320px]">
               <button 
                 onClick={() => setViewMode('sheet')}
                 className={`flex-1 px-4 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all text-center cursor-pointer ${
@@ -4572,7 +4569,7 @@ export const Production: React.FC = () => {
 
             {/* Quick Action indicators aligned at bottom */}
             <div className="flex items-center gap-2 mt-auto">
-              <div className="bg-amber-50/50 px-3.5 py-1.5 border border-amber-200/50 text-right shadow-xs rounded-xl">
+              <div className="bg-amber-50/50 px-3.5 py-1.5 border border-amber-200/50 text-right shadow-xs rounded-xl md:min-w-[130px]">
                 <span className="text-[8px] font-black text-amber-800 uppercase block tracking-wider">Métrage arraché</span>
                 <span className="text-sm font-black text-slate-800 mt-0.5 block font-mono">
                   {toFixedFr((
@@ -4582,7 +4579,7 @@ export const Production: React.FC = () => {
                   ), 1)} m
                 </span>
               </div>
-              <div className="bg-amber-50/50 px-3.5 py-1.5 border border-amber-200/50 text-right shadow-xs rounded-xl">
+              <div className="bg-amber-50/50 px-3.5 py-1.5 border border-amber-200/50 text-right shadow-xs rounded-xl md:min-w-[130px]">
                 <span className="text-[8px] font-black text-amber-800 uppercase block tracking-wider">Total wagons</span>
                 <span className="text-sm font-black text-slate-800 mt-0.5 block font-mono">
                   {p1ExtractionRows.reduce((acc, r) => acc + (r.reel?.wagonsActual || 0), 0) +
@@ -4594,8 +4591,8 @@ export const Production: React.FC = () => {
           </div>
         </div>
 
-        {/* RE-LOADING AND SAVING FLOATING STRIP */}
-        <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-3">
+        {/* RE-LOADING AND SAVING FLOATING STRIP — au-dessus de la photo (avant : caché derrière le fond) */}
+        <div className="relative z-10 w-full border-t border-white/15 pt-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-100 px-2 py-1 rounded-lg font-black uppercase">
               <span className="w-1.5 h-1.5 bg-amber-500 rounded-full animate-pulse"></span> Actif en Ligne
@@ -5669,7 +5666,7 @@ export const Production: React.FC = () => {
                                       <AlertTriangle className="w-3 h-3 inline-block mr-0.5 align-[-2px]" /> Équipe ≠ Plan
                                     </span>
                                   )}
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-black bg-emerald-600 text-white px-3 py-1 uppercase border border-[#141414]">
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-black bg-emerald-700 text-white px-3 py-1 uppercase border border-[#141414]">
                                     <Layers className="w-3.5 h-3.5 text-white" /> Treuils
                                   </span>
                                 </div>

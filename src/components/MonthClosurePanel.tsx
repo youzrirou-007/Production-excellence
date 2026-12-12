@@ -152,7 +152,7 @@ export const MonthClosurePanel: React.FC = () => {
                           <p className="text-[10px] font-semibold text-slate-700">Rouvrir {m} ? Plannings et registres redeviendront modifiables.</p>
                           <div className="flex gap-1.5">
                             <button type="button" disabled={busy} onClick={() => { setConfirm(null); setMsg(null); }} className="flex-1 py-1 rounded bg-slate-200 text-slate-700 text-[9.5px] font-black uppercase cursor-pointer">Retour</button>
-                            <button type="button" disabled={busy} onClick={() => doReopen(m)} className="flex-1 py-1 rounded bg-emerald-600 text-white text-[9.5px] font-black uppercase cursor-pointer flex items-center justify-center gap-1">{busy && <Loader2 className="w-3 h-3 animate-spin" />}Confirmer</button>
+                            <button type="button" disabled={busy} onClick={() => doReopen(m)} className="flex-1 py-1 rounded bg-emerald-700 text-white text-[9.5px] font-black uppercase cursor-pointer flex items-center justify-center gap-1">{busy && <Loader2 className="w-3 h-3 animate-spin" />}Confirmer</button>
                           </div>
                         </div>
                       ) : active?.kind === 'request' ? (
@@ -164,7 +164,7 @@ export const MonthClosurePanel: React.FC = () => {
                           </div>
                         </div>
                       ) : isDecider ? (
-                        <button type="button" onClick={() => { setConfirm({ kind: 'reopen', month: m }); setMsg(null); }} className="w-full py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[9.5px] font-black uppercase cursor-pointer flex items-center justify-center gap-1"><Unlock className="w-3 h-3" />Réouvrir le mois</button>
+                        <button type="button" onClick={() => { setConfirm({ kind: 'reopen', month: m }); setMsg(null); }} className="w-full py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[9.5px] font-black uppercase cursor-pointer flex items-center justify-center gap-1"><Unlock className="w-3 h-3" />Réouvrir le mois</button>
                       ) : (
                         <button type="button" onClick={() => { setConfirm({ kind: 'request', month: m }); setReason(''); setMsg(null); }} className="w-full py-1 rounded border border-[#8B0000] text-[#8B0000] hover:bg-red-50 text-[9.5px] font-black uppercase cursor-pointer">Demander la réouverture</button>
                       )}

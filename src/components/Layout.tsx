@@ -19,10 +19,13 @@ import { annexTypesOf } from '../lib/operationTypes';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { countPendingPresenceGaps } from '../lib/planPresence';
 import { HeaderNotifications } from './HeaderNotifications';
+import { ThemeToggle } from './ThemeToggle';
+import { restoreUserTheme } from '../theme/theme';
 import logoImg from '../assets/images/excellence_logo.png';
 import logoTransparent from '../assets/images/hydromines-logo-transparent.webp';
 import sidebarGoldVeil from '../assets/images/sidebar-gold-soft.webp';
-import headerGoldVeil from '../assets/images/header-gold.webp';
+import { bannerSources } from '../assets/banners';
+const enteteSrc = bannerSources('entete');
 import { LoginScreen } from './auth/LoginScreen';
 import { IntroGoutte } from './auth/IntroGoutte';
 
@@ -160,6 +163,8 @@ export const Layout: React.FC<{
 }> = ({ activeTab, setActiveTab, children }) => {
   const { user, profile, loading, signIn, logout } = useAuth();
   const { siteConfig } = useSite();
+  // Thème Jour / Nuit : reprend le choix propre à l'utilisateur dès la connexion
+  React.useEffect(() => { restoreUserTheme(user?.uid); }, [user?.uid]);
 
   const [isOpen, setIsOpen] = React.useState(false);
   const [isMobile, setIsMobile] = React.useState(false);
@@ -899,7 +904,7 @@ export const Layout: React.FC<{
                           )
                         ) : (
                           isOpen && !isEspaceDT && (
-                            <span className="ml-auto bg-emerald-600 text-white rounded-full w-4 h-4 flex items-center justify-center">
+                            <span className="ml-auto bg-emerald-700 text-white rounded-full w-4 h-4 flex items-center justify-center">
                               <Check className="w-2.5 h-2.5" strokeWidth={3} />
                             </span>
                           )
@@ -951,6 +956,7 @@ export const Layout: React.FC<{
         </nav>
 
         <div className={cn("relative z-10 p-4 border-t border-[#0E2A38]/8 space-y-2", !isOpen && "px-2 text-center")}>
+          {isMobile && isOpen && <ThemeToggle uid={user?.uid} variant="menu" />}
           <button 
             onClick={() => setIsOpen(!isOpen)}
             className={cn(
@@ -971,28 +977,37 @@ export const Layout: React.FC<{
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 bg-white">
-        <header className="h-16 border-b border-[#141414]/10 bg-white/80 backdrop-blur-md flex items-center justify-between px-3 sm:px-4 lg:px-8 sticky top-0 z-40 gap-2 relative">
-          {/* Le voile décoratif est rogné seul : le bandeau ne coupe plus les listes déroulantes (cloche, messages) */}
-          <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none bg-cover bg-center opacity-90 overflow-hidden" style={{ backgroundImage: `url(${headerGoldVeil})` }} />
+        <header className="photo-header h-16 border-b border-amber-500/30 bg-[#0b0a08] flex items-center justify-between px-3 sm:px-4 lg:px-8 sticky top-0 z-40 gap-2 relative">
+          {/* Photo d'entête (mineurs Hydromines + ST7) : rognée seule, le bandeau ne coupe pas les listes déroulantes (cloche, messages) */}
+          <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
+            <picture>
+              <source type="image/avif" srcSet={enteteSrc.avif} sizes="100vw" />
+              <img src={enteteSrc.fallback} srcSet={enteteSrc.webp} sizes="100vw" alt="" decoding="async" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" style={{ objectPosition: '50% 50%' }} />
+            </picture>
+            <div className="absolute inset-0" style={{ background: 'linear-gradient(90deg, rgba(8,7,6,.82) 0%, rgba(8,7,6,.45) 22%, rgba(8,7,6,.10) 40%, rgba(8,7,6,.10) 60%, rgba(8,7,6,.50) 78%, rgba(8,7,6,.85) 100%)' }} />
+          </div>
           <div className="relative z-10 flex items-center gap-2 sm:gap-4 min-w-0">
             <button
               onClick={() => setIsOpen(!isOpen)}
-              className="p-2 hover:bg-slate-50 text-[#141414] hover:text-[#00BFFF] transition-all duration-300 flex items-center justify-center rounded-lg border border-slate-200 hover:border-[#00BFFF]/20 shadow-sm active:scale-95 shrink-0"
+              className="p-2 bg-white/10 hover:bg-white/20 text-[#ffd700] transition-all duration-300 flex items-center justify-center rounded-lg border border-white/25 hover:border-[#ffd700]/50 backdrop-blur-sm shadow-sm active:scale-95 shrink-0"
               title="Menu principal"
               id="sidebar_toggle_button"
             >
-              <Menu className="w-5 h-5 text-[#00BFFF]" />
+              <Menu className="w-5 h-5 text-[#ffd700]" />
             </button>
-            <h2 className="text-xs sm:text-sm font-bold uppercase tracking-[0.1em] sm:tracking-[0.2em] text-[#141414]/60 truncate max-w-[120px] sm:max-w-xs lg:max-w-none">
+            <h2 className="text-xs sm:text-sm font-bold uppercase tracking-[0.1em] sm:tracking-[0.2em] text-white/90 truncate max-w-[120px] sm:max-w-xs lg:max-w-none">
               {NAV_ITEMS.find(n => n.id === (activeTab === 'configuration' ? 'admin' : activeTab))?.label}
             </h2>
           </div>
           <div className="relative z-10 flex items-center gap-2 sm:gap-4 shrink-0">
-            <div className="bg-[#FFFDF6] border border-[#E2C675] text-[#9C7A2B] text-[9px] sm:text-[11px] font-black uppercase tracking-wider rounded-lg px-2 py-1 sm:px-3 sm:py-1.5 truncate max-w-[120px] sm:max-w-none shadow-[0_4px_10px_-8px_rgba(124,90,0,0.6)]">
+            <div className="bg-black/35 border border-[#E2C675]/70 text-[#f3d27a] text-[9px] sm:text-[11px] font-black uppercase tracking-wider rounded-lg px-2 py-1 sm:px-3 sm:py-1.5 truncate max-w-[120px] sm:max-w-none backdrop-blur-sm">
               <Mountain className="w-3 h-3 inline-block align-[-2px] mr-1" />{siteConfig?.name || 'HYDROMINES - SMI'}
             </div>
 
-            <div className="hidden sm:block h-6 w-px bg-slate-200" />
+            <div className="hidden sm:block h-6 w-px bg-white/25" />
+
+            {/* Jour / Nuit (sur mobile : dans le menu latéral) */}
+            <ThemeToggle uid={user?.uid} className="hidden sm:inline-flex" />
 
             <HeaderNotifications
               setActiveTab={setActiveTab}
@@ -1000,14 +1015,14 @@ export const Layout: React.FC<{
               pendingAccounts={pendingAccountsCount}
             />
 
-            <div className="hidden sm:block h-6 w-px bg-slate-200" />
+            <div className="hidden sm:block h-6 w-px bg-white/25" />
 
             <div className="flex items-center gap-2 sm:gap-3">
               <div className="hidden md:flex flex-col text-right">
-                <span className="text-xs font-black text-slate-800 uppercase tracking-tight leading-none">
+                <span className="text-xs font-black text-white uppercase tracking-tight leading-none">
                   {profile?.name || user?.displayName || 'Agent HYDROMINES'}
                 </span>
-                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">
+                <span className="text-[9px] font-bold text-white/60 uppercase tracking-wider mt-0.5">
                   {profile?.role === 'admin' ? 'Superadministrateur' : profile?.role === 'direction' ? 'Direction Générale' : profile?.role === 'responsible' ? 'Responsable de chantier SMI' : profile?.role === 'secretary' ? 'Secrétaire SMI' : 'En attente de validation'}
                 </span>
               </div>
@@ -1020,14 +1035,14 @@ export const Layout: React.FC<{
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="w-8 h-8 rounded-full bg-[#1a5276]/10 border border-[#1a5276]/20 flex items-center justify-center text-xs font-black text-[#1a5276] uppercase shrink-0">
+                <div className="w-8 h-8 rounded-full bg-white/15 border border-white/30 flex items-center justify-center text-xs font-black text-white uppercase shrink-0">
                   {(profile?.name || user?.email || 'H').substring(0, 2).toUpperCase()}
                 </div>
               )}
 
               <button
                 onClick={handleInitiateLogout}
-                className="p-2 hover:bg-red-50 text-slate-500 hover:text-red-600 rounded-lg transition-all border border-transparent hover:border-red-200/50 shadow-xs hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
+                className="p-2 hover:bg-red-500/20 text-white/80 hover:text-red-300 rounded-lg transition-all border border-transparent hover:border-red-300/40 shadow-xs hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
                 title="Se déconnecter"
               >
                 <LogOut className="w-4.5 h-4.5" />

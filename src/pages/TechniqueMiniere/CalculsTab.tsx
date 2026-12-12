@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { Activity, Info, Award, ShieldAlert, TrendingUp } from 'lucide-react';
+import { Activity, Info, ShieldAlert, TrendingUp } from 'lucide-react';
 
 import { GabaritType } from './types';
 import { getExplosifsData } from './explosifsCalc';
-import { useAuth } from '../../contexts/AuthContext';
 import bannerExcellenceImg from '../../assets/images/Banner excellence.jpg';
 
 interface CalculsTabProps {
@@ -12,8 +11,6 @@ interface CalculsTabProps {
 }
 
 export const CalculsTab: React.FC<CalculsTabProps> = ({ gabarit }) => {
-  const { profile } = useAuth();
-  const canSeePrime = profile?.role === 'admin' || profile?.role === 'direction';
 
   const is9m2 = gabarit.startsWith('9m2');
   const initialHoles = gabarit === '9m2_intl' ? 30 : is9m2 ? 28 : 38;
@@ -54,11 +51,7 @@ export const CalculsTab: React.FC<CalculsTabProps> = ({ gabarit }) => {
   // Detonator count matches loaded holes
   const detonatorsCount = loadedHoles;
 
-  // Expected footage pulled (assuming 100% yield for perfect alignment)
-  const expectedFootage = drillDepth;
 
-  // Miner cash bonus is 35 MAD per meter pulled
-  const minerBonusMAD = expectedFootage * 35;
 
   // Custom Chart alignment quality selected state
   const [deviationLevel, setDeviationLevel] = useState<'perfect' | 'minor' | 'major'>('perfect');
@@ -138,13 +131,13 @@ export const CalculsTab: React.FC<CalculsTabProps> = ({ gabarit }) => {
       {/* HEADER */}
       <div className="border-b border-slate-100 pb-4">
         <span className="text-[10px] font-black uppercase text-amber-600 tracking-widest block">
-          Calculateur prévisionnel & économie minière
+          Calculateur prévisionnel de volée
         </span>
         <h2 className="text-xl font-black uppercase tracking-widest text-slate-900 mt-1">
-          Simulateur Interactif de Volée & Rendement financier
+          Simulateur Interactif de Volée
         </h2>
         <p className="text-xs text-slate-500 font-semibold uppercase tracking-wider mt-0.5">
-          Modélisez la consommation d'explosifs et calculez la prime de rendement par mineur
+          Modélisez la consommation d'explosifs et le métrage arraché par volée
         </p>
       </div>
 
@@ -232,7 +225,7 @@ export const CalculsTab: React.FC<CalculsTabProps> = ({ gabarit }) => {
         </div>
 
         {/* PREVISIONNEL OUTPUTS (7 Columns) */}
-        <div className="lg:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="lg:col-span-7 grid grid-cols-1 gap-6">
           
           {/* OUTPUT CARD 1: EXPLO DOSES */}
           <div className="bg-slate-50 rounded-2xl p-6 border border-slate-100 space-y-4">
@@ -276,42 +269,6 @@ export const CalculsTab: React.FC<CalculsTabProps> = ({ gabarit }) => {
             </div>
           </div>
 
-          {/* OUTPUT CARD 2: INCOME ESTIMATE */}
-          <div className="bg-amber-400/5 border border-amber-400/20 rounded-2xl p-6 space-y-4 flex flex-col justify-between">
-            <div className="space-y-3">
-              <span className="text-[9px] font-black uppercase text-amber-600 bg-amber-400/10 px-2 py-0.5 rounded inline-block">
-                SMI Prime de Rendement
-              </span>
-              <h4 className="text-xs font-black uppercase text-slate-800 tracking-wider">
-                GAINS ESTIMÉS PAR MINEUR / VOLÉE
-              </h4>
-            </div>
-
-            {canSeePrime ? (
-              <div className="space-y-1">
-                <span className="text-[10px] font-black uppercase text-slate-400">Prime d'Avancement</span>
-                <p className="text-3xl font-black text-slate-950 tracking-tight">
-                  {minerBonusMAD.toFixed(2)} MAD
-                </p>
-                <p className="text-[10px] font-bold text-slate-500 uppercase">
-                  Base officielle de 35 MAD par mètre arraché
-                </p>
-              </div>
-            ) : (
-              <div className="bg-slate-100 border border-slate-200 rounded-xl p-4 text-center">
-                <p className="text-slate-400 text-[10px] font-black uppercase tracking-wider">
-                  🔒 Information réservée à la Direction Technique
-                </p>
-              </div>
-            )}
-
-            <div className="bg-white border border-amber-400/20 p-3 rounded-xl flex items-center gap-2.5">
-              <Award className="w-5 h-5 text-amber-500 shrink-0" />
-              <p className="text-[10px] font-semibold text-slate-600 leading-relaxed">
-                Chaque mètre foré supplémentaire avec des tiges de 2,4m augmente la prime d'avancement mensuelle de près de <strong>1 400 MAD</strong> par mineur.
-              </p>
-            </div>
-          </div>
 
         </div>
       </div>
@@ -357,12 +314,6 @@ export const CalculsTab: React.FC<CalculsTabProps> = ({ gabarit }) => {
                 <td className="p-4 text-center">60 min</td>
                 <td className="p-4 text-center text-slate-500 font-normal">+15 minutes de forage</td>
               </tr>
-              <tr className="bg-amber-400/5">
-                <td className="p-4 font-black text-slate-900">Prime de rendement par volée</td>
-                <td className="p-4 text-center font-extrabold">59,50 MAD</td>
-                <td className="p-4 text-center font-black text-slate-900">80,50 MAD</td>
-                <td className="p-4 text-center text-emerald-600 font-black">+21,00 MAD (+35%)</td>
-              </tr>
             </tbody>
           </table>
         </div>
@@ -384,7 +335,7 @@ export const CalculsTab: React.FC<CalculsTabProps> = ({ gabarit }) => {
               onClick={() => setDeviationLevel('perfect')}
               className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors ${
                 deviationLevel === 'perfect'
-                  ? 'bg-emerald-500 text-white'
+                  ? 'bg-emerald-700 text-white'
                   : 'text-slate-500 hover:text-slate-900'
               }`}
             >
@@ -487,6 +438,8 @@ export const CalculsTab: React.FC<CalculsTabProps> = ({ gabarit }) => {
             className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
             style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
           />
+          {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+          <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
           <div className="relative z-10">
             <h3 className="text-sm md:text-base font-black uppercase tracking-wider text-white drop-shadow-sm">
               📐 Simulateur de Divergence de Forage

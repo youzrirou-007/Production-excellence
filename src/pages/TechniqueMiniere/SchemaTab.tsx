@@ -1017,7 +1017,7 @@ export const SchemaTab: React.FC<SchemaTabProps> = ({ gabarit }) => {
               onMouseLeave={() => { if (activeGroup === 'g1' && !hoveredHole) setActiveGroup(null); }}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeGroup === 'g1'
-                  ? 'bg-emerald-500 text-white font-black shadow-md shadow-emerald-500/20 scale-105'
+                  ? 'bg-emerald-700 text-white font-black shadow-md shadow-emerald-500/20 scale-105'
                   : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 border border-slate-700/50'
               }`}
             >

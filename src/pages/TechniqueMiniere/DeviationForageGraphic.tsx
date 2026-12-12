@@ -80,7 +80,7 @@ export const DeviationForageGraphic: React.FC<DeviationForageGraphicProps> = ({ 
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               {t.case1Title}
             </span>
-            <span className="text-[10px] font-bold bg-emerald-600 text-white px-2 py-0.5 rounded">
+            <span className="text-[10px] font-bold bg-emerald-700 text-white px-2 py-0.5 rounded">
               {t.case1Badge}
             </span>
           </div>

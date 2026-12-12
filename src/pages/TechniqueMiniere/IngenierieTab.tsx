@@ -50,8 +50,6 @@ export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
   // Math for Tiges Subtab
   const shortRodProgress = roundsPerMonth * 1.7; // 1.7m pulled per round
   const longRodProgress = roundsPerMonth * 2.3; // 2.3m pulled per round
-  const shortRodPayout = shortRodProgress * 35; // 35 MAD per meter
-  const longRodPayout = longRodProgress * 35;
 
   return (
     <div className="space-y-8 bg-white rounded-3xl p-6 border border-slate-100 shadow-xs">
@@ -122,7 +120,7 @@ export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
                     Optimisation de l'équipement : Passez de la tige 1,8m à 2,4m
                   </h3>
                   <p className="text-xs text-slate-600 font-semibold leading-relaxed">
-                    Le passage à des tiges coniques de 2,4 mètres permet de forer des trous plus profonds, ce qui augmente le volume de roche abattue par cycle de tir (avancement linéaire moyen de 2,30m par volée au lieu de 1,70m). Cela réduit le nombre d'allers-retours du matériel roulant, économise l'énergie d'aération de la galerie et décuple la prime d'avancement des mineurs.
+                    Le passage à des tiges coniques de 2,4 mètres permet de forer des trous plus profonds, ce qui augmente le volume de roche abattue par cycle de tir (avancement linéaire moyen de 2,30m par volée au lieu de 1,70m). Cela réduit le nombre d'allers-retours du matériel roulant, économise l'énergie d'aération de la galerie.
                   </p>
                 </div>
                 
@@ -151,7 +149,7 @@ export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
               </div>
 
               {/* SIMULATION RESULTS */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 
                 {/* PANNEL SHORT TIGE */}
                 <div className="bg-white border border-slate-200 p-6 rounded-2xl space-y-4">
@@ -167,10 +165,6 @@ export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
                     <div className="flex justify-between">
                       <span className="text-slate-400">Progression mensuelle :</span>
                       <span className="font-extrabold text-slate-900 font-mono">{shortRodProgress.toFixed(1)} m</span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t border-slate-50">
-                      <span className="text-slate-400">Prime d'avancement :</span>
-                      <span className="font-black text-slate-950 font-mono">{shortRodPayout.toFixed(0)} MAD</span>
                     </div>
                   </div>
                 </div>
@@ -195,38 +189,9 @@ export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
                       <span className="text-slate-400">Progression mensuelle :</span>
                       <span className="font-extrabold text-slate-900 font-mono text-amber-600">{longRodProgress.toFixed(1)} m</span>
                     </div>
-                    <div className="flex justify-between pt-2 border-t border-slate-100">
-                      <span className="text-slate-400">Prime d'avancement :</span>
-                      <span className="font-black text-slate-950 font-mono text-lg">{longRodPayout.toFixed(0)} MAD</span>
-                    </div>
                   </div>
                 </div>
 
-                {/* NET GAIN DISPLAY WITH BANNER EXCELLENCE IMAGE */}
-                <div className="p-6 rounded-2xl border border-amber-500/30 shadow-xl relative overflow-hidden text-white space-y-4 flex flex-col justify-between">
-                  {/* Banner Image Background */}
-                  <div 
-                    className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-                    style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-                  />
-                  <div className="space-y-1 relative z-10">
-                    <span className="text-[9px] font-black uppercase text-[#ffd700] drop-shadow-sm">Gain Net de Rendement</span>
-                    <h4 className="text-sm font-black uppercase text-white drop-shadow-sm">ÉCART MENSUEL CRÉÉ</h4>
-                  </div>
-                  <div className="space-y-2 text-xs relative z-10">
-                    <div className="flex justify-between">
-                      <span className="text-amber-100">Avancement en plus :</span>
-                      <span className="font-extrabold text-[#ffd700]">+{(longRodProgress - shortRodProgress).toFixed(1)} mètres</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-amber-100">Gain de prime / mineur :</span>
-                      <span className="font-black text-[#ffd700] text-base">+{(longRodPayout - shortRodPayout).toFixed(0)} MAD / mois</span>
-                    </div>
-                  </div>
-                  <div className="bg-slate-900/85 backdrop-blur-md p-3 rounded-lg border border-amber-500/30 text-[10px] text-amber-200 font-semibold leading-relaxed uppercase relative z-10 shadow-md">
-                    🚀 Augmentez de 35% votre rendement sans forer plus de trous par front !
-                  </div>
-                </div>
 
               </div>
             </motion.div>
@@ -326,6 +291,8 @@ export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
                   className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
                   style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
                 />
+                {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+                <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
                 <div className="space-y-1.5 max-w-2xl relative z-10">
                   <span className="text-[10px] font-black text-[#ffd700] uppercase tracking-widest block drop-shadow-sm">
                     Validation des connaissances de forage & tir
@@ -366,7 +333,7 @@ export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
 
                           if (isSubmitted) {
                             if (optIdx === q.correctAnswer) {
-                              btnClass = "bg-emerald-500 border-emerald-500 text-white font-black";
+                              btnClass = "bg-emerald-700 border-emerald-700 text-white font-black";
                             } else if (isSelected) {
                               btnClass = "bg-rose-500 border-rose-500 text-white font-black";
                             } else {

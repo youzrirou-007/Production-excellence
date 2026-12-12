@@ -103,7 +103,7 @@ export const Step5DetonationSequence: React.FC<Step5Props> = ({
                   >
                     <div className="flex items-center gap-3">
                       <div className={`w-6 h-6 rounded-lg text-[11.5px] font-mono font-bold flex items-center justify-center ${
-                        isCurrentActiveAnim ? 'bg-[#b8860b] text-white animate-pulse' : 'bg-slate-100 text-slate-500'
+                        isCurrentActiveAnim ? 'bg-[#8C6A1F] text-white animate-pulse' : 'bg-slate-100 text-slate-500'
                       }`}>
                         {idx + 1}
                       </div>
@@ -152,7 +152,7 @@ export const Step5DetonationSequence: React.FC<Step5Props> = ({
           <div className="pt-2 flex justify-end gap-2.5">
             <button
               onClick={handleStep5VerifyOrder}
-              className="px-6 py-3 bg-[#b8860b] text-white hover:bg-[#9a7209] font-black text-xs rounded-xl transition-all cursor-pointer shadow-sm"
+              className="px-6 py-3 bg-[#8C6A1F] text-white hover:bg-[#7C5A0B] font-black text-xs rounded-xl transition-all cursor-pointer shadow-sm"
             >
               Vérifier la conformité de la séquence
             </button>

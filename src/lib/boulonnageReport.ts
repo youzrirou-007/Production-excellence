@@ -7,7 +7,7 @@
  * uniquement des dates, des chantiers, des boulons posés (nombre entier) et du grillage posé (m², au dixième).
  *
  * Charte identique au « Cahier de planification » : colonne A vide, fond blanc, aucune grille visible
- * hors des tableaux, logo en haut à droite, bandeau HydroMines (bleu · vert #92D050 · rouge),
+ * hors des tableaux, logo en haut à droite, bandeau Hydromines (bleu · vert #92D050 · rouge),
  * en-têtes de tableau en teinte légère, A4 paysage ajusté en largeur.
  */
 
@@ -317,7 +317,7 @@ export function buildBoulonnageWorkbook(ExcelJS: any, report: BoulonnageReport, 
     return { ws, cols, n };
   };
 
-  // Bandeau « charte HydroMines » : B bleu · C→(n) vert #92D050 · dernière colonne rouge
+  // Bandeau « charte Hydromines » : B bleu · C→(n) vert #92D050 · dernière colonne rouge
   const hydroBand = (ws: any, n: number, text: string) => {
     const rh = ws.addRow(['', '', text]);
     rh.height = 24;

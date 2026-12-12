@@ -40,7 +40,7 @@ export const LoadingHoleSimulator: React.FC = () => {
   const availableItems = [
     { id: 'tovex_deto', label: '1. Cartouche Relais Tovex (100g) + Détonateur', color: 'bg-rose-500 text-white', type: 'primer' },
     { id: 'anfo_bulk', label: '2. Colonne ANFO Vrac (Injecté à 5 bars)', color: 'bg-amber-400 text-slate-950', type: 'anfo' },
-    { id: 'stemming', label: '3. Bourre d\'Argile Inerte Hermétique', color: 'bg-emerald-600 text-white', type: 'stemming' },
+    { id: 'stemming', label: '3. Bourre d\'Argile Inerte Hermétique', color: 'bg-emerald-700 text-white', type: 'stemming' },
   ];
 
   const handleAddItem = (itemId: string) => {

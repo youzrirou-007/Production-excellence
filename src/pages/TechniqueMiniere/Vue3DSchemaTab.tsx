@@ -1644,6 +1644,8 @@ export const Vue3DSchemaTab: React.FC<Vue3DSchemaTabProps> = ({ gabarit }) => {
           className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
           style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
         />
+        {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+        <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
         <div className="space-y-2 relative z-10">
           <span className="inline-flex items-center gap-1.5 bg-amber-500/10 text-[#ffd700] text-[9px] font-black uppercase tracking-widest px-3 py-1 rounded-lg border border-amber-500/30 backdrop-blur-xs">
             <Sparkles className="w-3.5 h-3.5 animate-pulse" />

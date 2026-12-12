@@ -84,7 +84,7 @@ export const DrillingCleanHoleGraphic: React.FC<DrillingCleanHoleGraphicProps> =
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             <span>{t.c1Title}</span>
           </div>
-          <span className="text-[10px] font-black font-mono bg-emerald-600 text-white px-2 py-0.5 rounded">
+          <span className="text-[10px] font-black font-mono bg-emerald-700 text-white px-2 py-0.5 rounded">
             {t.c1Badge}
           </span>
         </div>

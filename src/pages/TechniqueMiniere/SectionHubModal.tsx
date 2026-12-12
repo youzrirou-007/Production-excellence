@@ -136,9 +136,9 @@ export const SectionHubModal: React.FC<SectionHubModalProps> = ({
     {
       id: 'calculs',
       tabTarget: 'calculs',
-      title: 'Prévisions & Rentabilité',
-      subtitle: 'Rendement d’avancement, taux d’arrachement, coûts explosifs et volume abattu.',
-      badge: 'MÉTRIQUES ÉCONOMIQUES',
+      title: 'Prévisions & Simulation',
+      subtitle: 'Rendement d’avancement, taux d’arrachement, consommation d’explosifs et volume abattu.',
+      badge: 'MÉTRIQUES DE VOLÉE',
       icon: TrendingUp,
       iconColor: 'text-blue-400',
       bgGlow: 'from-blue-500/10 to-sky-500/5',
@@ -163,6 +163,8 @@ export const SectionHubModal: React.FC<SectionHubModalProps> = ({
           className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
           style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
         />
+        {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+        <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
         
         <div className="relative z-10 flex items-center gap-4">
           <button

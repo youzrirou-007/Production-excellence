@@ -259,7 +259,7 @@ export const HeaderNotifications: React.FC<{
             <p className="text-[10.5px] font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">{effectOf(item)}</p>
             <div className="flex gap-2">
               <button type="button" disabled={busy} onClick={() => setConfirmingKey(null)} className="flex-1 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-black uppercase cursor-pointer disabled:opacity-50">Retour</button>
-              <button type="button" disabled={busy} onClick={() => approve(item)} className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase cursor-pointer flex items-center justify-center gap-1 disabled:opacity-60">
+              <button type="button" disabled={busy} onClick={() => approve(item)} className="flex-1 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black uppercase cursor-pointer flex items-center justify-center gap-1 disabled:opacity-60">
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />} Confirmer l'approbation
               </button>
             </div>
@@ -283,7 +283,7 @@ export const HeaderNotifications: React.FC<{
         ) : (
           <div className="flex gap-2">
             <button type="button" onClick={() => { setRejectingKey(item.key); setConfirmingKey(null); setRejectText(''); setFeedback(null); }} className="flex-1 py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 text-[10px] font-black uppercase cursor-pointer flex items-center justify-center gap-1"><X className="w-3.5 h-3.5" /> Refuser</button>
-            <button type="button" onClick={() => { setConfirmingKey(item.key); setRejectingKey(null); setFeedback(null); }} className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase cursor-pointer flex items-center justify-center gap-1"><Check className="w-3.5 h-3.5" /> Approuver</button>
+            <button type="button" onClick={() => { setConfirmingKey(item.key); setRejectingKey(null); setFeedback(null); }} className="flex-1 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black uppercase cursor-pointer flex items-center justify-center gap-1"><Check className="w-3.5 h-3.5" /> Approuver</button>
           </div>
         )}
       </div>

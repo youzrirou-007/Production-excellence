@@ -1160,7 +1160,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
       <AnalyseBanner
         id="analyse-dashboard-header"
         title={PILLAR_TITLES[pillar || 'none'].title}
-        subtitle={<>HydroMines · Mine d'Imiter (SMI) · {renderPeriodLabel()}</>}
+        subtitle={<>Hydromines · Mine d'Imiter (SMI) · {renderPeriodLabel()}</>}
         icon={PILLAR_TITLES[pillar || 'none'].icon}
         controls={
           <>

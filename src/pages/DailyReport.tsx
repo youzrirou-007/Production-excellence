@@ -858,7 +858,7 @@ export const DailyReport: React.FC = () => {
       <AnalyseBanner
         id="daily-report-header-banner"
         title={reportType === 'day' ? 'Rapport consolidé journalier' : 'Rapport consolidé mensuel'}
-        subtitle={reportType === 'day' ? "HydroMines · Mine d'Imiter (SMI) · registre scellé du jour" : "HydroMines · Mine d'Imiter (SMI) · synthèse de la période de clôture"}
+        subtitle={reportType === 'day' ? "Hydromines · Mine d'Imiter (SMI) · registre scellé du jour" : "Hydromines · Mine d'Imiter (SMI) · synthèse de la période de clôture"}
         icon={<FileText />}
         controls={
           <>

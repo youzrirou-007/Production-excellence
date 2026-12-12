@@ -99,7 +99,7 @@ export const DTHeader: React.FC<{
             <div className="min-w-0">
               <h1 className="gold-title text-[22px] sm:text-[28px] md:text-[32px] font-black tracking-wider leading-none uppercase">Espace Direction Technique</h1>
               <div className="subtle-glow-line w-full mt-2 mb-2 opacity-80" />
-              <p className="text-[11px] sm:text-xs font-bold text-slate-600 tracking-wide">HydroMines · Mine d'Imiter (SMI) · pilotage de la production</p>
+              <p className="text-[11px] sm:text-xs font-bold text-slate-600 tracking-wide">Hydromines · Mine d'Imiter (SMI) · pilotage de la production</p>
             </div>
           </div>
 

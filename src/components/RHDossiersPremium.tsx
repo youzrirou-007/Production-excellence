@@ -259,7 +259,7 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
           if (r !== null) cmp.push({ label: 'Forage prévu réalisé', me: r, team: tr, unit: '%', decimals: 0 });
         }
       }
-      // Rendement secteur par secteur : « Rendement sur Imiter Est : X m », exactement ce que Yahya veut pour la prime.
+      // Rendement secteur par secteur : « Rendement sur Imiter Est : X m ».
       const secByMeters = Object.entries(c.bySector)
         .sort((a2, b2) => (cert ? b2[1].metersCert - a2[1].metersCert : b2[1].meters - a2[1].meters))
         .map(([sec, v]) => [`${sec} : ${fmtNum(cert ? v.metersCert : v.meters, 1)} m${v.planned > 0 ? ` / ${fmtNum(v.planned, 1)} m prévus` : ''}`, v.postes] as [string, number]);

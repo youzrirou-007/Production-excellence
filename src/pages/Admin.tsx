@@ -1908,7 +1908,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                               payload: { month: m, closure }
                             });
                           }}
-                          className="mt-3.5 w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[9.5px] uppercase py-1 px-2.5 transition-colors cursor-pointer text-center rounded border-0"
+                          className="mt-3.5 w-full bg-emerald-700 hover:bg-emerald-800 text-white font-black text-[9.5px] uppercase py-1 px-2.5 transition-colors cursor-pointer text-center rounded border-0"
                         >
                           <Unlock className="w-3.5 h-3.5 inline-block mr-1 align-[-2px]" />Réouvrir le mois
                         </button>
@@ -1988,7 +1988,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                     onClick={() => { setRejectTargetRequest({ __generic: r }); setRejectReasonInput(''); setIsRejectModalOpen(true); }}
                     className="px-3 py-1.5 border border-slate-300 bg-white text-slate-700 font-black text-[9px] uppercase tracking-wider disabled:opacity-50 cursor-pointer">Refuser</button>
                   <button type="button" disabled={!!busyReqId} onClick={() => approveGenericRequest(r)}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[9px] uppercase tracking-wider disabled:opacity-50 cursor-pointer">Approuver</button>
+                    className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-[9px] uppercase tracking-wider disabled:opacity-50 cursor-pointer">Approuver</button>
                 </div>
               </div>
             ))}
@@ -2082,7 +2082,7 @@ export const Admin: React.FC<{ initialSubTab?: AdminSubTab }> = ({ initialSubTab
                             type="button"
                             onClick={() => approveRequest(req)}
                             disabled={!!busyReqId}
-                            className="disabled:opacity-50 bg-emerald-600 hover:bg-emerald-700 text-white font-black px-3.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wider transition-all cursor-pointer shadow-xs"
+                            className="disabled:opacity-50 bg-emerald-700 hover:bg-emerald-800 text-white font-black px-3.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wider transition-all cursor-pointer shadow-xs"
                           >
                             Approuver (24 h)
                           </button>

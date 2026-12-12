@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import { getMonthPeriod, previousMonthKey, monthKeyForDate, ClosuresMap } from '../lib/closurePeriods';
 import { RED_BELOW_PCT } from '../lib/operationalAlerts';
 import { getReportSiteName } from '../lib/reportBranding';
@@ -474,24 +474,21 @@ export const Boulonnage: React.FC = () => {
       {/* Header Banner with Banner excellence image */}
       <div 
         id="boulonnage-header-banner" 
-        className="p-6 sm:p-8 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6"
+        className="photo-banner p-6 sm:p-8 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 md:items-start"
       >
-        {/* Banner Image Background (100% original, untouched) */}
-        <div 
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-          style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-        />
+        {/* Photo de la bannière (travaux annexes : boulonnage) + voile sombre */}
+        <PhotoBannerBg name="boulonnage" pos="80% 32%" />
 
-        <div className="relative z-10 w-full flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="flex items-center gap-5 text-center flex-col md:flex-row mx-auto">
-            <Hammer className="w-12 h-12 text-[#ffd700] shrink-0" />
-            <div className="text-center">
-              <div className="subtle-glow-line w-24 mb-1 mx-auto opacity-80" />
-              <h1 className="gold-title text-xl sm:text-2xl md:text-3xl font-black tracking-wider leading-none uppercase">
+        <div className="relative z-10 w-full flex flex-col md:flex-row items-center justify-between gap-6 md:items-start">
+          <div className="flex items-center gap-5 text-center flex-col md:flex-row mx-auto md:mx-0 md:items-start md:text-left">
+            <Hammer className="w-12 h-12 text-[#ffd700] shrink-0 md:hidden" />
+            <div className="text-center md:text-left md:max-w-[560px]">
+              <div className="subtle-glow-line w-24 mb-1 mx-auto opacity-80 md:mx-0 md:w-[230px] md:mb-3" />
+              <h1 className="gold-title text-xl sm:text-2xl md:text-[30px] font-black tracking-wider leading-none uppercase">
                 TRAVAUX ANNEXES
               </h1>
-              <div className="subtle-glow-line w-full mt-1.5 mb-2 mx-auto opacity-80" />
-              <p className="text-[10px] sm:text-xs font-black uppercase text-slate-700 tracking-widest">
+              <div className="subtle-glow-line w-full mt-1.5 mb-2 mx-auto opacity-80 md:mx-0 md:w-[230px] md:mt-3 md:mb-4" />
+              <p className="text-[10px] sm:text-xs font-black uppercase text-slate-700 tracking-widest md:leading-relaxed">
                 Boulonnage, soutènement, sondages T28, ancrages, mises à disposition, relevage
               </p>
             </div>

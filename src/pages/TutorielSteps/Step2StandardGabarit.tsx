@@ -410,7 +410,7 @@ export const Step2StandardGabarit: React.FC<Step2Props> = ({
                 <button
                   onClick={handleStep2Submit}
                   disabled={!step2Quiz.q1 || !step2Quiz.q2 || !step2Quiz.q3}
-                  className="px-6 py-3 bg-[#b8860b] disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 border border-[#b8860b] text-white font-black text-xs rounded-xl hover:bg-[#9a7209] transition-all cursor-pointer shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+                  className="px-6 py-3 bg-[#8C6A1F] disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 border border-[#8C6A1F] text-white font-black text-xs rounded-xl hover:bg-[#7C5A0B] transition-all cursor-pointer shadow-sm hover:scale-[1.02] active:scale-[0.98]"
                 >
                   Valider les réponses
                 </button>

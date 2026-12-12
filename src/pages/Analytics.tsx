@@ -488,7 +488,7 @@ export const Analytics: React.FC = () => {
       <AnalyseBanner
         id="analytics-header-banner"
         title="Analytique"
-        subtitle="HydroMines · Mine d'Imiter (SMI) · projection, explosifs, galeries et postes"
+        subtitle="Hydromines · Mine d'Imiter (SMI) · projection, explosifs, galeries et postes"
         icon={<BarChart3 />}
         controls={
           <GoldSegment

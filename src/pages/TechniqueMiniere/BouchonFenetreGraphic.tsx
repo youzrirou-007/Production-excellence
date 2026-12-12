@@ -96,7 +96,7 @@ export const BouchonFenetreGraphic: React.FC<BouchonFenetreGraphicProps> = ({ la
         <div className="bg-slate-50 border-2 border-emerald-400/80 rounded-xl p-3.5 space-y-2 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black text-emerald-900 uppercase">{t.e2Title}</span>
-            <span className="text-[10px] font-mono font-bold bg-emerald-600 text-white px-2 py-0.5 rounded">{t.e2Badge}</span>
+            <span className="text-[10px] font-mono font-bold bg-emerald-700 text-white px-2 py-0.5 rounded">{t.e2Badge}</span>
           </div>
           <div className="w-full h-32 bg-white rounded-lg border border-slate-200 overflow-hidden relative flex items-center justify-center p-1 shadow-inner">
             <svg viewBox="0 0 260 105" className="w-full h-full">

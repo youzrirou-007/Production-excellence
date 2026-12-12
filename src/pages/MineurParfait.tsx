@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { t } from '../data/mineurParfaitTranslations';
 import { IllustrationPurge, IllustrationForage, IllustrationSoufflage, IllustrationPortanole } from '../components/Illustrations';
-import bannerExcellenceImg from '../assets/images/Banner excellence.jpg';
+import { PhotoBannerBg } from '../components/PhotoBanner';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   ChevronDown, 
@@ -300,13 +300,10 @@ export const MineurParfait: React.FC = () => {
 
         {/* Premium Excellence Gold Banner with Banner excellence image */}
         <div 
-          className="p-6 sm:p-8 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 mb-6 mt-6"
+          className="photo-banner p-6 sm:p-8 md:pt-11 md:pb-6 md:px-14 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 mb-6 mt-6 md:items-start"
         >
-          {/* Banner Image Background (100% original, untouched) */}
-          <div 
-            className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
-            style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
-          />
+          {/* Photo de la bannière (le mineur parfait) + voile sombre */}
+          <PhotoBannerBg name="mineur" pos="68% 30%" />
 
           <div className={`flex items-center gap-5 z-10 text-center ${lang === 'ar' ? 'md:text-right' : 'md:text-left'} flex-col md:flex-row`}>
             <div className="w-16 h-16 shrink-0 relative flex items-center justify-center drop-shadow-[0_4px_8px_rgba(0,0,0,0.8)]">
@@ -354,20 +351,20 @@ export const MineurParfait: React.FC = () => {
                 </defs>
               </svg>
             </div>
-            <div className="text-center">
-              <div className="subtle-glow-line w-24 mb-1.5 mx-auto opacity-80" />
-              <h1 className="gold-title text-xl sm:text-2xl md:text-3xl font-black tracking-wider leading-none uppercase">
+            <div className={`text-center ${lang === 'ar' ? 'md:text-right' : 'md:text-left'} md:max-w-[520px]`}>
+              <div className={`subtle-glow-line w-24 mb-1.5 mx-auto opacity-80 md:w-[230px] md:mb-3 ${lang === 'ar' ? 'md:mr-0 md:ml-auto' : 'md:mx-0'}`} />
+              <h1 className="gold-title text-xl sm:text-2xl md:text-[30px] font-black tracking-wider leading-none uppercase">
                 {t[lang].title}
               </h1>
-              <div className="subtle-glow-line w-full mt-2 mb-2.5 mx-auto opacity-80" />
-              <p className="text-[10px] sm:text-xs font-black uppercase text-slate-700 tracking-widest text-center">
+              <div className={`subtle-glow-line w-full mt-2 mb-2.5 mx-auto opacity-80 md:w-[230px] md:mt-3 md:mb-4 ${lang === 'ar' ? 'md:mr-0 md:ml-auto' : 'md:mx-0'}`} />
+              <p className={`text-[10px] sm:text-xs font-black uppercase text-slate-700 tracking-widest text-center ${lang === 'ar' ? 'md:text-right' : 'md:text-left'} md:leading-relaxed`}>
                 {t[lang].subtitle}
               </p>
             </div>
           </div>
 
           {/* Welcome Card & Bilan summary on the right side - representing the 25% Excellence Touch */}
-          <div className="bg-slate-900/80 backdrop-blur-md border border-amber-400/40 rounded-2xl p-4 flex flex-col items-center justify-center text-center z-10 w-full md:w-56 shrink-0 shadow-lg">
+          <div className="bg-slate-900/80 backdrop-blur-md border border-amber-400/40 rounded-2xl p-4 flex flex-col items-center justify-center text-center z-10 w-full md:w-56 shrink-0 shadow-lg md:self-end">
             <div className="text-[#ffd700] text-[8px] font-black uppercase tracking-wider">
               {t[lang].targetYield}
             </div>
@@ -642,19 +639,19 @@ export const MineurParfait: React.FC = () => {
                     <div className="flex gap-2">
                       <button 
                         onClick={() => setGabarit('12m2')}
-                        className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wide transition-all ${gabarit === '12m2' ? 'bg-[#b8860b] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                        className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wide transition-all ${gabarit === '12m2' ? 'bg-[#8C6A1F] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                       >
                         🔷 {t[lang].smiGabarit}
                       </button>
                       <button 
                         onClick={() => setGabarit('12m2_intl')}
-                        className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wide transition-all ${gabarit === '12m2_intl' ? 'bg-[#b8860b] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                        className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wide transition-all ${gabarit === '12m2_intl' ? 'bg-[#8C6A1F] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                       >
                         🌍 {t[lang].intlGabarit}
                       </button>
                       <button 
                         onClick={() => setGabarit('9m2')}
-                        className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wide transition-all ${gabarit === '9m2' ? 'bg-[#b8860b] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                        className={`px-3 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-wide transition-all ${gabarit === '9m2' ? 'bg-[#8C6A1F] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                       >
                         🔹 {t[lang].gabarit9m2}
                       </button>

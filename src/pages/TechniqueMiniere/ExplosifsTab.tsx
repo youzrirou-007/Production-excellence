@@ -304,9 +304,11 @@ export const ExplosifsTab: React.FC<ExplosifsTabProps> = ({ gabarit }) => {
       <div className="p-6 sm:p-8 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden text-white space-y-4">
         {/* Banner Image Background */}
         <div 
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
+          className="absolute inset-0 m-0 bg-cover bg-center bg-no-repeat pointer-events-none"
           style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
         />
+        {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+        <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
         <h3 className="text-sm font-black uppercase text-[#ffd700] tracking-widest flex items-center gap-2 relative z-10 drop-shadow-sm">
           <ShieldAlert className="w-5 h-5 text-amber-400" />
           Règles strictes de gestion et stockage HYDROMINES - SMI

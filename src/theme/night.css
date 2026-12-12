@@ -1,0 +1,144 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   MODE NUIT — HYDROSMI
+   Activé par la classe « dark » sur <html> (bouton Jour/Nuit de l'entête, mémorisé par utilisateur).
+   Couche 1 (ce fichier) : redéfinition des variables de couleur Tailwind + surfaces + graphiques.
+   Couche 2 (générée, voir night-theme.plugin.ts) : couleurs écrites en dur, îlots, exceptions.
+   Tout est limité à l'écran (@media screen) : l'impression et les PDF restent en mode jour.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@media screen {
+  html.dark {
+    color-scheme: dark;
+    /* Ardoise / gris : échelle inversée (texte foncé -> clair, fonds clairs -> sombres) */
+    --color-slate-50: #11151b;  --color-slate-100: #1a2029;  --color-slate-200: #29313b;  --color-slate-300: #3a4450;
+    --color-slate-400: #8490a0; --color-slate-500: #9ba6b5;  --color-slate-600: #b3bcc8;  --color-slate-700: #c9d0d9;
+    --color-slate-800: #dde2e8; --color-slate-900: #eceff3;  --color-slate-950: #f6f8fa;
+    --color-gray-50: #11151b;   --color-gray-100: #1a2029;   --color-gray-200: #29313b;   --color-gray-300: #3a4450;
+    --color-gray-400: #8490a0;  --color-gray-500: #9ba6b5;   --color-gray-600: #b3bcc8;   --color-gray-700: #c9d0d9;
+    --color-gray-800: #dde2e8;  --color-gray-900: #eceff3;   --color-gray-950: #f6f8fa;
+    --color-zinc-50: #11151b;   --color-zinc-100: #1a2029;   --color-zinc-200: #29313b;   --color-zinc-300: #3a4450;
+    --color-zinc-400: #8490a0;  --color-zinc-500: #9ba6b5;   --color-zinc-600: #b3bcc8;   --color-zinc-700: #c9d0d9;
+    --color-zinc-800: #dde2e8;  --color-zinc-900: #eceff3;
+    --color-neutral-50: #11151b; --color-neutral-100: #1a2029; --color-neutral-200: #29313b; --color-neutral-300: #3a4450;
+    --color-neutral-400: #8490a0; --color-neutral-500: #9ba6b5; --color-neutral-600: #b3bcc8; --color-neutral-700: #c9d0d9;
+    --color-neutral-800: #dde2e8; --color-neutral-900: #eceff3; --color-neutral-950: #f6f8fa;
+    --color-stone-50: #13141a;  --color-stone-100: #1c1d24;  --color-stone-200: #2c2d35;  --color-stone-300: #3d3e47;
+    --color-stone-400: #8a8b95; --color-stone-500: #a1a1aa;  --color-stone-600: #b8b8bf;  --color-stone-700: #cdcdd2;
+    --color-stone-800: #e1e1e5; --color-stone-900: #efeff2;
+
+    /* Couleurs d'état : fonds pâles -> teintes sombres ; textes foncés -> versions claires */
+    --color-amber-50: #1f1a0e;  --color-amber-100: #2b2310;  --color-amber-200: #4a3b16;  --color-amber-300: #6e5620;
+    --color-amber-700: #f2c35a; --color-amber-800: #f6d27e;  --color-amber-900: #f9e0a6;  --color-amber-950: #fcedc8;
+    --color-yellow-50: #1f1c0d; --color-yellow-100: #2b2710; --color-yellow-200: #4a4316; --color-yellow-300: #6b601d;
+    --color-yellow-700: #f2dc5d; --color-yellow-800: #f5e08a; --color-yellow-900: #f8e9a8; --color-yellow-950: #fbf0c4;
+    --color-orange-50: #22170e; --color-orange-100: #2f1f10; --color-orange-200: #4f3117; --color-orange-300: #74461d;
+    --color-orange-700: #f7a25f; --color-orange-800: #f9b67e; --color-orange-900: #fbcb9f; --color-orange-950: #fde0c6;
+    --color-lime-50: #161e0d;   --color-lime-100: #1d2810;   --color-lime-200: #2e4116;   --color-lime-700: #b4e05c; --color-lime-800: #c8e985; --color-lime-900: #dcf1ac;
+    --color-green-50: #0f1e14;  --color-green-100: #12281a;  --color-green-200: #1a4128;  --color-green-300: #225c37;
+    --color-green-700: #5cd68a; --color-green-800: #86e3a8;  --color-green-900: #aeeec5;  --color-green-950: #c9f5d6;
+    --color-emerald-50: #0e1e18; --color-emerald-100: #11281f; --color-emerald-200: #18412f; --color-emerald-300: #1f5e43;
+    --color-emerald-700: #4fd6a0; --color-emerald-800: #7fe3bb; --color-emerald-900: #a9eed2; --color-emerald-950: #c8f5e3;
+    --color-teal-50: #0d1e1d;   --color-teal-100: #102827;   --color-teal-200: #17403d;   --color-teal-300: #1e5c57;
+    --color-teal-700: #52d3c6;  --color-teal-800: #80e0d6;   --color-teal-900: #a6ece3;   --color-teal-950: #c9f4ee;
+    --color-cyan-50: #0c1c22;   --color-cyan-100: #0f262e;   --color-cyan-200: #163c48;   --color-cyan-300: #1d5566;
+    --color-cyan-700: #5ad2eb;  --color-cyan-800: #86def0;   --color-cyan-900: #aeeaf6;   --color-cyan-950: #cdf2fa;
+    --color-sky-50: #0d1a24;    --color-sky-100: #10222f;    --color-sky-200: #173749;    --color-sky-300: #1f4d66;
+    --color-sky-700: #6cc7f0;   --color-sky-800: #92d6f5;    --color-sky-900: #b6e4f8;    --color-sky-950: #d4effb;
+    --color-blue-50: #0e1626;   --color-blue-100: #111d33;   --color-blue-200: #192c4f;   --color-blue-300: #223e6e;
+    --color-blue-700: #82aaff;  --color-blue-800: #a3c0ff;   --color-blue-900: #c2d5ff;   --color-blue-950: #d6e2ff;
+    --color-indigo-50: #12152a; --color-indigo-100: #181c38; --color-indigo-200: #262c57; --color-indigo-300: #343c7a;
+    --color-indigo-700: #9aa6ff; --color-indigo-800: #b6beff; --color-indigo-900: #ccd2ff; --color-indigo-950: #dfe2ff;
+    --color-violet-50: #19142a; --color-violet-100: #211a38; --color-violet-200: #342857; --color-violet-300: #48377a;
+    --color-violet-700: #b7a1ff; --color-violet-800: #cbb9ff; --color-violet-900: #ddd1ff; --color-violet-950: #ebe4ff;
+    --color-purple-50: #1b1329; --color-purple-100: #241937; --color-purple-200: #3a2755; --color-purple-300: #503677;
+    --color-purple-700: #c69cff; --color-purple-800: #d6b6ff; --color-purple-900: #e4ceff; --color-purple-950: #efe1ff;
+    --color-fuchsia-50: #22122a; --color-fuchsia-100: #2e1838; --color-fuchsia-200: #4a2557; --color-fuchsia-700: #f09cff; --color-fuchsia-800: #f4b6ff;
+    --color-pink-50: #26121c;   --color-pink-100: #331725;   --color-pink-200: #55233b;   --color-pink-700: #ff96c8; --color-pink-800: #ffb0d6;
+    --color-red-50: #251214;    --color-red-100: #331618;    --color-red-200: #55201f;    --color-red-300: #7a2b29;
+    --color-red-700: #ff8a80;   --color-red-800: #ffa59c;    --color-red-900: #ffc2bb;    --color-red-950: #ffd9d4;
+    --color-rose-50: #251218;   --color-rose-100: #33161f;   --color-rose-200: #55202f;   --color-rose-300: #7a2b41;
+    --color-rose-700: #ff8fa8;  --color-rose-800: #ffa8bc;   --color-rose-900: #ffc4d1;   --color-rose-950: #ffdbe4;
+
+    /* Tokens métier (index.css) */
+    --color-nuit: #0a0d12;
+    --color-sterile-deep: #6cb6e8;
+    --color-verrou: #ff6b6b;
+    --color-alerte: #f2a94a;
+    --color-ok: #34d399;
+    --shadow-3xs: 0 1px 1px 0 rgb(0 0 0 / 0.35);
+  }
+
+  html.dark body { background-color: #0b0e13; color: #e6eaef; }
+
+  /* Champs de saisie : ce qu'on tape doit toujours se lire */
+  html.dark :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) { color-scheme: dark; }
+  html.dark :is(input, textarea)::placeholder { color: #75808f; opacity: 1; }
+  html.dark select option { background-color: #151a21; color: #e6eaef; }
+  html.dark input:-webkit-autofill { -webkit-text-fill-color: #e6eaef; -webkit-box-shadow: 0 0 0 1000px #151a21 inset; }
+  html.dark :is(.pb-keep, .nt-light, [data-theme-light]) { color-scheme: light; }
+
+  /* Barre de défilement */
+  html.dark .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #2f3743; }
+  html.dark ::-webkit-scrollbar-track { background-color: #0f1318; }
+
+  /* Barre latérale : le voile doré devient très discret la nuit */
+  html.dark aside { background-color: #0d1116 !important; border-color: #1f262f !important; }
+  html.dark aside > [aria-hidden="true"][style*="background-image"] { opacity: .07 !important; }
+
+  /* Titres dorés : les extrémités grises du dégradé deviennent dorées sur fond nuit */
+  html.dark .gold-title {
+    background-image: linear-gradient(90deg, #c9a24a 0%, #b8860b 20%, #ffd700 35%, #f3d27a 50%, #ffd700 65%, #b8860b 80%, #c9a24a 100%);
+  }
+  html.dark .subtle-glow-line { background: linear-gradient(90deg, transparent, #8a6a12, #e0b83a, #8a6a12, transparent); }
+
+  /* Graphiques (recharts) */
+  html.dark .recharts-cartesian-axis-tick-value, html.dark .recharts-text, html.dark .recharts-label { fill: #9ba6b5; }
+  html.dark .recharts-cartesian-grid line, html.dark .recharts-cartesian-axis-line, html.dark .recharts-cartesian-axis-tick-line { stroke: #29313b; }
+  html.dark .recharts-default-tooltip { background-color: #151a21 !important; border-color: #2c333e !important; color: #e6eaef; }
+  html.dark .recharts-tooltip-label { color: #e6eaef !important; }
+  html.dark .recharts-legend-item-text { color: #c9d0d9 !important; }
+  html.dark .recharts-polar-grid line, html.dark .recharts-polar-grid polygon, html.dark .recharts-polar-grid circle { stroke: #29313b; }
+  html.dark .recharts-reference-line line { stroke: #6b7686; }
+  html.dark .recharts-rectangle.recharts-tooltip-cursor { fill: rgb(255 255 255 / .05); }
+
+  /* Ombres : un peu plus profondes la nuit */
+  html.dark [class~="shadow-sm"], html.dark [class~="shadow-xs"] { --tw-shadow-color: rgb(0 0 0 / .45); }
+
+  /* Transition douce au changement de thème (désactivée si l'utilisateur réduit les animations) */
+  @media (prefers-reduced-motion: no-preference) {
+    html.theme-switching, html.theme-switching *, html.theme-switching *::before, html.theme-switching *::after {
+      transition: background-color .3s ease, border-color .3s ease, color .25s ease, fill .25s ease !important;
+    }
+  }
+}
+
+/* Cartes KPI (index.css) : les reflets blancs deviennent un léger halo doré la nuit */
+@media screen {
+  html.dark .kpi-card { --core: .06; --core2: .08; --halo: .22; --halo2: .08; --ray: .10; }
+  html.dark .kpi-card { box-shadow: -9px 11px 22px -12px rgb(0 0 0 / .55), -2px 3px 7px -3px rgb(0 0 0 / .4), inset -1px 1px 0 rgb(255 255 255 / .04); }
+}
+
+/* Boutons cyan (stérile) : texte blanc peu lisible sur cyan -> encre sombre la nuit */
+@media screen {
+  html.dark :is(.bg-sterile, .bg-\[\#00BFFF\], .bg-\[\#00A0E3\]):is(button, a, span, label) { color: #03202b !important; }
+  /* Boutons ambre / jaune vif avec texte blanc : encre sombre la nuit */
+  html.dark :is(.bg-amber-400, .bg-amber-500, .bg-yellow-400, .bg-yellow-500, .bg-orange-400):is(button, a, span, label)[class~="text-white"] { color: #231700 !important; }
+}
+
+/* Boutons verts « valider / exporter » : vert un ton plus profond la nuit pour que le texte blanc ressorte */
+@media screen {
+  html.dark :is(.bg-emerald-500, .bg-emerald-600, .bg-green-600)[class~="text-white"] { background-color: #047857; }
+  html.dark :is(.bg-emerald-500, .bg-emerald-600, .bg-green-600)[class~="text-white"]:hover { background-color: #065f46; }
+}
+
+/* Marbre « Banner excellence » : la nuit, il devient un marbre noir veiné d'or.
+   L'image est assombrie (le texte, éclairci par le mode nuit, reste lisible), et les voiles posés juste après
+   (voile crème des en-têtes, voile sombre .marble-veil des panneaux) deviennent inutiles : on les retire. */
+@media screen {
+  html.dark :is([style*="Banner excellence"], [style*="Banner%20excellence"], img[src*="Banner excellence"], img[src*="Banner%20excellence"]) {
+    filter: brightness(.22) saturate(1.25);
+  }
+  html.dark :is([style*="Banner excellence"], [style*="Banner%20excellence"], img[src*="Banner excellence"], img[src*="Banner%20excellence"])
+    + :is(.marble-veil, [class*="from-[#FFFCF1]"]) {
+    display: none;
+  }
+}

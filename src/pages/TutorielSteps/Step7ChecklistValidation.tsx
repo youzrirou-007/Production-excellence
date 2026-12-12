@@ -121,7 +121,7 @@ export const Step7ChecklistValidation: React.FC<Step7Props> = ({
                     onClick={() => handleStep7Toggle(item.key, 'CONFORME')}
                     className={`px-4 py-2 rounded-lg text-[11.5px] font-black transition-all cursor-pointer ${
                       isConforme
-                        ? 'bg-emerald-600 text-white shadow-xs'
+                        ? 'bg-emerald-700 text-white shadow-xs'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >

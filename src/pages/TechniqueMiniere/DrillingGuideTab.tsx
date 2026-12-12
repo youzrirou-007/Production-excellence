@@ -1210,7 +1210,7 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
             key={guide3dSrc}
             ref={frame3dRef}
             src={guide3dSrc}
-            title="Guide de forage 3D — HydroMines"
+            title="Guide de forage 3D — Hydromines"
             className="absolute inset-0 w-full h-full border-0"
             allow="fullscreen; autoplay"
             allowFullScreen
@@ -1257,6 +1257,8 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
           className="absolute inset-0 bg-cover bg-center bg-no-repeat pointer-events-none"
           style={{ backgroundImage: `url(${bannerExcellenceImg})` }}
         />
+        {/* Voile sombre : le texte clair reste lisible sur le marbre blanc */}
+        <div className="marble-veil absolute inset-0 m-0 bg-[#0b0a08]/70 pointer-events-none" aria-hidden="true" />
         <div className="space-y-2 relative z-10">
           <div className="flex items-center gap-2">
             <span className="bg-amber-500/10 text-[#ffd700] text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md border border-amber-400/30 backdrop-blur-xs">
@@ -3376,7 +3378,7 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
 
               {/* LEFT CARD: BON FORAGE (CONFORME) */}
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-                <div className="bg-emerald-600 text-white px-5 py-4 flex items-center justify-between">
+                <div className="bg-emerald-700 text-white px-5 py-4 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <CheckCircle className="w-5 h-5 text-emerald-100 shrink-0" />
                     <div>
