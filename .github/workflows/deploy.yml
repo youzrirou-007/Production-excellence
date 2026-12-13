@@ -30,4 +30,4 @@ jobs:
         run: |
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-key.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-key.json"
-          npx firebase-tools deploy --only hosting --project production-hydromines
+          npx firebase-tools deploy --only hosting,firestore:rules --project production-hydromines
