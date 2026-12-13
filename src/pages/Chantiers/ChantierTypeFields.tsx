@@ -18,7 +18,7 @@ export interface ChantierTypeValue {
   annexOnly: boolean;
 }
 
-const LABEL = 'text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block';
+const LABEL = 'text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block';
 
 export const ChantierTypeFields: React.FC<{ value: ChantierTypeValue; onChange: (v: Partial<ChantierTypeValue>) => void }> = ({ value, onChange }) => (
   <div className="space-y-3">
@@ -73,7 +73,7 @@ export const SondagesEditor: React.FC<{
   return (
     <div className="space-y-2">
       <label className={LABEL}>Sondages T28</label>
-      {sondages.length === 0 && <p className="text-[11px] text-slate-400 font-semibold">Aucun sondage.</p>}
+      {sondages.length === 0 && <p className="text-[11px] text-slate-500 font-semibold">Aucun sondage.</p>}
       {sondages.map((s, i) => {
         const done = sondageMetersOf(s.id, sealedRegisters);
         const status = sondageStatus(s, sealedRegisters);

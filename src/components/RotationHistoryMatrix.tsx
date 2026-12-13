@@ -114,7 +114,7 @@ export const RotationHistoryMatrix: React.FC<{
 
   if (!weeks) {
     return (
-      <div className="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-400 font-bold uppercase text-xs tracking-wider flex flex-col items-center gap-2">
+      <div className="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-500 font-bold uppercase text-xs tracking-wider flex flex-col items-center gap-2">
         <RefreshCw className="w-5 h-5 text-[#C9962E] animate-spin" />
         <span>Lecture des 8 dernières rotations…</span>
       </div>
@@ -155,7 +155,7 @@ export const RotationHistoryMatrix: React.FC<{
             {(Object.keys(POST_STYLE) as Poste[]).map(po => (
               <span key={po} className="px-2 py-1 rounded-md text-[10px] font-black" style={{ background: POST_STYLE[po].bg, color: POST_STYLE[po].text }}>{po}</span>
             ))}
-            <span className="px-2 py-1 rounded-md text-[10px] font-black bg-[#F5F2EC] text-[#A89A7E]">— rotation non validée</span>
+            <span className="px-2 py-1 rounded-md text-[10px] font-black bg-[#F5F2EC] text-[#7A6A48]">— rotation non validée</span>
           </div>
         </div>
         {(error || missingWeeks > 0) && (
@@ -185,7 +185,7 @@ export const RotationHistoryMatrix: React.FC<{
           </thead>
           <tbody>
             {visible.length === 0 ? (
-              <tr><td colSpan={columns.length + 2} className="px-4 py-10 text-center text-slate-400 font-bold">
+              <tr><td colSpan={columns.length + 2} className="px-4 py-10 text-center text-slate-500 font-bold">
                 {onlyFlagged ? 'Aucun agent signalé.' : 'Aucun agent ne correspond à la recherche.'}
               </td></tr>
             ) : visible.map(r => (

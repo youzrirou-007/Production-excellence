@@ -143,26 +143,26 @@ export const GalleryRibbon: React.FC<Props> = ({ data, variant = 'compact', onDa
                 <p className="font-black text-[#7C6A3E]">Arrêt de {hover.stop.days} jour{hover.stop.days > 1 ? 's' : ''}</p>
                 <p>Après le {dayFr(hover.stop.afterDate)}</p>
                 <p>Reprise le {dayFr(hover.stop.beforeDate)}</p>
-                <p className="text-[#9C8552]">au mètre {toFixedFr(hover.stop.at, 1)}</p>
+                <p className="text-[#7A6A48]">au mètre {toFixedFr(hover.stop.at, 1)}</p>
               </>
             ) : (
               <>
                 {hover.day && (
                   <>
                     <p className="font-black text-[#1B2A44] capitalize">{dayFr(hover.day.date)}</p>
-                    <p><strong className="font-mono">+{toFixedFr(hover.day.meters, 2)} m</strong> <span className="text-[#9C8552]">(du mètre {toFixedFr(hover.day.from, 1)} au mètre {toFixedFr(hover.day.to, 1)})</span></p>
+                    <p><strong className="font-mono">+{toFixedFr(hover.day.meters, 2)} m</strong> <span className="text-[#7A6A48]">(du mètre {toFixedFr(hover.day.from, 1)} au mètre {toFixedFr(hover.day.to, 1)})</span></p>
                     <p>
                       {(() => { const day = hover.day!; return barsIn(day.byBar).map(b => (
-                        <span key={b} className={`font-bold ${b === '2.4m' ? 'text-[#3B8F5C]' : b === '1.8m' ? 'text-[#2E6FA8]' : 'text-[#7C6A3E]'}`}>{day.byBar[b]!.rounds} × {barLabelOf(b)} </span>
+                        <span key={b} className={`font-bold ${b === '2.4m' ? 'text-[#2E7A4C]' : b === '1.8m' ? 'text-[#2E6FA8]' : 'text-[#7C6A3E]'}`}>{day.byBar[b]!.rounds} × {barLabelOf(b)} </span>
                       )); })()}
                     </p>
                     <p className="text-[#7C6A3E]">{hover.day.shifts.join(', ')}</p>
                     {hover.day.miners.length > 0 && <p className="text-[#7C6A3E]">Mineur{hover.day.miners.length > 1 ? 's' : ''} : {hover.day.miners.join(', ')}</p>}
-                    {failedByDate.get(hover.day.date) && <p className="text-[#C1633F] font-bold">{failedByDate.get(hover.day.date)} volée(s) ratée(s) ce jour</p>}
-                    {onDayClick && <p className="text-[#B3A480] mt-0.5">Cliquer pour voir ces lignes dans le journal</p>}
+                    {failedByDate.get(hover.day.date) && <p className="text-[#A44F2E] font-bold">{failedByDate.get(hover.day.date)} volée(s) ratée(s) ce jour</p>}
+                    {onDayClick && <p className="text-[#7A6A48] mt-0.5">Cliquer pour voir ces lignes dans le journal</p>}
                   </>
                 )}
-                {!hover.day && hover.failed && <p className="text-[#C1633F] font-bold">Volée ratée le {hover.failed.map(dayFr).join(', ')}</p>}
+                {!hover.day && hover.failed && <p className="text-[#A44F2E] font-bold">Volée ratée le {hover.failed.map(dayFr).join(', ')}</p>}
               </>
             )}
           </div>
@@ -171,14 +171,14 @@ export const GalleryRibbon: React.FC<Props> = ({ data, variant = 'compact', onDa
 
       {full && (
         <>
-          <div className="relative h-4 mt-1 text-[10px] font-bold text-[#9C8552]">
+          <div className="relative h-4 mt-1 text-[10px] font-bold text-[#7A6A48]">
             <span className="absolute left-0">0 m</span>
             {objX !== null && (
               <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${(objX / W) * 100}%` }}>
                 {overshoot ? `objectif ${fmtNum(data.objective)} m` : `${fmtNum(data.objective)} m`}
               </span>
             )}
-            {overshoot && <span className="absolute right-0 text-[#3B8F5C]">{toFixedFr(data.total, 1)} m</span>}
+            {overshoot && <span className="absolute right-0 text-[#2E7A4C]">{toFixedFr(data.total, 1)} m</span>}
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[10px] font-bold text-[#7C6A3E]">
             <span className="flex items-center gap-1"><span className="w-3 h-2 rounded-sm" style={{ background: C18 }} /> barre 1,8 m</span>

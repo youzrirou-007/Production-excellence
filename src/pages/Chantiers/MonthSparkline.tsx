@@ -21,7 +21,7 @@ export const MonthSparkline: React.FC<Props> = ({ points, onPick }) => {
   const n = points.length;
   const trend = n >= 2 ? trendOf(points[n - 2].meters, points[n - 1].meters) : null;
   const Arrow = trend === 'up' ? ArrowUpRight : trend === 'down' ? ArrowDownRight : ArrowRight;
-  const tColor = trend === 'up' ? 'text-[#3B8F5C]' : trend === 'down' ? 'text-[#C1633F]' : 'text-[#9C8552]';
+  const tColor = trend === 'up' ? 'text-[#2E7A4C]' : trend === 'down' ? 'text-[#A44F2E]' : 'text-[#7A6A48]';
   return (
     <span className="inline-flex items-center gap-1" onClick={e => e.stopPropagation()}>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-label="Métrage des 6 derniers mois clôturés">

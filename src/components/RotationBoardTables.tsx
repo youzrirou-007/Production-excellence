@@ -38,7 +38,7 @@ const Person: React.FC<{ p: PersonLite; role?: boolean }> = ({ p, role }) => (
   <span className="leading-snug">
     <span className="font-extrabold text-slate-900 uppercase">{p.nom || '—'}</span>{' '}
     <span className="font-semibold text-slate-700">{p.prenom}</span>
-    {p.matricule && <span className="text-slate-400 font-mono text-[10px]">{' '}({p.matricule})</span>}
+    {p.matricule && <span className="text-slate-500 font-mono text-[10px]">{' '}({p.matricule})</span>}
     {role && <span className="text-slate-500 text-[10px]"> · {getRoleLabel(p.fonction)}</span>}
   </span>
 );
@@ -47,13 +47,13 @@ const Todo: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <span className="inline-block bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded">{children}</span>
 );
 
-const Dash: React.FC = () => <span className="text-slate-300 font-extrabold">—</span>;
+const Dash: React.FC = () => <span className="text-slate-500 font-extrabold">—</span>;
 
 const PosteCell: React.FC<{ post: Poste; count?: number }> = ({ post, count }) => (
   <td className="px-3 py-3 text-center align-middle whitespace-nowrap bg-slate-50 border-r border-slate-200">
     <div className="text-xs font-black text-slate-900 uppercase tracking-wide">{post}</div>
     <div className="text-[10px] text-slate-500 font-bold">{POSTE_HOURS[post]}</div>
-    {count !== undefined && <div className="text-[10px] text-slate-400 font-mono font-bold mt-0.5">{plural(count, 'personne')}</div>}
+    {count !== undefined && <div className="text-[10px] text-slate-500 font-mono font-bold mt-0.5">{plural(count, 'personne')}</div>}
   </td>
 );
 
@@ -78,7 +78,7 @@ const TeamsPanel: React.FC<Props> = ({ people, plan, config, readOnly, postsLock
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">
             <span>Poste :</span>
             {postSelect(plan.extractionPost, onExtractionPost, "Poste de l'équipe d'extraction BURE N340")}
-            <span className="text-slate-400">{plural(bureCount, 'membre')} (treuillistes et ouvriers du secteur Imiter Est)</span>
+            <span className="text-slate-500">{plural(bureCount, 'membre')} (treuillistes et ouvriers du secteur Imiter Est)</span>
           </div>
         </div>
         <div className="bg-white border border-teal-100 rounded-lg p-3 space-y-1.5">
@@ -90,7 +90,7 @@ const TeamsPanel: React.FC<Props> = ({ people, plan, config, readOnly, postsLock
             <select value={site.id} disabled={readOnly} onChange={e => onContrePuitsSite(e.target.value)} className={selectCls} aria-label="Emplacement de l'équipe contre-puits">
               {sites.map(s => (<option key={s.id} value={s.id}>{s.sector === 'Imiter Est' ? s.label : `${s.sector} · ${s.label}`}</option>))}
             </select>
-            <span className="text-slate-400">{plural(cpCount, 'membre')} (treuillistes et ouvriers du secteur Imiter 2)</span>
+            <span className="text-slate-500">{plural(cpCount, 'membre')} (treuillistes et ouvriers du secteur Imiter 2)</span>
           </div>
         </div>
       </div>
@@ -121,7 +121,7 @@ const SectorTable: React.FC<Props & { sector: RotationSector }> = (props) => {
 
   const renderConducteurs = (c: CellData) => (
     <div className="space-y-1.5">
-      {c.conducteurs.length === 0 && <span className="text-slate-400 italic">Aucun conducteur</span>}
+      {c.conducteurs.length === 0 && <span className="text-slate-500 italic">Aucun conducteur</span>}
       {c.conducteurs.map(({ person, engine }) => {
         const options = readOnly ? [] : engineOptionsFor(person, people, plan, config);
         const stale = !!engine && !options.includes(engine);

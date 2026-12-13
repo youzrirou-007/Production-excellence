@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { SheetTabs, SHEET_ACCENTS } from '../components/SheetTabs';
 import { advanceOf, allowedBars, annexTypesOf, ANNEX_TYPES, type ChantierSondage, chantierAdvanceTypes, chantierSection, defaultBar, parseBar, parseSection, readAnnexType, theoreticalExplosives, ALL_BARS, type AdvanceType, type BarType, type SectionM2 } from '../lib/operationTypes';
 import { barLabelOf } from '../lib/yieldClassification';
 import { 
@@ -3826,7 +3827,7 @@ export const Planning: React.FC = () => {
         </div>
 
       {loading ? (
-        <div className="py-20 text-center text-[10px] font-bold text-slate-400 uppercase tracking-widest animate-pulse">
+        <div className="py-20 text-center text-[10px] font-bold text-slate-500 uppercase tracking-widest animate-pulse">
           Chargement de la planification...
         </div>
       ) : viewMode === 'sheet' && loadError ? (
@@ -3916,82 +3917,19 @@ export const Planning: React.FC = () => {
 
             {renderPlanningStatusBanner()}
 
-            {/* Sheet Tabs */}
-            <div className="relative pb-6">
-              <div className="p-[1.5px] bg-gradient-to-r from-[#ffd700] via-[#f59e0b] to-[#b8860b] rounded-2xl shadow-[0_4px_24px_rgba(148,163,184,0.06)] backdrop-blur-md">
-                <div className="flex overflow-x-auto sm:flex-wrap items-center justify-start sm:justify-center bg-white/95 rounded-2xl p-1.5 sm:p-2.5 gap-1.5 select-none scrollbar-thin">
-                  {[
-                    { 
-                      id: 'minage', 
-                      label: '1 · Forage et minage', 
-                      icon: Hammer,
-                      activeClass: 'border-red-200 bg-red-50 text-red-700 shadow-[0_4px_12px_rgba(220,38,38,0.08)]', 
-                      inactiveClass: 'text-slate-500 hover:text-red-700 hover:bg-red-50/40 hover:border-red-100',
-                      glowDot: 'bg-red-600 shadow-[0_0_8px_rgba(220,38,38,0.5)]'
-                    },
-                    { 
-                      id: 'deblayage', 
-                      label: '2 · Déblayage', 
-                      icon: Tractor,
-                      activeClass: 'border-sky-200 bg-sky-50 text-sky-600 shadow-[0_4px_12px_rgba(14,165,233,0.08)]', 
-                      inactiveClass: 'text-slate-500 hover:text-sky-600 hover:bg-sky-50/40 hover:border-sky-100',
-                      glowDot: 'bg-sky-500 shadow-[0_0_8px_rgba(14,165,233,0.5)]'
-                    },
-                    { 
-                      id: 'boulonnage', 
-                      label: '3 · Travaux annexes', 
-                      icon: ShieldCheck,
-                      activeClass: 'border-amber-200 bg-amber-50/80 text-amber-700 shadow-[0_4px_12px_rgba(217,119,6,0.1)]', 
-                      inactiveClass: 'text-slate-500 hover:text-amber-700 hover:bg-amber-50/40 hover:border-amber-100',
-                      glowDot: 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.6)]'
-                    },
-                    { 
-                      id: 'extraction', 
-                      label: '4 · Extraction', 
-                      icon: Train,
-                      activeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700 shadow-[0_4px_12px_rgba(5,150,105,0.08)]', 
-                      inactiveClass: 'text-slate-500 hover:text-emerald-700 hover:bg-emerald-50/40 hover:border-emerald-100',
-                      glowDot: 'bg-emerald-600 shadow-[0_0_8px_rgba(5,150,105,0.5)]'
-                    },
-                    { 
-                      id: 'maintenance', 
-                      label: '5 · Maintenance', 
-                      icon: Wrench,
-                      activeClass: 'border-purple-200 bg-purple-50 text-purple-700 shadow-[0_4px_12px_rgba(147,51,234,0.08)]', 
-                      inactiveClass: 'text-slate-500 hover:text-purple-700 hover:bg-purple-50/40 hover:border-purple-100',
-                      glowDot: 'bg-purple-600 shadow-[0_0_8px_rgba(147,51,234,0.5)]'
-                    },
-                  ].map(sheet => {
-                    const isActive = activeSheetTab === sheet.id;
-                    const IconComponent = sheet.icon;
-                    return (
-                      <button
-                        key={sheet.id}
-                        onClick={() => setActiveSheetTab(sheet.id as any)}
-                        className={`px-4 py-2 text-[10px] rounded-xl uppercase tracking-wider transition-all duration-300 flex items-center gap-2.5 select-none cursor-pointer border ${
-                          isActive 
-                            ? `${sheet.activeClass} font-black` 
-                            : `${sheet.inactiveClass} font-semibold border-transparent`
-                        }`}
-                      >
-                        {IconComponent && (
-                          <IconComponent className={`w-3.5 h-3.5 ${isActive ? 'opacity-100 scale-105' : 'opacity-55'} transition-all duration-300`} />
-                        )}
-                        <span>{sheet.label}</span>
-                        <span className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${
-                          isActive ? `${sheet.glowDot} animate-pulse scale-110` : 'bg-slate-200'
-                        }`} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Option 1: Single Blended Hydromines Gradient Separator Line */}
-              <div className="absolute -bottom-1 left-0 right-0 flex items-center justify-center pointer-events-none select-none">
-                <div className="h-[2.5px] w-full max-w-xl rounded-full bg-gradient-to-r from-transparent via-[#ffd700] via-[#f59e0b] via-[#b8860b] to-transparent shadow-[0_1px_8px_rgba(255,215,0,0.45)]" />
-              </div>
-            </div>
+            {/* Onglets des feuilles — style « Plaque or » (composant partagé avec le Registre journalier) */}
+            <SheetTabs
+              className="pb-6"
+              active={activeSheetTab}
+              onChange={id => setActiveSheetTab(id as any)}
+              items={[
+                { id: 'minage', label: '1 · Forage et minage', icon: Hammer, accent: SHEET_ACCENTS.minage },
+                { id: 'deblayage', label: '2 · Déblayage', icon: Tractor, accent: SHEET_ACCENTS.deblayage },
+                { id: 'boulonnage', label: '3 · Travaux annexes', icon: ShieldCheck, accent: SHEET_ACCENTS.boulonnage },
+                { id: 'extraction', label: '4 · Extraction', icon: Train, accent: SHEET_ACCENTS.extraction },
+                { id: 'maintenance', label: '5 · Maintenance', icon: Wrench, accent: SHEET_ACCENTS.maintenance },
+              ]}
+            />
 
             <fieldset key={`${selectedDate}-${isLockedByNiveau2}-${isMonthClosedForPlanning}`} disabled={isLockedByNiveau2 || isMonthClosedForPlanning} className={(isLockedByNiveau2 || isMonthClosedForPlanning) ? "pointer-events-none opacity-90 select-none cursor-not-allowed" : ""}>
             {/* SHEET 1: BLASTING & MINAGE INTERACTIVE EXCEL GRID (3 SHIFTS VERTICALLY STACKED) */}
@@ -4028,7 +3966,7 @@ export const Planning: React.FC = () => {
                           {/* Total du poste, en un coup d'œil */}
                           {(() => {
                             const t = explosifsTotauxParPoste[p];
-                            if (!t || t.chantiers === 0) return <span className="mt-1.5 text-[10.5px] font-bold text-slate-400">Aucun chantier planifié</span>;
+                            if (!t || t.chantiers === 0) return <span className="mt-1.5 text-[10.5px] font-bold text-slate-500">Aucun chantier planifié</span>;
                             return (
                               <span className="mt-1.5 inline-flex flex-wrap items-center justify-center gap-x-2 text-[10.5px] font-bold text-slate-600 bg-amber-50/70 border border-amber-200 rounded-full px-3 py-0.5">
                                 <span>{t.chantiers} chantier{t.chantiers > 1 ? 's' : ''}</span>
@@ -4046,7 +3984,7 @@ export const Planning: React.FC = () => {
                           
                           {/* Option B: Max right Add Bolting Station Dropdown */}
                           <div className="relative sm:absolute right-0 sm:top-1/2 sm:-translate-y-1/2 flex items-center gap-2 mt-2 sm:mt-0">
-                            <span className="text-[9.5px] font-black text-slate-400 uppercase tracking-wider hidden md:inline-flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> Ajouter un travail annexe :</span>
+                            <span className="text-[9.5px] font-black text-slate-500 uppercase tracking-wider hidden md:inline-flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> Ajouter un travail annexe :</span>
                             <select
                               value=""
                               onChange={(e) => {
@@ -4115,7 +4053,7 @@ export const Planning: React.FC = () => {
                                             <button
                                               type="button"
                                               onClick={() => addRowToMinageSector(p, sec)}
-                                              className="text-[9.5px] font-black text-white hover:bg-sky-600 bg-sterile border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider shadow-xs"
+                                              className="text-[9.5px] font-black text-[#03202b] hover:bg-sky-400 bg-sterile border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider shadow-xs"
                                               title={`Ajouter un chantier de production à ${sec}`}
                                             >
                                               + Ajouter une ligne
@@ -4339,7 +4277,7 @@ export const Planning: React.FC = () => {
                                           {/* Mètres prévus */}
                                           {!isChild && (
                                             <td rowSpan={rowSpan} className="p-1 border-r border-slate-300 w-20 text-center font-mono font-extrabold text-blue-600 bg-slate-50/80 select-none align-middle animate-fade-in">
-                                              {row.chantierId ? `${toFixedFr(row.meterage, 1)} m` : <span className="text-slate-400 font-bold">—</span>}
+                                              {row.chantierId ? `${toFixedFr(row.meterage, 1)} m` : <span className="text-slate-500 font-bold">—</span>}
                                             </td>
                                           )}
 
@@ -4513,20 +4451,20 @@ export const Planning: React.FC = () => {
                           <div className="flex flex-col sm:flex-row items-stretch rounded-xl border border-slate-200 overflow-hidden bg-white">
                             {/* ANFO — dominant */}
                             <div className="flex-[1.4] px-4 py-3 border-b sm:border-b-0 sm:border-r border-slate-300 flex flex-col justify-center bg-amber-50/40">
-                              <span className="text-[8.5px] font-black uppercase text-slate-400 tracking-[0.1em]">ANFO</span>
+                              <span className="text-[8.5px] font-black uppercase text-slate-500 tracking-[0.1em]">ANFO</span>
                               <span className="stat-num text-xl font-black text-minage leading-tight mt-0.5">
-                                {fmtKg(explosifsTotauxParPoste[p]?.anfo || 0)}<span className="text-xs text-slate-400 font-bold"> kg</span>
+                                {fmtKg(explosifsTotauxParPoste[p]?.anfo || 0)}<span className="text-xs text-slate-500 font-bold"> kg</span>
                               </span>
                             </div>
                             {/* Tovex & Amorces — secondaires */}
                             <div className="flex-1 px-4 py-3 flex flex-col justify-center gap-2">
                               <div className="flex items-baseline justify-between">
                                 <span className="text-[9px] font-bold uppercase text-slate-500 tracking-wider">Tovex</span>
-                                <span className="stat-num text-sm font-black text-slate-800">{fmtTovexKg(explosifsTotauxParPoste[p]?.tovex || 0)}<span className="text-[10px] text-slate-400 font-bold"> kg</span></span>
+                                <span className="stat-num text-sm font-black text-slate-800">{fmtTovexKg(explosifsTotauxParPoste[p]?.tovex || 0)}<span className="text-[10px] text-slate-500 font-bold"> kg</span></span>
                               </div>
                               <div className="flex items-baseline justify-between border-t border-slate-100 pt-1.5">
                                 <span className="text-[9px] font-bold uppercase text-slate-500 tracking-wider">Amorces / Détonateurs</span>
-                                <span className="stat-num text-sm font-black text-slate-800">{(explosifsTotauxParPoste[p]?.amorces || 0)}<span className="text-[10px] text-slate-400 font-bold"> u.</span></span>
+                                <span className="stat-num text-sm font-black text-slate-800">{(explosifsTotauxParPoste[p]?.amorces || 0)}<span className="text-[10px] text-slate-500 font-bold"> u.</span></span>
                               </div>
                             </div>
                           </div>
@@ -4617,7 +4555,7 @@ export const Planning: React.FC = () => {
                                             <button
                                               type="button"
                                               onClick={() => addRowToDeblayageSector(p, sec)}
-                                              className="text-[9px] font-black text-white hover:bg-sky-600 bg-sterile border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider"
+                                              className="text-[9px] font-black text-[#03202b] hover:bg-sky-400 bg-sterile border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider"
                                               title={`Ajouter un chantier de nettoyage à ${sec}`}
                                             >
                                               + Ajouter une ligne
@@ -4789,7 +4727,7 @@ export const Planning: React.FC = () => {
                                               onKeyDown={handleKeyDown}
                                               className="w-full bg-transparent text-center font-bold text-[11px] outline-none border-0 text-slate-800"
                                             />
-                                            <div className="text-[8px] text-slate-400 mt-0.5 text-center select-none font-bold">
+                                            <div className="text-[8px] text-slate-500 mt-0.5 text-center select-none font-bold">
                                               {getBucketCapacity(row.engineId || '', platformSettings?.lhdBucketCapacities).toFixed(1).replace('.', ',')} m³/godet
                                             </div>
                                           </td>
@@ -4893,7 +4831,7 @@ export const Planning: React.FC = () => {
                                   Extraction Bure N340 Imiter Est
                                 </h3>
                               </div>
-                              <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase bg-emerald-50/70 text-emerald-600 px-3 py-1 rounded-lg border border-emerald-200/50 shadow-sm">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase bg-emerald-50/70 text-emerald-700 px-3 py-1 rounded-lg border border-emerald-200/50 shadow-sm">
                                 <CalendarDays className="w-3.5 h-3.5" /> Planification du poste
                               </span>
                             </div>
@@ -5062,7 +5000,7 @@ export const Planning: React.FC = () => {
                                   8 min / wagon
                                 </strong>
                               </div>
-                              <span className="text-slate-400 text-[9px]">
+                              <span className="text-slate-500 text-[9px]">
                                 Bure N340 Imiter Est • SMI HYDROMINES
                               </span>
                             </div>
@@ -5127,7 +5065,7 @@ export const Planning: React.FC = () => {
 
                                 return (
                                   <tr key={(row as any)._rk || idx} className="border-b border-slate-300 even:bg-slate-50/70 hover:bg-amber-50/50 focus-within:bg-amber-50/70">
-                                    <td className="p-2 px-3 text-[10px] font-mono text-slate-400 text-center bg-slate-50 border-r border-slate-300 sticky left-0 z-20">{idx + 1}</td>
+                                    <td className="p-2 px-3 text-[10px] font-mono text-slate-500 text-center bg-slate-50 border-r border-slate-300 sticky left-0 z-20">{idx + 1}</td>
                                     <td className="p-2 px-3 border-r border-slate-300 font-extrabold uppercase text-purple-700 bg-purple-50/90 text-[10.5px] sticky left-8 z-20 shadow-[4px_0_6px_-2px_rgba(0,0,0,0.15)] lg:shadow-none">
                                       {row.custom ? (
                                         <select onKeyDown={handleKeyDown}
@@ -5193,7 +5131,7 @@ export const Planning: React.FC = () => {
                                         placeholder="Visite périodique des 250h, graissage, vidange pont..."
                                         value={row.workDescription}
                                         onChange={e => updateMaintenanceCell(p, idx, 'workDescription', e.target.value)}
-                                        className="w-full text-[11px] border-0 outline-none bg-transparent p-0 uppercase text-slate-700 font-medium"
+                                        className="w-full text-[11px] border-0 outline-none bg-transparent p-0 uppercase text-slate-700 font-medium placeholder:text-slate-500"
                                       />
                                     </td>
                                     <td className="p-2 text-center">
@@ -5308,7 +5246,7 @@ export const Planning: React.FC = () => {
                                             <button
                                               type="button"
                                               onClick={() => addRowToBoulonnageSector(p, sec)}
-                                              className="text-[9.5px] font-black text-white hover:bg-amber-600 bg-amber-500 border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider shadow-xs"
+                                              className="text-[9.5px] font-black text-[#2A1F08] hover:bg-amber-400 bg-amber-500 border border-transparent px-2.5 py-1.5 rounded transition-all cursor-pointer flex items-center gap-1 uppercase tracking-wider shadow-xs"
                                               title={`Ajouter un travail annexe à ${sec}`}
                                             >
                                               + Ajouter une ligne
@@ -5321,7 +5259,7 @@ export const Planning: React.FC = () => {
                                     {/* Group matching rows or placeholder */}
                                     {sectorRowsWithIdx.length === 0 ? (
                                       <tr className="border-b border-slate-200 bg-slate-50/20">
-                                        <td colSpan={7} className="py-3 px-3 text-center text-slate-400 italic text-[10.5px]">
+                                        <td colSpan={7} className="py-3 px-3 text-center text-slate-500 italic text-[10.5px]">
                                           Aucun travail annexe planifié pour ce secteur.{' '}
                                           <button
                                             type="button"
@@ -5690,7 +5628,7 @@ export const Planning: React.FC = () => {
                 {/* Validation status bar for J-1 Duplication deviations */}
                 <div className="mt-4 pt-3 border-t border-sky-100 flex flex-col sm:flex-row items-center justify-between gap-3.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-sterile font-black uppercase">Statut réglementaire SMI :</span>
+                    <span className="text-[10px] text-sky-700 font-black uppercase">Statut réglementaire SMI :</span>
                     <span className={`px-2 py-0.5 text-[8.5px] font-black uppercase rounded-full border ${
                       isEcartAccepted 
                         ? 'bg-emerald-100 border-emerald-200 text-emerald-950' 
@@ -5739,23 +5677,23 @@ export const Planning: React.FC = () => {
             <div className="bg-white p-4 flex flex-col md:flex-row items-center justify-between gap-4 rounded-2xl">
               <div className="flex flex-wrap items-center gap-6">
                 <div className="border-r border-slate-300 pr-6">
-                  <span className="text-slate-400 uppercase text-[8px] font-black tracking-wider block">Activités planifiées</span>
+                  <span className="text-slate-500 uppercase text-[8px] font-black tracking-wider block">Activités planifiées</span>
                   <span className="text-[11px] font-medium text-slate-700 mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 select-none">
                     <span className="flex items-center gap-1.5">
                       <Hammer className="w-3.5 h-3.5 text-red-500" />
                       <span>Minage : <strong className="font-extrabold text-slate-900">{completenessStats.minage}</strong> {completenessStats.minage > 1 ? 'chantiers' : 'chantier'}</span>
                     </span>
-                    <span className="text-slate-300">|</span>
+                    <span className="text-slate-500">|</span>
                     <span className="flex items-center gap-1.5">
                       <Tractor className="w-3.5 h-3.5 text-sterile" />
                       <span>Déblayage : <strong className="font-extrabold text-slate-900">{completenessStats.deblayage}</strong> {completenessStats.deblayage > 1 ? 'équipes' : 'équipe'}</span>
                     </span>
-                    <span className="text-slate-300">|</span>
+                    <span className="text-slate-500">|</span>
                     <span className="flex items-center gap-1.5">
                       <Train className="w-3.5 h-3.5 text-emerald-500" />
                       <span>Extraction : <strong className="font-extrabold text-slate-900">{completenessStats.extraction}</strong> {completenessStats.extraction > 1 ? 'postes' : 'poste'}</span>
                     </span>
-                    <span className="text-slate-300">|</span>
+                    <span className="text-slate-500">|</span>
                     <span className="flex items-center gap-1.5">
                       <Wrench className="w-3.5 h-3.5 text-purple-500" />
                       <span>Maintenance : <strong className="font-extrabold text-slate-900">{completenessStats.maintenance}</strong> {completenessStats.maintenance > 1 ? 'agents' : 'agent'}</span>
@@ -5763,13 +5701,13 @@ export const Planning: React.FC = () => {
                   </span>
                 </div>
                 <div className="border-r border-slate-300 pr-6">
-                  <span className="text-slate-400 uppercase text-[8px] font-black tracking-wider block">Objectif d'avancement</span>
-                  <span className="text-base font-black text-sterile mt-0.5 block">
+                  <span className="text-slate-500 uppercase text-[8px] font-black tracking-wider block">Objectif d'avancement</span>
+                  <span className="text-base font-black text-sky-700 mt-0.5 block">
                     {toFixedFr(totalMeterageEstime, 1)} m
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 uppercase text-[8px] font-black tracking-wider block">Coordinateur</span>
+                  <span className="text-slate-500 uppercase text-[8px] font-black tracking-wider block">Coordinateur</span>
                   <span className="text-[10px] font-extrabold text-slate-600 mt-0.5 block">
                     {profile?.name || user?.email || 'Secrétaire de Planification SMI'}
                   </span>
@@ -5783,7 +5721,7 @@ export const Planning: React.FC = () => {
                   className={`w-full md:w-auto py-2.5 px-6 font-extrabold uppercase tracking-widest text-[10px] rounded-xl transition-all shadow-md active:translate-y-px flex items-center justify-center gap-1.5 ${
                     isLockedByNiveau2 || isMonthClosedForPlanning
                       ? 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60 border border-slate-200 shadow-none' 
-                      : 'bg-sterile hover:bg-sky-500 text-white cursor-pointer hover:shadow-lg'
+                      : 'bg-sterile hover:bg-sky-500 text-[#03202b] cursor-pointer hover:shadow-lg'
                   }`}
                 >
                   <Save className="w-4 h-4" />

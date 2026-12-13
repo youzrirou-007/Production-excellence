@@ -12,7 +12,8 @@ import {
   FileText,
   Search,
   X,
-  AlertTriangle
+  AlertTriangle,
+  ChevronLeft, ChevronRight,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
@@ -474,7 +475,7 @@ export const Boulonnage: React.FC = () => {
       {/* Header Banner with Banner excellence image */}
       <div 
         id="boulonnage-header-banner" 
-        className="photo-banner p-6 sm:p-8 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 md:items-start"
+        className="photo-banner p-6 sm:p-8 md:pt-11 md:pb-7 md:pl-14 md:pr-10 rounded-3xl border border-amber-500/30 shadow-xl relative overflow-hidden flex flex-col justify-between gap-6"
       >
         {/* Photo de la bannière (travaux annexes : boulonnage) + voile sombre */}
         <PhotoBannerBg name="boulonnage" pos="80% 32%" />
@@ -494,26 +495,80 @@ export const Boulonnage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Bannière de pilotage : onglets en bas à gauche ; à droite, Excel, période et mois */}
+        <div className="relative z-10 w-full flex flex-col xl:flex-row xl:items-end justify-between gap-4 mt-auto">
+          <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 shadow-xs justify-center mx-auto xl:mx-0 xl:shrink-0">
+            {([
+              ['chantier', 'Synthèse par chantier', Building],
+              ['miner', 'Mineurs', HardHat],
+              ['assistant', 'Aide-mineurs', Users],
+              ['history', 'Registre des fiches', FileText],
+            ] as const).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveSubTab(id)}
+                className={`px-3 py-2 rounded-lg font-black text-[10px] uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                  activeSubTab === id
+                    ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-col items-center xl:items-end gap-2.5">
+            <BoulonnageExcelButton
+              lines={reportLines}
+              chantierInfo={chantierInfo}
+              periodLine={periodMeta.periodLine}
+              periodShort={periodMeta.periodShort}
+              statusLine={periodMeta.statusLine}
+              provisional={periodMeta.provisional}
+              unsealedDates={unsealedDates}
+              fileLabel={periodMeta.fileLabel}
+              disabled={loading}
+            />
+            <p className="text-[10px] font-bold text-slate-400 text-center xl:text-right">
+              {customRange ? 'Période personnalisée' : monthLabelFr(monthKey)} : du {fmtDateFr(startDate)} au {fmtDateFr(endDate)}
+            </p>
+            <div className="flex flex-wrap items-center justify-center xl:justify-end gap-2">
+              {(() => {
+                const i = monthOptions.indexOf(monthKey);
+                const goTo = (mk: string) => { monthAligned.current = true; setMonthKey(mk); setCustomRange(null); };
+                return (
+                  <>
+                    <button type="button" onClick={() => i < monthOptions.length - 1 && goTo(monthOptions[i + 1])} disabled={i >= monthOptions.length - 1}
+                      className="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center justify-center shadow-2xs"
+                      title="Mois précédent" aria-label="Mois précédent">
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <div className="pb-keep flex items-center bg-white border border-[#E4D5A8] rounded-xl px-3 py-1.5 shadow-2xs">
+                      <select value={monthKey} onChange={e => goTo(e.target.value)} aria-label="Mois"
+                        className="text-xs font-black text-[#1B2A44] bg-transparent outline-none cursor-pointer pr-1">
+                        {monthOptions.map(mk => <option key={mk} value={mk}>{monthLabelFr(mk)}</option>)}
+                      </select>
+                    </div>
+                    <button type="button" onClick={() => i > 0 && goTo(monthOptions[i - 1])} disabled={i <= 0}
+                      className="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center justify-center shadow-2xs"
+                      title="Mois suivant" aria-label="Mois suivant">
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* FILTERS CARD */}
       <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            {/* Mois */}
-            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
-              <span className="text-[10px] font-black uppercase text-slate-600 tracking-wider">Mois :</span>
-              <select
-                value={monthKey}
-                onChange={e => { monthAligned.current = true; setMonthKey(e.target.value); setCustomRange(null); }}
-                className="bg-transparent text-slate-800 font-extrabold text-xs cursor-pointer outline-none"
-              >
-                {monthOptions.map(mk => (
-                  <option key={mk} value={mk}>{monthLabelFr(mk)}</option>
-                ))}
-              </select>
-            </div>
-
             {/* Période de clôture / mois calendaire */}
             <div className="flex p-0.5 bg-gray-100 rounded-xl">
               {([
@@ -527,7 +582,7 @@ export const Boulonnage: React.FC = () => {
                   className={`px-3 py-1.5 rounded-lg font-extrabold text-[10px] uppercase tracking-wider transition-all cursor-pointer ${
                     !customRange && periodMode === opt.id
                       ? 'bg-white text-slate-950 shadow-sm border border-gray-200/50'
-                      : 'text-gray-500 hover:text-slate-800'
+                      : 'text-gray-600 hover:text-slate-800'
                   }`}
                 >
                   {opt.label}
@@ -568,22 +623,11 @@ export const Boulonnage: React.FC = () => {
                 placeholder="Rechercher nom, matricule, chantier..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="pl-9 pr-4 py-2 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-slate-800 placeholder-slate-400 border border-slate-200 focus:border-amber-500 rounded-xl w-full text-xs font-bold transition-all outline-none"
+                className="pl-9 pr-4 py-2 bg-slate-50 hover:bg-slate-100/50 focus:bg-white text-slate-800 placeholder-slate-500 border border-slate-200 focus:border-amber-500 rounded-xl w-full text-xs font-bold transition-all outline-none"
               />
             </div>
 
-            {/* Excel mensuel */}
-            <BoulonnageExcelButton
-              lines={reportLines}
-              chantierInfo={chantierInfo}
-              periodLine={periodMeta.periodLine}
-              periodShort={periodMeta.periodShort}
-              statusLine={periodMeta.statusLine}
-              provisional={periodMeta.provisional}
-              unsealedDates={unsealedDates}
-              fileLabel={periodMeta.fileLabel}
-              disabled={loading}
-            />
+
           </div>
         </div>
 
@@ -661,50 +705,6 @@ export const Boulonnage: React.FC = () => {
       {/* DETAILED STATISTICS SUB-TABS */}
       <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-6">
         
-        {/* Sub-navigation buttons */}
-        <div className="flex flex-wrap gap-2 p-1 bg-gray-100 rounded-2xl self-start max-w-fit">
-          <button
-            onClick={() => setActiveSubTab('chantier')}
-            className={`px-4 py-2 rounded-xl font-extrabold text-[11px] uppercase tracking-wider transition-all cursor-pointer ${
-              activeSubTab === 'chantier'
-                ? 'bg-white text-slate-950 shadow-sm border border-gray-200/50'
-                : 'text-gray-500 hover:text-slate-800'
-            }`}
-          >
-            <Building className="w-3.5 h-3.5 inline mr-1.5" /> Synthèse par chantier
-          </button>
-          <button
-            onClick={() => setActiveSubTab('miner')}
-            className={`px-4 py-2 rounded-xl font-extrabold text-[11px] uppercase tracking-wider transition-all cursor-pointer ${
-              activeSubTab === 'miner'
-                ? 'bg-white text-slate-950 shadow-sm border border-gray-200/50'
-                : 'text-gray-500 hover:text-slate-800'
-            }`}
-          >
-            <HardHat className="w-3.5 h-3.5 inline mr-1.5" /> Mineurs
-          </button>
-          <button
-            onClick={() => setActiveSubTab('assistant')}
-            className={`px-4 py-2 rounded-xl font-extrabold text-[11px] uppercase tracking-wider transition-all cursor-pointer ${
-              activeSubTab === 'assistant'
-                ? 'bg-white text-slate-950 shadow-sm border border-gray-200/50'
-                : 'text-gray-500 hover:text-slate-800'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 inline mr-1.5" /> Aide-mineurs
-          </button>
-          <button
-            onClick={() => setActiveSubTab('history')}
-            className={`px-4 py-2 rounded-xl font-extrabold text-[11px] uppercase tracking-wider transition-all cursor-pointer ${
-              activeSubTab === 'history'
-                ? 'bg-white text-slate-950 shadow-sm border border-gray-200/50'
-                : 'text-gray-500 hover:text-slate-800'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5 inline mr-1.5" /> Registre des fiches
-          </button>
-        </div>
-
         {/* LOADING INDICATOR */}
         {loading ? (
           <div className="flex flex-col items-center justify-center py-12 space-y-3">
@@ -757,7 +757,7 @@ export const Boulonnage: React.FC = () => {
                         })}
                       {chantierStats.filter(item => item.chantierName.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 && (
                         <tr>
-                          <td colSpan={8} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
+                          <td colSpan={8} className="p-8 text-center text-slate-500 uppercase font-black tracking-wider text-xs">
                             {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
@@ -808,7 +808,7 @@ export const Boulonnage: React.FC = () => {
                         ))}
                       {minerStats.filter(item => item.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) || item.matricule.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 && (
                         <tr>
-                          <td colSpan={6} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
+                          <td colSpan={6} className="p-8 text-center text-slate-500 uppercase font-black tracking-wider text-xs">
                             {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
@@ -859,7 +859,7 @@ export const Boulonnage: React.FC = () => {
                         ))}
                       {assistantStats.filter(item => item.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) || item.matricule.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 && (
                         <tr>
-                          <td colSpan={6} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
+                          <td colSpan={6} className="p-8 text-center text-slate-500 uppercase font-black tracking-wider text-xs">
                             {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
@@ -935,7 +935,7 @@ export const Boulonnage: React.FC = () => {
                         })}
                       {historyRows.length === 0 && (
                         <tr>
-                          <td colSpan={10} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
+                          <td colSpan={10} className="p-8 text-center text-slate-500 uppercase font-black tracking-wider text-xs">
                             {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>
@@ -1083,7 +1083,7 @@ export const Boulonnage: React.FC = () => {
                       })}
                       {employeeReportData.list.length === 0 && (
                         <tr>
-                          <td colSpan={8} className="p-8 text-center text-slate-400 uppercase font-black tracking-wider text-xs">
+                          <td colSpan={8} className="p-8 text-center text-slate-500 uppercase font-black tracking-wider text-xs">
                             {searchQuery.trim() ? 'Aucun résultat pour cette recherche' : 'Aucune donnée enregistrée sur cette période'}
                           </td>
                         </tr>

@@ -69,7 +69,7 @@ export const PlanningCahiersCalendar: React.FC<{
     <div className="bg-white border border-slate-200 rounded-2xl shadow-md p-4">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
-          <p className="text-[10px] font-black uppercase tracking-wider text-minage inline-flex items-center gap-1.5"><BookOpen className="w-3.5 h-3.5" /> Cahiers de planification</p>
+          <p className="text-[10px] font-black uppercase tracking-wider text-[#8C6A1F] inline-flex items-center gap-1.5"><BookOpen className="w-3.5 h-3.5" /> Cahiers de planification</p>
           <p className="text-[18px] font-extrabold text-slate-900 capitalize">{MONTHS[mo - 1]} {y}</p>
           <p className="text-[11px] font-semibold text-slate-500">
             {inMonth.length} cahier{inMonth.length > 1 ? 's' : ''} enregistré{inMonth.length > 1 ? 's' : ''} · {nbSealed} registre{nbSealed > 1 ? 's' : ''} scellé{nbSealed > 1 ? 's' : ''} · {inMonth.length - nbSealed} non scellé{inMonth.length - nbSealed > 1 ? 's' : ''}
@@ -90,7 +90,7 @@ export const PlanningCahiersCalendar: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] gap-4 items-start">
         <div>
           <div className="grid grid-cols-7 gap-1.5 mb-1.5">
-            {DOW.map(d => <span key={d} className="px-1 text-[9px] font-black uppercase tracking-wider text-slate-400">{d}</span>)}
+            {DOW.map(d => <span key={d} className="px-1 text-[9px] font-black uppercase tracking-wider text-slate-500">{d}</span>)}
           </div>
           <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {Array.from({ length: lead }, (_, i) => <span key={`l${i}`} />)}
@@ -100,7 +100,7 @@ export const PlanningCahiersCalendar: React.FC<{
               if (!r) {
                 return (
                   <div key={d} className={`min-h-[54px] sm:min-h-[78px] rounded-xl border border-dashed p-1.5 sm:p-2 ${isToday ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/40'}`}>
-                    <span className={`text-[12px] font-extrabold ${isToday ? 'text-amber-800' : 'text-slate-300'}`}>{Number(d.slice(8))}</span>
+                    <span className={`text-[12px] font-extrabold ${isToday ? 'text-amber-800' : 'text-slate-500'}`}>{Number(d.slice(8))}</span>
                     {isToday && <span className="hidden sm:block text-[9px] font-bold text-amber-700 mt-1">Aujourd'hui</span>}
                   </div>
                 );
@@ -114,7 +114,7 @@ export const PlanningCahiersCalendar: React.FC<{
                   <span className="text-[12px] font-extrabold text-slate-900">{Number(d.slice(8))}</span>
                   <span className={`absolute right-1.5 top-1.5 w-2 h-2 rounded-full ${sealed ? 'bg-emerald-500' : 'bg-amber-500'}`} title={sealed ? 'Registre scellé' : 'Registre non scellé'} />
                   <span className="hidden sm:block mt-1 text-[10px] font-semibold text-slate-600 font-mono leading-tight">{st.chantiers} ch. · {toFixedFr(st.metres, 1)} m</span>
-                  <span className={`hidden sm:block mt-0.5 text-[9px] font-black uppercase ${r.status === 'valide' ? 'text-emerald-700' : 'text-slate-400'}`}>{r.status === 'valide' ? 'Validée' : 'Enregistrée'}</span>
+                  <span className={`hidden sm:block mt-0.5 text-[9px] font-black uppercase ${r.status === 'valide' ? 'text-emerald-700' : 'text-slate-500'}`}>{r.status === 'valide' ? 'Validée' : 'Enregistrée'}</span>
                   <span className="sm:hidden block mt-1 text-[9px] font-bold text-slate-600 font-mono leading-tight">{toFixedFr(st.metres, 0)} m</span>
                 </button>
               );
@@ -132,7 +132,7 @@ export const PlanningCahiersCalendar: React.FC<{
             <p className="text-[11px] font-semibold text-slate-500">Cliquez sur un jour pour voir son cahier.</p>
           ) : (
             <>
-              <p className="text-[10px] font-black uppercase tracking-wider text-minage">{longDate(sel.date)}</p>
+              <p className="text-[10px] font-black uppercase tracking-wider text-[#8C6A1F]">{longDate(sel.date)}</p>
               <p className="text-[11px] font-semibold text-slate-500">Prépare le registre du {frDate(selRegistre)}</p>
               <div className="mt-3 space-y-1.5 text-[11px]">
                 <p className="flex justify-between gap-2"><span className="text-slate-500 font-semibold">Chantiers de tir</span><span className="font-extrabold text-slate-900">{selStats!.chantiers}</span></p>
@@ -154,7 +154,7 @@ export const PlanningCahiersCalendar: React.FC<{
               {canDelete && (
                 <div className="mt-4 pt-3 border-t border-slate-200">
                   <button type="button" onClick={() => onDelete(sel)}
-                    className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-400 hover:text-red-600 cursor-pointer">
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-red-600 cursor-pointer">
                     <Trash2 className="w-3 h-3" /> Supprimer ce cahier…
                   </button>
                 </div>

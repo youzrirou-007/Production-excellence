@@ -646,11 +646,34 @@ export const RotationPoste: React.FC = () => {
             )}
           </div>
 
+          {/* Bannière de pilotage : onglets en bas à gauche ; à droite, enregistrement et validation */}
+          <div className="w-full flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="flex gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 shadow-xs justify-center mx-auto md:mx-0">
+              {([
+                ...(!readOnly ? [['prep', 'Préparation des équipes']] as const : []),
+                ['board', 'Tableau officiel'],
+                ['history', 'Historique 8 semaines'],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTab(id as any)}
+                  className={`px-3 py-2 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer ${
+                    tab === id
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-col items-center md:items-end gap-2">
           {!readOnly && !canWrite && (
             <p className="text-[11px] font-bold text-[#7C6A3E] bg-white/90 border border-[#E2C675] rounded-xl px-3 py-1.5">Consultation seule : la rotation est préparée et validée par le secrétariat, les responsables ou l'administrateur.</p>
           )}
           {!readOnly && canWrite && (
-            <div className="flex flex-wrap items-center justify-center gap-3 w-full mx-auto md:justify-start">
+            <div className="flex flex-wrap items-center justify-center gap-3 md:justify-end">
               {!(isValidated && legacyValidated) && (
                 <button
                   type="button"
@@ -688,6 +711,8 @@ export const RotationPoste: React.FC = () => {
               )}
             </div>
           )}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -757,46 +782,13 @@ export const RotationPoste: React.FC = () => {
         </div>
       )}
 
-      {/* Onglets */}
-      <div className="flex border-b border-gray-200 gap-2 pb-1">
-        {!readOnly && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('prep')}
-            className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider border-b-2 transition-all cursor-pointer ${
-              tab === 'prep' ? 'border-[#C9962E] text-[#7C6A3E] bg-[#FFF8E1]/60 rounded-t-lg' : 'border-transparent text-gray-500 hover:text-gray-950 bg-transparent'
-            }`}
-          >
-            Préparation des équipes
-          </button>
-        )}
-          <button
-            type="button"
-            onClick={() => setActiveTab('board')}
-            className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider border-b-2 transition-all cursor-pointer ${
-              tab === 'board' ? 'border-[#C9962E] text-[#7C6A3E] bg-[#FFF8E1]/60 rounded-t-lg' : 'border-transparent text-gray-500 hover:text-gray-950 bg-transparent'
-            }`}
-          >
-            Tableau officiel
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('history')}
-            className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider border-b-2 transition-all cursor-pointer ${
-              tab === 'history' ? 'border-[#C9962E] text-[#7C6A3E] bg-[#FFF8E1]/60 rounded-t-lg' : 'border-transparent text-gray-500 hover:text-gray-950 bg-transparent'
-            }`}
-          >
-            Historique 8 semaines
-          </button>
-      </div>
-
       {!ready ? (
-        <div className="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-400 font-bold uppercase text-xs tracking-wider flex flex-col items-center gap-2">
+        <div className="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-500 font-bold uppercase text-xs tracking-wider flex flex-col items-center gap-2">
           <RefreshCw className="w-5 h-5 text-[#C9962E] animate-spin" />
           <span>Chargement de la rotation…</span>
         </div>
       ) : tab === 'history' ? (
-        <Suspense fallback={<div className="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-400 font-bold uppercase text-xs">Chargement…</div>}>
+        <Suspense fallback={<div className="bg-white border border-gray-200 rounded-2xl p-12 text-center text-gray-500 font-bold uppercase text-xs">Chargement…</div>}>
           <RotationHistoryMatrix
             people={people}
             currentMonday={currentMonday}
@@ -912,7 +904,7 @@ export const RotationPoste: React.FC = () => {
 
           <div className="overflow-x-auto bg-white">
             {filteredEmployees.length === 0 ? (
-              <div className="p-12 text-center text-gray-400 font-bold uppercase text-xs">Aucun collaborateur trouvé pour les filtres actifs.</div>
+              <div className="p-12 text-center text-gray-500 font-bold uppercase text-xs">Aucun collaborateur trouvé pour les filtres actifs.</div>
             ) : (
               <table className="w-full text-left border-collapse">
                 <thead>

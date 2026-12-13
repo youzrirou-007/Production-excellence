@@ -66,7 +66,7 @@ export const YieldByBar: React.FC<YieldByBarProps> = ({
   }
 
   if (items.length === 0) {
-    return <span className={`text-slate-300 ${className}`}>{emptyLabel}</span>;
+    return <span className={`text-slate-600 ${className}`}>{emptyLabel}</span>;
   }
 
   return (

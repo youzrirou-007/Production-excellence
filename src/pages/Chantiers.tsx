@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useDeferredValue, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
 import { CountUp } from './Chantiers/CountUp';
 import { Plus, MapPin, Layers, Target, X, Upload, ImageIcon, Unlock, Lock, Trash2, CheckCircle, Search, Edit2, Flame, Clock, TrendingUp, TrendingDown, Calendar, CheckCircle2, AlertTriangle, Maximize2, Printer, ArrowRight, ChevronRight, ChevronLeft, Sparkles, Zap, Download, Copy, ExternalLink, RefreshCw, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import { collection, query, onSnapshot, addDoc, deleteDoc, doc, updateDoc, setDoc, deleteField, where } from 'firebase/firestore';
@@ -151,7 +151,7 @@ const sectorLabel = (s?: string): string => (s === 'Bure Imiter Est' ? 'Imiter E
 
 // Règle de couleur des taux de la plateforme : ≥ 100 % vert, ≥ 80 % ambre, sinon rouge.
 const rateTextClass = (pct: number | null): string =>
-  pct === null ? 'text-slate-400' : pct >= 100 ? 'text-[#3B8F5C]' : pct >= RED_BELOW_PCT ? 'text-[#B7791F]' : 'text-[#C1633F]';
+  pct === null ? 'text-slate-400' : pct >= 100 ? 'text-[#2E7A4C]' : pct >= RED_BELOW_PCT ? 'text-[#B7791F]' : 'text-[#A44F2E]';
 const fmtRate = (pct: number | null): string => (pct === null ? '—' : `${pct} %`);
 // Date 'YYYY-MM-DD' → « 12 sept. 2026 », sans décalage de fuseau
 const fmtDayFr = (d: string): string =>
@@ -188,6 +188,7 @@ export const Chantiers: React.FC = () => {
   const canManage = !!authProfile && ['admin', 'responsible', 'secretary'].includes(authProfile.role);
   // Règle B : clôtures mensuelles à date variable (settings/closures) — un mois = [clôture(M-1) ; clôture(M) − 1 jour]
   const [closuresMap, setClosuresMap] = useState<ClosuresMap>({});
+  const [closuresLoaded, setClosuresLoaded] = useState(false);
 
   // Active Datasets (Données réelles issues de Firestore)
   const activeChantiers = chantiers;
@@ -248,7 +249,11 @@ export const Chantiers: React.FC = () => {
   };
 
   // Time navigation & Month comparison state
-  const [selectedMonth, setSelectedMonth] = useState<string>('all'); // 'all' or 'YYYY-MM'
+  // 'all' (vue globale) ou 'YYYY-MM'. À l'entrée de la page : le mois en cours (et non la vue globale).
+  // Valeur provisoire = mois calendaire ; corrigée selon la Règle B dès que les clôtures sont chargées (voir plus bas).
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => serverTodayStr().substring(0, 7));
+  const initialMonthRef = useRef<string>(selectedMonth);
+  const monthDefaultDoneRef = useRef(false);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'gestion'>('dashboard');
   const [kpi4Alt, setKpi4Alt] = useState<boolean>(false); // false = Explosif au mètre, true = Taux de réussite
   const [curveYear, setCurveYear] = useState<string>(serverTodayStr().substring(0, 4));
@@ -525,6 +530,7 @@ export const Chantiers: React.FC = () => {
     // 5. Clôtures mensuelles (Règle B)
     const unsubClosures = onSnapshot(doc(db, 'settings', 'closures'), (snap) => {
       setClosuresMap(snap.exists() ? ((snap.data() || {}) as ClosuresMap) : {});
+      setClosuresLoaded(true);
     }, (err) => {
       console.warn("Closures query warning:", err);
     });
@@ -785,6 +791,15 @@ export const Chantiers: React.FC = () => {
     }
     return cal;
   };
+
+  // Mois en cours par défaut, selon la Règle B : après la clôture (ex. le 25), les jours suivants appartiennent déjà
+  // au mois suivant. Fait une seule fois, quand les clôtures arrivent, sans écraser un mois choisi entre-temps.
+  useEffect(() => {
+    if (!closuresLoaded || monthDefaultDoneRef.current) return;
+    monthDefaultDoneRef.current = true;
+    const current = monthKeyOfDate(serverTodayStr());
+    setSelectedMonth(prev => (prev === initialMonthRef.current ? current : prev));
+  }, [closuresLoaded]);
 
   // 1. Extract all distinct months (Règle B) available in production and failed blasts records
   const availableMonths = useMemo(() => {
@@ -1149,7 +1164,7 @@ export const Chantiers: React.FC = () => {
   // Couleur de texte d'une moyenne, selon les seuils de SA barre (1.8m et 2.4m ne sont jamais mélangées)
   const yieldColorClass = (avg: number, bar: '1.8m' | '2.4m') => {
     const level = classifyYield(avg, bar);
-    return level === 'performant' ? 'text-[#3B8F5C]' : level === 'faible' ? 'text-[#C1633F]' : 'text-[#D97706]';
+    return level === 'performant' ? 'text-[#2E7A4C]' : level === 'faible' ? 'text-[#A44F2E]' : 'text-[#B45309]';
   };
 
   // Série pour la future courbe annuelle/journalière : un seul passage sur activeProductionDocs,
@@ -1858,7 +1873,7 @@ export const Chantiers: React.FC = () => {
             <div key={`l-${m.label}-${i}`} className="flex items-center gap-1.5 text-[10.5px]">
               <span className="w-2 h-2 rounded-full shrink-0" style={{ background: m.color }} />
               <span className="font-bold text-[#5B4A2A]">{m.label}</span>
-              <span className="text-[#9C8552]">{fmtDayFr(m.d)}</span>
+              <span className="text-[#7A6A48]">{fmtDayFr(m.d)}</span>
             </div>
           ))}
         </div>
@@ -2013,7 +2028,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                     <MapPin className="w-6 h-6 text-amber-600 shrink-0" /> {chantierLabel(focusedChantier)}
                   </h3>
                   <p className="text-xs text-[#5B4A2A] font-medium">
-                    Secteur : <span className="text-[#C9962E] font-bold">{sectorLabel(focusedChantier.sector)}</span> • Section : <span className="text-[#2E6FA8] font-bold">{sectionLabelTxt(chantierSection(focusedChantier))}</span> • Types : <span className="text-[#2E6FA8] font-bold">{chantierAdvanceTypes(focusedChantier).length ? chantierAdvanceTypes(focusedChantier).join(', ') : 'Travaux annexes seulement'}</span>
+                    Secteur : <span className="text-[#8C6A1F] font-bold">{sectorLabel(focusedChantier.sector)}</span> • Section : <span className="text-[#2E6FA8] font-bold">{sectionLabelTxt(chantierSection(focusedChantier))}</span> • Types : <span className="text-[#2E6FA8] font-bold">{chantierAdvanceTypes(focusedChantier).length ? chantierAdvanceTypes(focusedChantier).join(', ') : 'Travaux annexes seulement'}</span>
                   </p>
                 </div>
 
@@ -2049,7 +2064,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               {/* Main Progress Metric Card */}
               <div className="chantiers-flat-card p-5 space-y-1">
                 <div className="flex items-center justify-between relative">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552]">Avancement cumulé (tout l'historique)</span>
+                  <span className="text-[11px] font-black uppercase tracking-wider text-[#7A6A48]">Avancement cumulé (tout l'historique)</span>
                   <span className={`text-xs font-black px-2 py-0.5 rounded-md border bg-white border-[#ECE4D3] ${rateTextClass(focusedPlanned > 0 ? progress : null)}`}>
                     {focusedPlanned > 0 ? `${progress} % de l'objectif` : 'Objectif non renseigné'}
                   </span>
@@ -2065,17 +2080,17 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                       transform="rotate(-90 45 45)"
                     />
                     <text x="45" y="41" textAnchor="middle" style={{ fontSize: 17, fontWeight: 700, fill: '#1B2A44' }}>{progress} %</text>
-                    <text x="45" y="55" textAnchor="middle" style={{ fontSize: 8, fill: '#9C8552' }}>objectif</text>
+                    <text x="45" y="55" textAnchor="middle" style={{ fontSize: 8, fill: '#7A6A48' }}>objectif</text>
                   </svg>
                   <div>
                     <div className="text-2xl font-black text-[#1B2A44] font-mono">
                       {fmtNum(liveTotalMeterage, 1)} m
-                      <span className="text-sm font-bold text-[#B3A480] ml-1.5">/ {fmtNum(focusedChantier.plannedTotalMeterage)} m</span>
+                      <span className="text-sm font-bold text-[#7A6A48] ml-1.5">/ {fmtNum(focusedChantier.plannedTotalMeterage)} m</span>
                     </div>
                     <div className="text-xs font-bold text-[#5B4A2A] mt-1">
                       {liveTotalMeterage > focusedPlanned && focusedPlanned > 0
-                        ? <>Dépassement <span className="font-black text-[#3B8F5C] font-mono">+{toFixedFr(liveTotalMeterage - focusedPlanned, 1)} m</span></>
-                        : <>Reste <span className="font-black text-[#C9962E] font-mono">{toFixedFr(remainingMeterage, 1)} m</span></>}
+                        ? <>Dépassement <span className="font-black text-[#2E7A4C] font-mono">+{toFixedFr(liveTotalMeterage - focusedPlanned, 1)} m</span></>
+                        : <>Reste <span className="font-black text-[#8C6A1F] font-mono">{toFixedFr(remainingMeterage, 1)} m</span></>}
                     </div>
                   </div>
                 </div>
@@ -2089,8 +2104,8 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 return (
                   <div className="chantiers-flat-card p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552]">La galerie, jour par jour</span>
-                      <span className="text-[10px] font-bold text-[#B3A480]">{ins.ribbon.days.length} jours de tir • {ins.ribbon.stops.length} arrêt{ins.ribbon.stops.length > 1 ? 's' : ''} ≥ {alertSettings.inactiveDays} j</span>
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#7A6A48]">La galerie, jour par jour</span>
+                      <span className="text-[10px] font-bold text-[#7A6A48]">{ins.ribbon.days.length} jours de tir • {ins.ribbon.stops.length} arrêt{ins.ribbon.stops.length > 1 ? 's' : ''} ≥ {alertSettings.inactiveDays} j</span>
                     </div>
                     <GalleryRibbon
                       data={ins.ribbon}
@@ -2099,7 +2114,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                     />
                     <div className="pt-3 border-t border-dashed border-[#ECE0C4] space-y-2">
                       <div>
-                        <p className={`text-xs font-black ${ft.tone === 'bad' ? 'text-[#C1633F]' : ft.tone === 'ok' ? 'text-[#3B8F5C]' : 'text-[#1B2A44]'}`}>{ft.main}</p>
+                        <p className={`text-xs font-black ${ft.tone === 'bad' ? 'text-[#A44F2E]' : ft.tone === 'ok' ? 'text-[#2E7A4C]' : 'text-[#1B2A44]'}`}>{ft.main}</p>
                         {ft.detail && <p className="text-[10.5px] text-[#7C6A3E] mt-0.5 leading-snug">{ft.detail}</p>}
                       </div>
                       {renderTimeline(focusedChantier)}
@@ -2233,27 +2248,27 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 return (
                   <div className="chantiers-flat-card p-5 space-y-4">
                     <div>
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552] block mb-2">Métrage par poste • {selectedMonth === 'all' ? 'tout l\'historique' : formatMonthLabel(selectedMonth)}</span>
-                      {shifts.length === 0 ? <p className="text-[11px] text-[#B3A480] italic">Aucun tir sur la période</p> : shifts.map(r => (
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#7A6A48] block mb-2">Métrage par poste • {selectedMonth === 'all' ? 'tout l\'historique' : formatMonthLabel(selectedMonth)}</span>
+                      {shifts.length === 0 ? <p className="text-[11px] text-[#7A6A48] italic">Aucun tir sur la période</p> : shifts.map(r => (
                         <div key={r.key} className="flex items-center gap-2 text-[11px] mb-1">
                           <span className="w-14 font-bold text-[#5B4A2A]">{r.label}</span>
                           <div className="flex-1 h-2 bg-[#F1EEE6] rounded-full overflow-hidden"><div className="h-full rounded-full bg-gradient-to-r from-[#b8860b] to-[#e0b83a]" style={{ width: `${(r.meters / maxShift) * 100}%` }} /></div>
-                          <span className="w-28 text-right font-mono text-[#1B2A44]">{fmtNum(r.meters, 1)} m <span className="text-[#9C8552]">({r.rounds} v.)</span></span>
+                          <span className="w-28 text-right font-mono text-[#1B2A44]">{fmtNum(r.meters, 1)} m <span className="text-[#7A6A48]">({r.rounds} v.)</span></span>
                         </div>
                       ))}
                     </div>
                     <div>
-                      <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552] block mb-1">Mineurs</span>
-                      <p className="text-[10px] text-[#B3A480] mb-1.5">Métrage des lignes tirées où le mineur est inscrit au registre (même lecture que le dossier RH).</p>
-                      {miners.length === 0 ? <p className="text-[11px] text-[#B3A480] italic">Aucun tir sur la période</p> : (
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#7A6A48] block mb-1">Mineurs</span>
+                      <p className="text-[10px] text-[#7A6A48] mb-1.5">Métrage des lignes tirées où le mineur est inscrit au registre (même lecture que le dossier RH).</p>
+                      {miners.length === 0 ? <p className="text-[11px] text-[#7A6A48] italic">Aucun tir sur la période</p> : (
                         <div className="divide-y divide-[#F1EAD6]">
                           {miners.slice(0, 8).map((r, i) => (
                             <div key={r.key} className="flex items-center justify-between text-[11px] py-1">
-                              <span className={`font-bold ${r.key === '__none__' ? 'text-[#B3A480] italic' : 'text-[#3A3226]'}`}>{r.key === '__none__' ? '' : `${i + 1}. `}{minerLabel(r)}{r.key !== '__none__' && personnelNames.has(r.key) && <span className="font-normal text-[#9C8552]"> • {r.key}</span>}</span>
-                              <span className="font-mono text-[#1B2A44]">{fmtNum(r.meters, 1)} m <span className="text-[#9C8552]">• {r.rounds} v.</span></span>
+                              <span className={`font-bold ${r.key === '__none__' ? 'text-[#7A6A48] italic' : 'text-[#3A3226]'}`}>{r.key === '__none__' ? '' : `${i + 1}. `}{minerLabel(r)}{r.key !== '__none__' && personnelNames.has(r.key) && <span className="font-normal text-[#7A6A48]"> • {r.key}</span>}</span>
+                              <span className="font-mono text-[#1B2A44]">{fmtNum(r.meters, 1)} m <span className="text-[#7A6A48]">• {r.rounds} v.</span></span>
                             </div>
                           ))}
-                          {miners.length > 8 && <p className="text-[10px] text-[#9C8552] pt-1">… et {miners.length - 8} autre{miners.length - 8 > 1 ? 's' : ''} (voir la fiche PDF)</p>}
+                          {miners.length > 8 && <p className="text-[10px] text-[#7A6A48] pt-1">… et {miners.length - 8} autre{miners.length - 8 > 1 ? 's' : ''} (voir la fiche PDF)</p>}
                         </div>
                       )}
                     </div>
@@ -2268,7 +2283,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 const maxM = Math.max(...months.map(m => m.meters), 1);
                 return (
                   <div className="chantiers-flat-card p-5">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552] block mb-2">6 derniers mois clôturés</span>
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[#7A6A48] block mb-2">6 derniers mois clôturés</span>
                     <div className="space-y-1">
                       {months.map(m => {
                         const a18 = avgPerRound(m.meters18, m.rounds18);
@@ -2279,7 +2294,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                             <div className="h-2 bg-[#F1EEE6] rounded-full overflow-hidden"><div className="h-full rounded-full bg-[#C9962E]" style={{ width: `${(m.meters / maxM) * 100}%` }} /></div>
                             <span className="font-mono text-[#1B2A44] whitespace-nowrap">
                               {fmtNum(m.meters, 1)} m
-                              <span className="text-[#9C8552]">
+                              <span className="text-[#7A6A48]">
                                 {a18 !== null ? ` • 1,8 : ${toFixedFr(a18, 2)}` : ''}{a24 !== null ? ` • 2,4 : ${toFixedFr(a24, 2)}` : ''}
                                 {m.meters > 0 ? ` • ${toFixedFr(m.anfo / m.meters, 1)} kg/m` : ''}
                               </span>
@@ -2288,7 +2303,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                         );
                       })}
                     </div>
-                    <p className="text-[10px] text-[#B3A480] mt-1.5">Métrage • rendement par barre (m/volée) • ANFO au mètre. Cliquer un mois pour l'ouvrir.</p>
+                    <p className="text-[10px] text-[#7A6A48] mt-1.5">Métrage • rendement par barre (m/volée) • ANFO au mètre. Cliquer un mois pour l'ouvrir.</p>
                   </div>
                 );
               })()}
@@ -2305,7 +2320,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 const d24 = prev ? cmp(me.avg24, prev.avg24) : null;
                 return (
                   <div className="chantiers-flat-card p-5 space-y-2">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-[#9C8552] block">Cycles du chantier « {focusedChantier.name} »</span>
+                    <span className="text-[11px] font-black uppercase tracking-wider text-[#7A6A48] block">Cycles du chantier « {focusedChantier.name} »</span>
                     {cycles.map((cy, i) => (
                       <button key={cy.c.id} type="button" onClick={() => setFocusedChantier(cy.c)} className={`w-full text-left rounded-xl border px-3 py-2 text-[11px] cursor-pointer ${cy.c.id === focusedChantier.id ? 'border-[#E2C675] bg-[#FFF8E1]' : 'border-[#ECE4D3] bg-white hover:bg-[#FCF3E3]'}`}>
                         <div className="flex items-center justify-between gap-2">
@@ -2321,9 +2336,9 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                     {prev && (d18 !== null || d24 !== null) && (
                       <p className="text-[10.5px] font-bold text-[#5B4A2A]">
                         Par rapport au cycle précédent :
-                        {d18 !== null && <span className={d18 >= 0 ? ' text-[#3B8F5C]' : ' text-[#C1633F]'}> barre 1,8 m {d18 >= 0 ? '+' : ''}{toFixedFr(d18, 2)} m/volée</span>}
+                        {d18 !== null && <span className={d18 >= 0 ? ' text-[#2E7A4C]' : ' text-[#A44F2E]'}> barre 1,8 m {d18 >= 0 ? '+' : ''}{toFixedFr(d18, 2)} m/volée</span>}
                         {d18 !== null && d24 !== null && ' •'}
-                        {d24 !== null && <span className={d24 >= 0 ? ' text-[#3B8F5C]' : ' text-[#C1633F]'}> barre 2,4 m {d24 >= 0 ? '+' : ''}{toFixedFr(d24, 2)} m/volée</span>}
+                        {d24 !== null && <span className={d24 >= 0 ? ' text-[#2E7A4C]' : ' text-[#A44F2E]'}> barre 2,4 m {d24 >= 0 ? '+' : ''}{toFixedFr(d24, 2)} m/volée</span>}
                       </p>
                     )}
                   </div>
@@ -2333,7 +2348,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               {/* Optional Croquis Technique */}
               {focusedChantier.croquisUrl && (
                 <div className="chantiers-flat-card p-4 space-y-2">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-[#9C8552] block relative">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#7A6A48] block relative">
                     Croquis technique
                   </span>
                   <div className="rounded-xl overflow-hidden border border-dashed border-[#E4D5A8] max-h-48 flex items-center justify-center bg-[#FCF9F1] relative">
@@ -2433,13 +2448,69 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
     .sort((a, b) => a.deltaPercent - b.deltaPercent);
   const worstGapChantier = chantierGapList.length > 0 ? chantierGapList[0] : null;
 
+  // Navigation de période : ◀ mois ▶ + bascule mois en cours / vue globale (flèches seules, le mois est affiché entre elles)
+  // onBanner : sur la photo, l'état désactivé est déjà rendu par le style « verre sombre » de la bannière (pas d'opacité en plus)
+  const renderMonthNav = (onBanner = false) => {
+    const idx = availableMonths.indexOf(selectedMonth);
+    const arrowCls = `w-9 h-9 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 ${onBanner ? '' : 'disabled:opacity-30 '}disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center justify-center shadow-2xs`;
+    return (
+      <div className={`flex flex-wrap items-center gap-2 ${onBanner ? 'justify-center md:justify-end' : ''}`}>
+        {selectedMonth !== 'all' && (
+          <button
+            type="button"
+            onClick={() => { if (idx >= 0 && idx < availableMonths.length - 1) setSelectedMonth(availableMonths[idx + 1]); }}
+            disabled={idx >= availableMonths.length - 1}
+            className={arrowCls}
+            title="Mois précédent"
+            aria-label="Mois précédent"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
+        <div className="pb-keep flex items-center bg-white border border-[#E4D5A8] rounded-xl px-3 py-1.5 shadow-2xs">
+          <select
+            value={selectedMonth}
+            onChange={e => setSelectedMonth(e.target.value)}
+            aria-label="Période analysée"
+            className="text-xs font-black text-[#1B2A44] bg-transparent outline-none cursor-pointer pr-1"
+          >
+            <option value="all">VUE GLOBALE</option>
+            {availableMonths.map(mKey => (
+              <option key={mKey} value={mKey}>{formatMonthLabel(mKey)}</option>
+            ))}
+          </select>
+        </div>
+        {selectedMonth !== 'all' && (
+          <button
+            type="button"
+            onClick={() => { if (idx > 0) setSelectedMonth(availableMonths[idx - 1]); }}
+            disabled={idx <= 0}
+            className={arrowCls}
+            title="Mois suivant"
+            aria-label="Mois suivant"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        )}
+        {/* Bascule : mois en cours (horloge serveur) ↔ vue globale */}
+        <button
+          type="button"
+          onClick={() => setSelectedMonth(selectedMonth === 'all' ? monthKeyOfDate(serverTodayStr()) : 'all')}
+          className="px-3.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border bg-white hover:bg-[#FCF3E3] text-slate-700 border-slate-200"
+        >
+          {selectedMonth === 'all' ? 'Mois en cours' : 'Vue globale'}
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="bg-white border border-gray-200 rounded-2xl p-6 md:p-8 shadow-sm space-y-8 relative">
 
       {/* Unified Executive Header Banner (Slim & Prestige Design) */}
       <div 
         id="chantiers-header-banner" 
-        className="photo-banner p-5 md:pt-11 md:pb-6 md:pl-14 md:pr-10 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-5 md:items-start"
+        className="photo-banner p-5 md:pt-11 md:pb-7 md:pl-14 md:pr-10 rounded-3xl shadow-xl border border-amber-500/30 relative overflow-hidden flex flex-col justify-between gap-5"
       >
         {/* Photo de la bannière (carrefour de galeries, plaques Safety first / Chantiers Hydromines) + voile sombre */}
         <PhotoBannerBg name="chantiers" pos="70% 40%" />
@@ -2465,43 +2536,52 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 
           </div>
         </div>
-      </div>
 
-      {/* Navigation Principale Centrée (Option A - Grille 3 zones équilibrées) */}
-      <div className="mb-5 flex flex-col md:flex-row items-center justify-between gap-4">
-        {/* Zone Gauche : Rappel contextuel discret pour équilibrer la grille */}
-        <div className="hidden md:flex flex-1" />
-
-        {/* Zone Centrale : Segmented Control Haute Finition parfaitement centré */}
-        <div className="flex items-center justify-center">
-          <div className="inline-flex items-center bg-[#FAF7F0] p-1.5 rounded-2xl border border-[#E4D5A8] shadow-sm">
-            <button
-              onClick={() => setActiveTab('dashboard')}
-              className={`px-5 py-2 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
-                activeTab === 'dashboard'
-                  ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-md border border-[#b8860b]/30'
-                  : 'text-[#5B4A2A] hover:text-[#1B2A44] hover:bg-white/80'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Tableau de Bord</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('gestion')}
-              className={`px-5 py-2 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
-                activeTab === 'gestion'
-                  ? 'bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-md border border-[#b8860b]/30'
-                  : 'text-[#5B4A2A] hover:text-[#1B2A44] hover:bg-white/80'
-              }`}
-            >
-              <Edit2 className="w-3.5 h-3.5" />
-              <span>Gestion des Chantiers</span>
-            </button>
+        {/* Bannière de pilotage : onglets en bas à gauche ; à droite (Tableau de Bord), présentation, rapport et période */}
+        <div className="relative z-10 w-full flex flex-col md:flex-row md:items-end justify-between gap-4 mt-auto">
+          <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-full max-w-sm mx-auto border border-slate-200 shadow-xs md:mx-0 md:w-[400px]">
+            {([['dashboard', 'Tableau de Bord', Sparkles], ['gestion', 'Gestion des Chantiers', Edit2]] as const).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex-1 px-3 py-2 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                  activeTab === id
+                    ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
           </div>
-        </div>
 
-        {/* Zone Droite : Équilibrage visuel de la grille */}
-        <div className="hidden md:flex items-center justify-end flex-1" />
+          {activeTab === 'dashboard' && (
+            <div className="flex flex-col items-center md:items-end gap-2.5">
+              <div className="flex flex-wrap items-center justify-center gap-2 md:justify-end">
+                <PresentationButton onClick={() => { setPresSector(null); presentation.enter(); }} />
+                {/* Rapport imprimable de la période affichée */}
+                <button
+                  type="button"
+                  onClick={() => setShowPrintModal(true)}
+                  className="px-3.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border border-[#b8860b]/30 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white shadow-sm inline-flex items-center gap-1.5"
+                  title="Aperçu, impression et téléchargement du rapport de la période"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Rapport
+                </button>
+              </div>
+              {selectedMonth !== 'all' && (() => {
+                const per = getMonthPeriod(selectedMonth, closuresMap);
+                return (
+                  <p className="text-[10px] font-bold text-slate-400 text-center md:text-right">
+                    Période de clôture : du {fmtDayFr(per.start)} au {fmtDayFr(per.end)}{!per.endIsClosure ? ' (mois en cours, non clôturé)' : ''}
+                  </p>
+                );
+              })()}
+              {renderMonthNav(true)}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* À surveiller : une ligne repliée (compteurs par motif), la liste s'ouvre au clic */}
@@ -2509,8 +2589,8 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
         const n = (k: ChantierAlert['kind']) => watchList.filter(w => w.a.kind === k).length;
         const counts = [
           { k: 'inactive' as const, label: 'sans volée récente', icon: <Clock className="w-3.5 h-3.5 text-[#B7791F]" /> },
-          { k: 'failed' as const, label: 'volées ratées répétées', icon: <AlertTriangle className="w-3.5 h-3.5 text-[#C1633F]" /> },
-          { k: 'decline' as const, label: 'rendement en baisse', icon: <TrendingDown className="w-3.5 h-3.5 text-[#C1633F]" /> }
+          { k: 'failed' as const, label: 'volées ratées répétées', icon: <AlertTriangle className="w-3.5 h-3.5 text-[#A44F2E]" /> },
+          { k: 'decline' as const, label: 'rendement en baisse', icon: <TrendingDown className="w-3.5 h-3.5 text-[#A44F2E]" /> }
         ].map(x => ({ ...x, count: n(x.k) })).filter(x => x.count > 0);
         return (
           <div className="rounded-2xl border border-[#F0D9CC] bg-[#FFFAF6] px-4 py-2.5">
@@ -2525,7 +2605,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             </button>
             {watchOpen && (
               <div className="mt-2.5 pt-2.5 border-t border-[#F0D9CC]">
-                <p className="text-[10px] font-bold text-[#B3A480] mb-2">
+                <p className="text-[10px] font-bold text-[#7A6A48] mb-2">
                   Au dernier registre scellé ({fmtDayFr(refDate)}) • seuils réglables dans Administration › Paramètres opérationnels
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -2537,7 +2617,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-[#F0D9CC] hover:border-[#C1633F] text-[11px] text-[#3A3226] cursor-pointer transition-colors text-left"
                       title="Ouvrir la fiche du chantier"
                     >
-                      {a.kind === 'inactive' ? <Clock className="w-3.5 h-3.5 text-[#B7791F] shrink-0" /> : a.kind === 'failed' ? <AlertTriangle className="w-3.5 h-3.5 text-[#C1633F] shrink-0" /> : <TrendingDown className="w-3.5 h-3.5 text-[#C1633F] shrink-0" />}
+                      {a.kind === 'inactive' ? <Clock className="w-3.5 h-3.5 text-[#B7791F] shrink-0" /> : a.kind === 'failed' ? <AlertTriangle className="w-3.5 h-3.5 text-[#A44F2E] shrink-0" /> : <TrendingDown className="w-3.5 h-3.5 text-[#A44F2E] shrink-0" />}
                       <strong>{chantierLabel(c)}</strong>
                       <span className="text-[#7C6A3E]">{alertText(a)}</span>
                     </button>
@@ -2558,8 +2638,9 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               onExit={presentation.exit}
             />
           )}
-          {/* Filtre Maître Temporel — Pilier Central de Synchronisation de la Page */}
-          <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-[#fdfcfa] border border-[#E4D5A8] shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative overflow-hidden">
+          {/* Période analysée : en mode normal, ces commandes sont sur la bannière ; en mode présentation (plein écran,
+              bannière cachée), cette carte reste affichée pour changer de mois pendant la présentation */}
+          {presentation.on && <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-[#fdfcfa] border border-[#E4D5A8] shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative overflow-hidden">
             <div className="flex items-center gap-3.5 relative">
               <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-slate-950 shadow-xs shrink-0">
                 <Calendar className="w-5 h-5" />
@@ -2585,7 +2666,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 {selectedMonth !== 'all' && (() => {
                   const per = getMonthPeriod(selectedMonth, closuresMap);
                   return (
-                    <p className="text-[10px] font-bold text-[#9C8552] mt-0.5">
+                    <p className="text-[10px] font-bold text-[#7A6A48] mt-0.5">
                       Période de clôture : du {fmtDayFr(per.start)} au {fmtDayFr(per.end)}{!per.endIsClosure ? ' (mois en cours, non clôturé)' : ''}
                     </p>
                   );
@@ -2593,73 +2674,8 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               </div>
             </div>
 
-            {/* Controls: Prev/Next Buttons + Month Dropdown + Global Toggle */}
-            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto relative">
-              {/* Quick Jump: Prev Month */}
-              {selectedMonth !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const idx = availableMonths.indexOf(selectedMonth);
-                    if (idx >= 0 && idx < availableMonths.length - 1) {
-                      setSelectedMonth(availableMonths[idx + 1]);
-                    }
-                  }}
-                  disabled={availableMonths.indexOf(selectedMonth) >= availableMonths.length - 1}
-                  className="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-[#E4D5A8] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center gap-1 shadow-2xs text-xs font-bold"
-                  title="Mois précédent"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span className="hidden sm:inline">Mois Préc.</span>
-                </button>
-              )}
-
-              {/* Month Dropdown */}
-              <div className="flex items-center bg-white border border-[#E4D5A8] rounded-xl px-3 py-1.5 shadow-2xs">
-                <select
-                  value={selectedMonth}
-                  onChange={e => setSelectedMonth(e.target.value)}
-                  className="text-xs font-black text-[#1B2A44] bg-transparent outline-none cursor-pointer pr-1"
-                >
-                  <option value="all">VUE GLOBALE</option>
-                  {availableMonths.map(mKey => (
-                    <option key={mKey} value={mKey}>
-                      {formatMonthLabel(mKey)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Quick Jump: Next Month */}
-              {selectedMonth !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const idx = availableMonths.indexOf(selectedMonth);
-                    if (idx > 0) {
-                      setSelectedMonth(availableMonths[idx - 1]);
-                    }
-                  }}
-                  disabled={availableMonths.indexOf(selectedMonth) <= 0}
-                  className="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-[#E4D5A8] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center gap-1 shadow-2xs text-xs font-bold"
-                  title="Mois suivant"
-                >
-                  <span className="hidden sm:inline">Mois Suiv.</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              )}
-
-              {/* Bascule : mois en cours (horloge serveur) ↔ vue globale */}
-              <button
-                type="button"
-                onClick={() => setSelectedMonth(selectedMonth === 'all' ? monthKeyOfDate(serverTodayStr()) : 'all')}
-                className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border bg-white hover:bg-[#FCF3E3] text-[#5B4A2A] border-[#E4D5A8]"
-              >
-                {selectedMonth === 'all' ? 'Mois en cours' : 'Vue globale'}
-              </button>
-
-              {!presentation.on && <PresentationButton onClick={() => { setPresSector(null); presentation.enter(); }} />}
-
+            <div className="flex flex-wrap items-center gap-2">
+              {renderMonthNav()}
               {/* Rapport imprimable de la période affichée */}
               <button
                 type="button"
@@ -2670,7 +2686,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 <Printer className="w-3.5 h-3.5" /> Rapport
               </button>
             </div>
-          </div>
+          </div>}
 
           {/* Total métrage de la période et son détail par type (même total que l'Espace DT) */}
           <ActivityTotalPlate totals={periodTotals} periodLabel={selectedMonth === 'all' ? 'tout l\'historique' : formatMonthLabel(selectedMonth)} />
@@ -2712,13 +2728,13 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                             <span className="w-1 h-4 rounded-full shrink-0" style={{ background: ACTIVITY_COLOR[r.kind] }} />
                             <span className="flex-1 min-w-0 text-[10.5px] font-bold text-[#5B4A24] leading-tight">
                               {ACTIVITY_LABEL[r.kind]}
-                              <span className="block text-[9.5px] font-semibold text-[#9C8552]">{r.rounds} vol.{r.bar ? ` · barre ${barLabelOf(r.bar)}` : ''}</span>
+                              <span className="block text-[9.5px] font-semibold text-[#7A6A48]">{r.rounds} vol.{r.bar ? ` · barre ${barLabelOf(r.bar)}` : ''}</span>
                             </span>
-                            <span className={`text-sm font-black font-mono ${lvl === 'performant' ? 'text-[#3B8F5C]' : lvl === 'faible' ? 'text-[#C1633F]' : lvl === 'acceptable' ? 'text-[#D97706]' : 'text-slate-700'}`}>{toFixedFr(r.avg as number, 2)}</span>
+                            <span className={`text-sm font-black font-mono ${lvl === 'performant' ? 'text-[#2E7A4C]' : lvl === 'faible' ? 'text-[#A44F2E]' : lvl === 'acceptable' ? 'text-[#B45309]' : 'text-slate-700'}`}>{toFixedFr(r.avg as number, 2)}</span>
                           </div>
                         );
                       })}
-                      <p className="pt-1 text-[9.5px] font-semibold text-[#9C8552]">m/volée = mètres ÷ volées réalisées</p>
+                      <p className="pt-1 text-[9.5px] font-semibold text-[#7A6A48]">m/volée = mètres ÷ volées réalisées</p>
                     </div>
                   )}
                 </KpiCard>
@@ -2750,7 +2766,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               <button
                 type="button"
                 onClick={() => setKpi4Alt(!kpi4Alt)}
-                className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#9C8552] hover:text-[#7C6A3E] cursor-pointer"
+                className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#7A6A48] hover:text-[#7C6A3E] cursor-pointer"
                 title="Changer d'indicateur"
               >
                 <RefreshCw className="w-3 h-3" /> Changer d'indicateur
@@ -2768,7 +2784,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   Courbe d'avancement {selectedMonth === 'all' ? `— année ${curveYear}` : `— ${formatMonthLabel(selectedMonth)}`}
                   {activity !== 'all' && <span className="text-[#9C7A2B]"> · {ACTIVITY_LABEL[activity]}</span>}
                 </h3>
-                <div className="flex flex-wrap items-center gap-3 mt-1 text-[10px] font-bold text-[#9C8552]">
+                <div className="flex flex-wrap items-center gap-3 mt-1 text-[10px] font-bold text-[#7A6A48]">
                   <span className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#C9962E]" />
                     {selectedMonth === 'all' ? 'Métrage mensuel réalisé (m)' : 'Métrage journalier réalisé (m)'}
@@ -2801,7 +2817,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               )}
             </div>
             {activity !== 'all' && (metersByFilter[activity] || 0) === 0 && (
-              <p className="mb-3 text-[11px] font-bold text-[#9C8552]">
+              <p className="mb-3 text-[11px] font-bold text-[#7A6A48]">
                 {activity === 'Sondage T28' ? 'Aucun sondage' : `Aucun mètre de ${ACTIVITY_LABEL[activity].toLowerCase()}`} sur la période.
               </p>
             )}
@@ -2819,7 +2835,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   }}
                 />
                 {selectedMonth === 'all' && curveYear === serverTodayStr().substring(0, 4) && (
-                  <p className="text-[10px] font-bold text-[#9C8552] mt-1 px-1">* Mois en cours, pas encore clôturé : son métrage n'est que partiel.</p>
+                  <p className="text-[10px] font-bold text-[#7A6A48] mt-1 px-1">* Mois en cours, pas encore clôturé : son métrage n'est que partiel.</p>
                 )}
               </div>
               {selectedMonth === 'all' && (
@@ -2872,7 +2888,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
   <div className="chantiers-flat-card p-5">
     <div className="flex items-center justify-between mb-3">
       <h3 className="text-xs font-black text-[#5B4A2A] uppercase tracking-widest relative">État des chantiers</h3>
-      <span className="text-[10px] font-bold text-[#8C7A5B] bg-[#F4EFE6] px-2 py-0.5 rounded-full">Dernière volée</span>
+      <span className="text-[10px] font-bold text-[#6F5F42] bg-[#F4EFE6] px-2 py-0.5 rounded-full">Dernière volée</span>
     </div>
     {(() => {
       const total = performantChantiers.length + acceptableChantiers.length + faibleChantiers.length;
@@ -2891,10 +2907,10 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               }`}
             >
               <span className="flex items-center gap-2 text-xs font-bold text-[#3A3226]">
-                <TrendingUp className="w-4 h-4 text-[#3B8F5C]" />
-                Performants <span className="text-[10px] font-medium text-[#8C7A5B] hidden sm:inline">(&ge;{fmtNum(YIELD_THRESHOLDS['1.8m'].performant, 2)} m / &ge;{fmtNum(YIELD_THRESHOLDS['2.4m'].performant, 2)} m)</span>
+                <TrendingUp className="w-4 h-4 text-[#2E7A4C]" />
+                Performants <span className="text-[10px] font-medium text-[#6F5F42] hidden sm:inline">(&ge;{fmtNum(YIELD_THRESHOLDS['1.8m'].performant, 2)} m / &ge;{fmtNum(YIELD_THRESHOLDS['2.4m'].performant, 2)} m)</span>
               </span>
-              <span className="text-sm font-black text-[#3B8F5C] font-mono">{performantChantiers.length}</span>
+              <span className="text-sm font-black text-[#2E7A4C] font-mono">{performantChantiers.length}</span>
             </button>
             <div className="h-1.5 bg-[#F1EEE6] rounded-full overflow-hidden mx-2">
               <div className="h-full rounded-full transition-all duration-300" style={{ width: `${perfPct}%`, background: 'linear-gradient(90deg,#3B8F5C,#6DBB8A)' }} />
@@ -2912,9 +2928,9 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             >
               <span className="flex items-center gap-2 text-xs font-bold text-[#3A3226]">
                 <span className="w-2 h-2 rounded-full bg-[#D97706] ml-1 mr-1" />
-                Acceptables <span className="text-[10px] font-medium text-[#8C7A5B] hidden sm:inline">(&gt;{fmtNum(YIELD_THRESHOLDS['1.8m'].faible, 2)} m et &lt;{fmtNum(YIELD_THRESHOLDS['1.8m'].performant, 2)} m / &gt;{fmtNum(YIELD_THRESHOLDS['2.4m'].faible, 2)} m et &lt;{fmtNum(YIELD_THRESHOLDS['2.4m'].performant, 2)} m)</span>
+                Acceptables <span className="text-[10px] font-medium text-[#6F5F42] hidden sm:inline">(&gt;{fmtNum(YIELD_THRESHOLDS['1.8m'].faible, 2)} m et &lt;{fmtNum(YIELD_THRESHOLDS['1.8m'].performant, 2)} m / &gt;{fmtNum(YIELD_THRESHOLDS['2.4m'].faible, 2)} m et &lt;{fmtNum(YIELD_THRESHOLDS['2.4m'].performant, 2)} m)</span>
               </span>
-              <span className="text-sm font-black text-[#D97706] font-mono">{acceptableChantiers.length}</span>
+              <span className="text-sm font-black text-[#B45309] font-mono">{acceptableChantiers.length}</span>
             </button>
             <div className="h-1.5 bg-[#F1EEE6] rounded-full overflow-hidden mx-2">
               <div className="h-full rounded-full transition-all duration-300" style={{ width: `${acceptPct}%`, background: 'linear-gradient(90deg,#D97706,#F59E0B)' }} />
@@ -2931,10 +2947,10 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               }`}
             >
               <span className="flex items-center gap-2 text-xs font-bold text-[#3A3226]">
-                <TrendingDown className="w-4 h-4 text-[#C1633F]" />
-                Avancement faible <span className="text-[10px] font-medium text-[#8C7A5B] hidden sm:inline">(&le;{fmtNum(YIELD_THRESHOLDS['1.8m'].faible, 2)} m / &le;{fmtNum(YIELD_THRESHOLDS['2.4m'].faible, 2)} m)</span>
+                <TrendingDown className="w-4 h-4 text-[#A44F2E]" />
+                Avancement faible <span className="text-[10px] font-medium text-[#6F5F42] hidden sm:inline">(&le;{fmtNum(YIELD_THRESHOLDS['1.8m'].faible, 2)} m / &le;{fmtNum(YIELD_THRESHOLDS['2.4m'].faible, 2)} m)</span>
               </span>
-              <span className="text-sm font-black text-[#C1633F] font-mono">{faibleChantiers.length}</span>
+              <span className="text-sm font-black text-[#A44F2E] font-mono">{faibleChantiers.length}</span>
             </button>
             <div className="h-1.5 bg-[#F1EEE6] rounded-full overflow-hidden mx-2">
               <div className="h-full rounded-full transition-all duration-300" style={{ width: `${faiblePct}%`, background: 'linear-gradient(90deg,#C1633F,#DE9B7C)' }} />
@@ -2946,7 +2962,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 
     {etatChantiersOpen && (
       <div className="mt-3 pt-3 border-t border-dashed border-[#ECE0C4] space-y-1.5 max-h-[220px] overflow-y-auto relative pr-1">
-        <div className="text-[10px] font-black uppercase tracking-wider text-[#8C7A5B] px-1 mb-1 flex items-center justify-between">
+        <div className="text-[10px] font-black uppercase tracking-wider text-[#6F5F42] px-1 mb-1 flex items-center justify-between">
           <span>
             {etatChantiersOpen === 'performant' ? 'Chantiers performants' : etatChantiersOpen === 'acceptable' ? 'Chantiers acceptables' : 'Chantiers à avancement faible'}
           </span>
@@ -2964,7 +2980,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
           <div key={x.chantier.id} className="flex items-center justify-between text-[11px] px-2 py-1.5 rounded-lg bg-[#FAF8F5] border border-[#EFE8DC]/80 hover:bg-[#F4EFE6] transition-colors">
             <div className="flex items-center gap-1.5">
               <span className="font-bold text-[#1B2A44]">{chantierLabel(x.chantier)}</span>
-              <span className="text-[10px] font-semibold text-[#8C7A5B] bg-[#ECE4D3] px-1.5 py-0.5 rounded">
+              <span className="text-[10px] font-semibold text-[#6F5F42] bg-[#ECE4D3] px-1.5 py-0.5 rounded">
                 barre {x.last.barType ? barLabelOf(x.last.barType) : '—'} • {fmtDayFr(x.last.date)}
               </span>
             </div>
@@ -2984,7 +3000,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             ? acceptableChantiers
             : faibleChantiers
         ).length === 0 && (
-          <p className="text-[11px] text-[#B3A480] italic px-1 py-1">Aucun chantier dans cette catégorie</p>
+          <p className="text-[11px] text-[#7A6A48] italic px-1 py-1">Aucun chantier dans cette catégorie</p>
         )}
       </div>
     )}
@@ -2993,7 +3009,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 </div>
 
       {sortedChantiers.length === 0 ? (
-        <div className="p-12 text-center text-[11px] font-black uppercase text-slate-400 tracking-widest">
+        <div className="p-12 text-center text-[11px] font-black uppercase text-slate-500 tracking-widest">
           Aucun chantier enregistré pour ce site
         </div>
       ) : (
@@ -3242,7 +3258,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                     style={{ backgroundColor: cfg.color, boxShadow: `0 0 0 2px #fdfcfa, 0 0 0 3px ${cfg.color}` }}
                   />
                   <span className="text-[#5B4A2A] font-black text-xs uppercase tracking-widest">{cfg.label}</span>
-                  <span className="text-[#B3A480] text-[10px] font-bold ml-auto">
+                  <span className="text-[#7A6A48] text-[10px] font-bold ml-auto">
                     {secChantiers.length} chantier{secChantiers.length > 1 ? 's' : ''}
                   </span>
                 </div>
@@ -3250,24 +3266,24 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   <table className="w-full bg-[#fdfcfa] text-xs relative">
                     <thead>
                       <tr className="bg-[#FCF9F1]">
-                        <th className="text-left px-4 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Chantier</th>
-                        <th className="text-left px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Type</th>
-                        <th className="text-right px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
+                        <th className="text-left px-4 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Chantier</th>
+                        <th className="text-left px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Type</th>
+                        <th className="text-right px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
                           {selectedMonth === 'all' ? 'Objectif' : 'Prévu mois'}
                         </th>
-                        <th className="text-right px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
+                        <th className="text-right px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">
                           {selectedMonth === 'all' ? 'Réalisé cumulé' : 'Réalisé mois'}
                         </th>
-                        <th className="text-left px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap w-[13%]">
+                        <th className="text-left px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap w-[13%]">
                           {selectedMonth === 'all' ? 'Galerie • % de l\'objectif' : '% du prévu'}
                         </th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title={`Métrage par mois clôturé, de ${monthShortLabel(lastClosedMonths[0])} à ${monthShortLabel(lastClosedMonths[lastClosedMonths.length - 1])}`}>
+                        <th className="text-center px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title={`Métrage par mois clôturé, de ${monthShortLabel(lastClosedMonths[0])} à ${monthShortLabel(lastClosedMonths[lastClosedMonths.length - 1])}`}>
                           6 derniers mois
                         </th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title="Volées réalisées avec des mètres, par barre (cheminée comprise)">Volées par barre</th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Ratées</th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Succès</th>
-                        <th className="text-center px-2.5 py-2 text-[#9C8552] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title="Mètres par volée, chaque barre avec ses propres seuils">Cadence par barre</th>
+                        <th className="text-center px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title="Volées réalisées avec des mètres, par barre (cheminée comprise)">Volées par barre</th>
+                        <th className="text-center px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Ratées</th>
+                        <th className="text-center px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap">Succès</th>
+                        <th className="text-center px-2.5 py-2 text-[#7A6A48] font-bold text-[10px] uppercase tracking-wider whitespace-nowrap" title="Mètres par volée, chaque barre avec ses propres seuils">Cadence par barre</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3301,7 +3317,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                                 {isMonthView && hasActivity && (
                                   <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Actif sur ce mois" />
                                 )}
-                                <span className="leading-snug">{chantierLabel(c)}<span className="block text-[9.5px] font-semibold text-[#B3A480]">Section {sectionLabelTxt(chantierSection(c))}{!isMonthView && c.status !== 'ouvert' && <span className="ml-1.5 px-1.5 rounded bg-[#F1EEE6] text-[#9C8552]">Fermé</span>}</span></span>
+                                <span className="leading-snug">{chantierLabel(c)}<span className="block text-[9.5px] font-semibold text-[#7A6A48]">Section {sectionLabelTxt(chantierSection(c))}{!isMonthView && c.status !== 'ouvert' && <span className="ml-1.5 px-1.5 rounded bg-[#F1EEE6] text-[#7A6A48]">Fermé</span>}</span></span>
                               </div>
                             </td>
                             <td className="px-2.5 py-2.5">
@@ -3317,7 +3333,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                                   ))}
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5 text-right text-[#9C8552] font-mono whitespace-nowrap">
+                            <td className="px-2.5 py-2.5 text-right text-[#7A6A48] font-mono whitespace-nowrap">
                               {plannedValue > 0 ? `${fmtNum(plannedValue)} m` : '—'}
                             </td>
                             <td
@@ -3353,7 +3369,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                               />
                             </td>
                             <td className="px-2.5 py-2.5 text-center font-semibold text-[#5B4A2A] whitespace-nowrap text-[11px]">{hasActivity || !isMonthView ? barCountsText(stats.byBar) : '-'}</td>
-                            <td className="px-2.5 py-2.5 text-center font-semibold text-[#C1633F]">{hasActivity || stats.failedRounds > 0 || !isMonthView ? stats.failedRounds : '-'}</td>
+                            <td className="px-2.5 py-2.5 text-center font-semibold text-[#A44F2E]">{hasActivity || stats.failedRounds > 0 || !isMonthView ? stats.failedRounds : '-'}</td>
                             <td className={`px-2.5 py-2.5 text-center font-bold ${rateTextClass(stats.successRate)}`}>{fmtRate(stats.successRate)}</td>
                             <td className="px-2.5 py-2.5 text-center font-mono">
                               {hasActivity && barsIn(stats.byBar).length > 0
@@ -3369,7 +3385,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                             <button
                               type="button"
                               onClick={() => setShowInactive(v => !v)}
-                              className="text-[10px] font-black text-[#9C8552] hover:text-[#5B4A2A] cursor-pointer"
+                              className="text-[10px] font-black text-[#7A6A48] hover:text-[#5B4A2A] cursor-pointer"
                             >
                               {showInactive
                                 ? 'Replier les chantiers inactifs'
@@ -3396,10 +3412,10 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             <div className="flex flex-wrap items-center justify-between gap-4 relative">
               <div>
                 <h2 className="text-base font-black text-[#1B2A44] uppercase tracking-wide flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-[#C9962E]" />
+                  <Layers className="w-4 h-4 text-[#8C6A1F]" />
                   Gestion des chantiers par secteur
                 </h2>
-                <p className="text-[11px] font-bold text-[#9C8552] mt-0.5">
+                <p className="text-[11px] font-bold text-[#7A6A48] mt-0.5">
                   {canManage
                     ? 'Création, modification, clôture et suppression — chaque action est tracée dans le journal d\'audit.'
                     : 'Consultation : la gestion des chantiers est réservée au secrétariat, aux responsables et à l\'administrateur.'}
@@ -3432,7 +3448,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-slate-100">
               {/* Sélecteur de Période (Mois / Global) */}
               <div className="flex items-center gap-1.5 bg-[#FAF7F0] px-3 py-1.5 rounded-xl border border-[#E4D5A8]">
-                <Calendar className="w-3.5 h-3.5 text-[#B3A480]" />
+                <Calendar className="w-3.5 h-3.5 text-[#7A6A48]" />
                 <span className="text-[10px] font-black uppercase tracking-wider text-[#5B4A2A]">Période :</span>
                 <select
                   value={selectedMonth}
@@ -3456,7 +3472,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   placeholder="Rechercher un chantier…"
                   value={gestionSearch}
                   onChange={e => setGestionSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:bg-white focus:border-amber-400 outline-none transition-all"
+                  className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-500 focus:bg-white focus:border-amber-400 outline-none transition-all"
                 />
               </div>
 
@@ -3468,7 +3484,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   className={`px-3 py-1 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer ${
                     gestionSector === 'all'
                       ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                      : 'text-slate-500 hover:text-slate-900'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Tous Secteurs
@@ -3481,7 +3497,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                     className={`px-2.5 py-1 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
                       gestionSector === sec.id
                         ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                        : 'text-slate-500 hover:text-slate-900'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     <span className="w-2 h-2 rounded-full" style={{ backgroundColor: sec.color }} />
@@ -3498,7 +3514,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   className={`px-3 py-1 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer ${
                     gestionStatus === 'all'
                       ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                      : 'text-slate-500 hover:text-slate-900'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Tous
@@ -3509,7 +3525,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   className={`px-3 py-1 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer ${
                     gestionStatus === 'ouvert'
                       ? 'bg-white text-emerald-700 shadow-2xs border border-slate-200'
-                      : 'text-slate-500 hover:text-slate-900'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Ouverts
@@ -3520,7 +3536,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   className={`px-3 py-1 rounded-lg font-black text-[10px] uppercase tracking-wider transition-all cursor-pointer ${
                     gestionStatus === 'fermé'
                       ? 'bg-white text-slate-700 shadow-2xs border border-slate-200'
-                      : 'text-slate-500 hover:text-slate-900'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Fermés
@@ -3567,7 +3583,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                             {totalCount} chantier{totalCount > 1 ? 's' : ''} • {activeCount} actif{activeCount > 1 ? 's' : ''}
                           </span>
                         </div>
-                        <p className="text-[11px] font-bold text-[#9C8552] mt-0.5">
+                        <p className="text-[11px] font-bold text-[#7A6A48] mt-0.5">
                           {selectedMonth === 'all' ? 'Cumul historique' : formatMonthLabel(selectedMonth)} : <strong className="text-[#5B4A2A]">{fmtNum(totalRealized)} m</strong> réalisés
                           {globalSecPercent !== null
                             ? <> / {fmtNum(totalPlanned)} m {selectedMonth === 'all' ? 'd\'objectif' : 'prévus'} (<span className={rateTextClass(globalSecPercent)}>{globalSecPercent} %</span>)</>
@@ -3590,7 +3606,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 
                   {/* Chantiers Cards Grid */}
                   {filteredSecChantiers.length === 0 ? (
-                    <div className="p-8 text-center bg-white rounded-2xl border border-dashed border-slate-200 text-slate-400 text-xs font-bold">
+                    <div className="p-8 text-center bg-white rounded-2xl border border-dashed border-slate-200 text-slate-500 text-xs font-bold">
                       Aucun chantier trouvé dans {sec.label} avec les critères sélectionnés
                     </div>
                   ) : (
@@ -3626,7 +3642,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                                   />
 
                                   <span className="absolute top-2.5 left-2.5 text-[9px] font-black uppercase tracking-wider bg-white/90 text-[#7C6A3E] px-2 py-0.5 rounded-md flex items-center gap-1 border border-[#E2C675]">
-                                    <ImageIcon className="w-3 h-3 text-[#C9962E]" />
+                                    <ImageIcon className="w-3 h-3 text-[#8C6A1F]" />
                                     Croquis
                                   </span>
 
@@ -3734,7 +3750,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                                         ? 'Objectif non renseigné'
                                         : remaining >= 0
                                           ? <>Reste : <strong className="text-slate-600">{toFixedFr(remaining, 1)} m</strong></>
-                                          : <>Dépassement : <strong className="text-[#3B8F5C]">+{toFixedFr(-remaining, 1)} m</strong></>}
+                                          : <>Dépassement : <strong className="text-[#2E7A4C]">+{toFixedFr(-remaining, 1)} m</strong></>}
                                       {selectedMonth !== 'all' && objective > 0 && <> • Objectif : <strong className="text-slate-600">{fmtNum(objective)} m</strong></>}
                                     </span>
                                     <span className="text-slate-400 whitespace-nowrap">
@@ -3755,7 +3771,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                                       <p className="text-[10px] font-bold text-[#7C6A3E]" title={finishText(f, null).detail}>
                                         Fin estimée vers le <strong className="text-[#1B2A44]">{fmtDayFr(f.finish)}</strong>
                                         {f.weeksVsPlanned !== null && (
-                                          <span className={f.weeksVsPlanned > 0 ? 'text-[#C1633F]' : 'text-[#3B8F5C]'}>
+                                          <span className={f.weeksVsPlanned > 0 ? 'text-[#A44F2E]' : 'text-[#2E7A4C]'}>
                                             {f.weeksVsPlanned > 0 ? ` • ${f.weeksVsPlanned} sem. de retard` : f.weeksVsPlanned < 0 ? ` • ${-f.weeksVsPlanned} sem. d'avance` : ' • dans les temps'}
                                           </span>
                                         )}
@@ -3789,7 +3805,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                                   className="px-3 py-1.5 rounded-lg text-[#5B4A2A] hover:bg-[#FCF3E3] border border-[#ECE4D3] text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                                   title="Ouvrir la fiche du chantier"
                                 >
-                                  <Target className="w-3.5 h-3.5 text-[#B3A480]" />
+                                  <Target className="w-3.5 h-3.5 text-[#7A6A48]" />
                                   <span>Fiche</span>
                                 </button>
                                 {canManage && <>
@@ -3799,7 +3815,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                                   className="px-3 py-1.5 rounded-lg text-[#5B4A2A] hover:text-[#5B4A2A] hover:bg-[#FCF3E3] border border-[#ECE4D3] hover:border-[#E4D5A8] text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                                   title="Modifier les paramètres du chantier"
                                 >
-                                  <Edit2 className="w-3.5 h-3.5 text-[#B3A480]" />
+                                  <Edit2 className="w-3.5 h-3.5 text-[#7A6A48]" />
                                   <span>Modifier</span>
                                 </button>
 
@@ -3867,7 +3883,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             {/* Title block */}
             <div className="mb-6 text-center sm:text-left">
               <h3 className="text-2xl font-black tracking-tight uppercase text-slate-900">Nouveau chantier</h3>
-              <p className="text-[10px] font-bold uppercase text-[#9C8552] tracking-widest mt-0.5">Le chantier sera ouvert et proposé dans la planification</p>
+              <p className="text-[10px] font-bold uppercase text-[#7A6A48] tracking-widest mt-0.5">Le chantier sera ouvert et proposé dans la planification</p>
             </div>
 
             {/* Input Form structure */}
@@ -3875,7 +3891,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               <div className="space-y-4">
                 {/* Chantier Name */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Nom du chantier (ex. : TB 340 Nord)</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Nom du chantier (ex. : TB 340 Nord)</label>
                   <input 
                     required 
                     type="text"
@@ -3890,7 +3906,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 {/* Sector and gallery config */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Secteur</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Secteur</label>
                     <select 
                       value={formData.sector} 
                       onChange={e => setFormData({...formData, sector: e.target.value})} 
@@ -3904,7 +3920,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 
                 {/* Total Avancement Objective */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Objectif total du chantier (m)</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Objectif total du chantier (m)</label>
                   <input 
                     type="number" 
                     min="0"
@@ -3917,7 +3933,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 
                 {/* Date de début réelle des travaux */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Date de début des travaux</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Date de début des travaux</label>
                   <input 
                     required
                     type="date" 
@@ -3930,7 +3946,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 
                 {/* Durée prévisionnelle (optionnelle) — sert à répartir l'objectif par mois */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Durée prévue en mois (facultatif, pour information)</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Durée prévue en mois (facultatif, pour information)</label>
                   <input 
                     type="number" 
                     min="1"
@@ -3943,7 +3959,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
 
                 {/* Optional Front Profile Image upload with rich feedback */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Croquis technique (facultatif)</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Croquis technique (facultatif)</label>
                   <div className="relative border border-dashed border-gray-200 p-6 text-center hover:border-[#C9962E] rounded-xl transition-all cursor-pointer bg-slate-50/50 hover:bg-slate-100/40 group">
                     <input 
                       type="file" 
@@ -3959,15 +3975,15 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                           className="w-12 h-12 object-cover border border-slate-200 rounded-lg shadow-xs" 
                         />
                         <div className="text-left">
-                          <span className="text-[9px] font-bold uppercase text-[#3B8F5C] block">Croquis chargé</span>
+                          <span className="text-[9px] font-bold uppercase text-[#2E7A4C] block">Croquis chargé</span>
                           <span className="text-[8px] text-gray-400 block font-semibold">Cliquez pour modifier</span>
                         </div>
                       </div>
                     ) : (
                       <div className="flex flex-col items-center gap-1.5">
-                        <Upload className="w-6 h-6 text-slate-300 group-hover:text-[#C9962E] transition-colors" />
-                        <span className="text-[9px] font-bold uppercase text-slate-400">Cliquez pour téléverser un fichier</span>
-                        <span className="text-[8px] text-gray-400 font-semibold uppercase">Format PNG ou JPG • 700 Ko maximum</span>
+                        <Upload className="w-6 h-6 text-slate-300 group-hover:text-[#8C6A1F] transition-colors" />
+                        <span className="text-[9px] font-bold uppercase text-slate-500">Cliquez pour téléverser un fichier</span>
+                        <span className="text-[8px] text-gray-500 font-semibold uppercase">Format PNG ou JPG • 700 Ko maximum</span>
                       </div>
                     )}
                   </div>
@@ -3999,12 +4015,12 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               <X className="w-5 h-5 text-slate-500" />
             </button>
             <h3 className="text-lg font-black uppercase tracking-tight text-slate-900 flex items-center gap-2">
-              <Lock className="w-5 h-5 text-[#C9962E]" /> Clôturer le chantier {chantierLabel(closingChantier)}
+              <Lock className="w-5 h-5 text-[#8C6A1F]" /> Clôturer le chantier {chantierLabel(closingChantier)}
             </h3>
             <p className="text-[11px] font-bold text-slate-500 mt-2 leading-relaxed">
               Le chantier ne sera plus proposé dans le Planning. Ses données restent dans l'historique. Pour reprendre ce même nom plus tard, créez un nouveau chantier (nouveau cycle).
             </p>
-            <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mt-5 mb-1.5 block">Date effective de clôture</label>
+            <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mt-5 mb-1.5 block">Date effective de clôture</label>
             <input
               type="date"
               value={closeDate}
@@ -4043,9 +4059,9 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
             {/* Title block */}
             <div className="mb-6 text-center sm:text-left">
               <h3 className="text-2xl font-black tracking-tight uppercase text-slate-900 flex items-center gap-2">
-                <Edit2 className="w-5 h-5 text-[#C9962E]" /> Modifier le chantier
+                <Edit2 className="w-5 h-5 text-[#8C6A1F]" /> Modifier le chantier
               </h3>
-              <p className="text-[10px] font-bold uppercase text-[#9C8552] tracking-widest mt-0.5">Chaque modification est tracée dans le journal d'audit</p>
+              <p className="text-[10px] font-bold uppercase text-[#7A6A48] tracking-widest mt-0.5">Chaque modification est tracée dans le journal d'audit</p>
             </div>
 
             {/* Input Form structure */}
@@ -4053,7 +4069,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
               <div className="space-y-4">
                 {/* Chantier Name */}
                 <div>
-                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Nom du chantier</label>
+                  <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Nom du chantier</label>
                   <input 
                     required 
                     type="text"
@@ -4068,7 +4084,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 {/* Sector and gallery config */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Secteur</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Secteur</label>
                     <select 
                       value={editFormData.sector} 
                       onChange={e => setEditFormData({...editFormData, sector: e.target.value})} 
@@ -4092,7 +4108,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 {/* Meterage Adjustment Configuration Grid */}
                 <div className="grid grid-cols-1 gap-4">
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Objectif total du chantier (m)</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Objectif total du chantier (m)</label>
                     <input 
                       type="number" 
                       min="0"
@@ -4104,7 +4120,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   </div>
 
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Date de début des travaux</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Date de début des travaux</label>
                     <input 
                       required
                       type="date" 
@@ -4116,7 +4132,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                   </div>
 
                   <div>
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 block">Durée prévue en mois (facultatif, pour information)</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Durée prévue en mois (facultatif, pour information)</label>
                     <input 
                       type="number" 
                       min="1"
@@ -4132,7 +4148,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                 {/* Optional Front Profile Image upload with rich feedback */}
                 <div>
                   <div className="flex justify-between items-center mb-1.5">
-                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">Croquis technique</label>
+                    <label className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">Croquis technique</label>
                     {editFormData.croquisUrl && (
                       <button
                         type="button"
@@ -4164,9 +4180,9 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                       </div>
                     ) : (
                       <div className="flex flex-col items-center gap-1">
-                        <Upload className="w-5 h-5 text-slate-300 group-hover:text-[#C9962E] transition-colors" />
-                        <span className="text-[9px] font-bold uppercase text-slate-400">Cliquez pour importer un croquis</span>
-                        <span className="text-[8px] text-slate-400 font-semibold uppercase">Format PNG ou JPG • 700 Ko maximum</span>
+                        <Upload className="w-5 h-5 text-slate-300 group-hover:text-[#8C6A1F] transition-colors" />
+                        <span className="text-[9px] font-bold uppercase text-slate-500">Cliquez pour importer un croquis</span>
+                        <span className="text-[8px] text-slate-500 font-semibold uppercase">Format PNG ou JPG • 700 Ko maximum</span>
                       </div>
                     )}
                   </div>

@@ -12,7 +12,9 @@ import {
   User,
   CheckCircle2,
   PauseCircle,
-  History
+  History,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { onSnapshot, doc, setDoc, deleteField, increment } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -25,7 +27,7 @@ import { isSealedRegister } from '../lib/registerStatus';
 import { serverIso, serverNow } from '../lib/serverClock';
 import { formatDateTimeFr } from '../lib/approvals';
 import { subscribeShared } from '../lib/sharedData';
-import { getMonthPeriod, isDateInMonthPeriod, monthKeyForDate, type ClosuresMap } from '../lib/closurePeriods';
+import { getMonthPeriod, isDateInMonthPeriod, monthKeyForDate, nextMonthKey, previousMonthKey, type ClosuresMap } from '../lib/closurePeriods';
 import {
   CAUSE_AUTRE,
   CAUSE_NON_JUSTIFIE,
@@ -639,6 +641,24 @@ export const ExplicationNonRealise: React.FC = () => {
       return filterMonth;
     }
   })();
+  // Navigation de période (même style que Chantiers) : ◀ mois ▶. Pas de mois futur : il n'y a rien à expliquer.
+  const monthLabelOf = (m: string) => {
+    try {
+      const l = format(parseISO(`${m}-02`), 'MMMM yyyy', { locale: fr });
+      return l.charAt(0).toUpperCase() + l.slice(1);
+    } catch {
+      return m;
+    }
+  };
+  const currentMonthKey = monthKeyForDate(format(new Date(serverNow()), 'yyyy-MM-dd'), closures);
+  const monthOptions = (() => {
+    const set = new Set<string>([filterMonth, ...Object.keys(backlog)]);
+    let m = currentMonthKey;
+    for (let i = 0; i < 24; i++) { set.add(m); m = previousMonthKey(m); }
+    return [...set].filter(k => /^\d{4}-\d{2}$/.test(k) && (k <= currentMonthKey || k === filterMonth)).sort((a, b) => b.localeCompare(a));
+  })();
+  const goToMonth = (m: string) => { monthAligned.current = true; setFilterMonth(m); };
+
   const period = getMonthPeriod(filterMonth, closures);
   const periodKind = period.startIsClosure || period.endIsClosure
     ? 'période de clôture'
@@ -670,27 +690,43 @@ export const ExplicationNonRealise: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-4 self-center md:self-start">
-            {/* Month Filter */}
-            <div className="flex flex-col bg-white/90 backdrop-blur-md p-3 rounded-2xl border border-[#E2C675] shadow-sm">
-              <label className="text-[8.5px] font-black uppercase tracking-[0.1em] text-[#7C6A3E] mb-1 flex items-center gap-1">
-                <Calendar className="w-3 h-3 text-[#C9962E]" /> Mois (période de clôture)
-              </label>
-              <input
-                type="month"
-                value={filterMonth}
-                onChange={(e) => {
-                  if (!e.target.value) return;
-                  monthAligned.current = true;
-                  setFilterMonth(e.target.value);
-                }}
-                className="pb-keep bg-white border border-[#E4D5A8] p-2 rounded-lg text-xs font-bold text-[#1B2A44] focus:outline-none focus:ring-1 focus:ring-[#C9962E]"
-              />
-              <span className="mt-1.5 text-[9px] font-bold text-[#7C6A3E] leading-tight">
-                du {frDate(period.start)} au {frDate(period.end)}
-                <br />
-                <span className="uppercase tracking-wide text-[#9C8552]">({periodKind}){isDateInClosedMonth(period.start, closures) ? ' • mois clôturé' : ''}</span>
-              </span>
+          {/* Période : ◀ mois ▶ en bas à droite de la bannière (même style que Chantiers) */}
+          <div className="flex flex-col items-center md:items-end gap-2 self-center md:self-end">
+            <p className="text-[10px] font-bold text-slate-400 text-center md:text-right">
+              Période : du {frDate(period.start)} au {frDate(period.end)} ({periodKind}){isDateInClosedMonth(period.start, closures) ? ' • mois clôturé' : ''}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => goToMonth(previousMonthKey(filterMonth))}
+                className="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center justify-center shadow-2xs"
+                title="Mois précédent"
+                aria-label="Mois précédent"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="pb-keep flex items-center bg-white border border-[#E4D5A8] rounded-xl px-3 py-1.5 shadow-2xs">
+                <select
+                  value={filterMonth}
+                  onChange={e => goToMonth(e.target.value)}
+                  aria-label="Mois (période de clôture)"
+                  className="text-xs font-black text-[#1B2A44] bg-transparent outline-none cursor-pointer pr-1"
+                >
+                  {monthOptions.map(m => (
+                    <option key={m} value={m}>{monthLabelOf(m)}</option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => goToMonth(nextMonthKey(filterMonth))}
+                disabled={filterMonth >= currentMonthKey}
+                className="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center justify-center shadow-2xs"
+                title="Mois suivant"
+                aria-label="Mois suivant"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>
@@ -731,7 +767,7 @@ export const ExplicationNonRealise: React.FC = () => {
       <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs">
         {/* Règle appliquée */}
         <div className="px-4 py-3 bg-amber-50/60 border-b border-amber-100 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-600">
-          <span className="text-[#b8860b]">Une explication est demandée pour :</span>
+          <span className="text-[#8C6A1F]">Une explication est demandée pour :</span>
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800">
             <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" /> Volée ratée (V.R dans Production)
           </span>
@@ -1023,7 +1059,7 @@ export const ExplicationNonRealise: React.FC = () => {
               <CheckCircle className="w-12 h-12 text-emerald-400" />
               <div className="space-y-1">
                 <p className="text-sm font-bold text-slate-700 uppercase tracking-tight">Aucune volée à justifier</p>
-                <p className="text-[10.5px] font-medium text-slate-400">Aucune volée ratée et aucun rendement faible dans les registres scellés de ce mois.</p>
+                <p className="text-[10.5px] font-medium text-slate-500">Aucune volée ratée et aucun rendement faible dans les registres scellés de ce mois.</p>
                 {presencePending > 0 && <p className="text-[10.5px] font-bold text-amber-700">Il reste {presencePending} absence{presencePending > 1 ? 's' : ''} du personnel à justifier, plus bas dans la page.</p>}
               </div>
             </div>

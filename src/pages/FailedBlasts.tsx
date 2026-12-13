@@ -13,6 +13,8 @@ import {
   Info,
   ArrowRight,
   Printer,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { collection, query, onSnapshot, doc, deleteDoc, where } from 'firebase/firestore';
 import { serverNow } from '../lib/serverClock';
@@ -731,11 +733,11 @@ export const FailedBlasts: React.FC = () => {
     <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
       <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-600">{title}</div>
       {rows.length === 0 ? (
-        <p className="px-4 py-4 text-xs font-semibold text-slate-400">Aucune volée ratée sur cette période.</p>
+        <p className="px-4 py-4 text-xs font-semibold text-slate-500">Aucune volée ratée sur cette période.</p>
       ) : (
         <table className="w-full text-xs">
           <thead>
-            <tr className="text-[9px] font-black uppercase tracking-wider text-slate-400">
+            <tr className="text-[9px] font-black uppercase tracking-wider text-slate-500">
               <th className="px-4 py-2 text-left">&nbsp;</th>
               <th className="px-3 py-2 text-right">Volées</th>
               <th className="px-4 py-2 text-right">Perte</th>
@@ -753,7 +755,7 @@ export const FailedBlasts: React.FC = () => {
         </table>
       )}
       {rows.length > max && (
-        <p className="px-4 py-2 text-[10px] font-semibold text-slate-400 border-t border-slate-100">et {rows.length - max} autre{rows.length - max > 1 ? 's' : ''}…</p>
+        <p className="px-4 py-2 text-[10px] font-semibold text-slate-500 border-t border-slate-100">et {rows.length - max} autre{rows.length - max > 1 ? 's' : ''}…</p>
       )}
     </div>
   );
@@ -771,7 +773,7 @@ export const FailedBlasts: React.FC = () => {
       >
         {/* Photo de la bannière (volées ratées : lignes nonel au front) + voile sombre */}
         <PhotoBannerBg name="volees" pos="72% 40%" />
-        <div className="relative z-10 w-full flex flex-col lg:flex-row items-center justify-center gap-6 md:items-stretch md:justify-between md:min-h-[364px]">
+        <div className="relative z-10 w-full flex flex-col justify-between gap-6 md:min-h-[364px]">
           <div className="flex-1 flex flex-col items-center text-center space-y-2.5 w-full md:items-start md:text-left md:max-w-[620px]">
             <div className="subtle-glow-line w-full opacity-80 md:w-[230px]" />
             <h1 className="gold-title text-base sm:text-lg md:text-[30px] tracking-[0.06em] font-black leading-none">
@@ -782,14 +784,74 @@ export const FailedBlasts: React.FC = () => {
               Registre alimenté automatiquement par le Registre Journalier
             </p>
           </div>
-          <div className="shrink-0 flex flex-col sm:flex-row lg:flex-col items-center gap-2.5 w-full lg:w-auto md:self-end md:justify-end md:w-auto">
-            <button
-              onClick={handleDownloadPDF}
-              className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white font-black rounded-xl border border-[#b8860b]/30 flex items-center justify-center gap-2 text-[10px] uppercase tracking-wider shadow-sm cursor-pointer transition-all"
-            >
-              <Download className="w-4 h-4" />
-              Télécharger le registre PDF
-            </button>
+          {/* Bannière de pilotage : onglets en bas à gauche ; à droite, registre PDF et période */}
+          <div className="w-full flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="flex gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200 shadow-xs w-full md:w-auto">
+              {([['registre', 'Registre'], ['rapports', 'Rapports (mensuel, semestriel, annuel)']] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveSubTab(id)}
+                  className={`flex-1 md:flex-none px-4 py-2 rounded-lg font-black text-[10px] uppercase tracking-wider md:whitespace-nowrap transition-all cursor-pointer ${
+                    activeSubTab === id
+                      ? 'bg-gradient-to-r from-[#b8860b] to-[#ffd700] text-slate-950 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-col items-center md:items-end gap-2.5">
+              <button
+                onClick={handleDownloadPDF}
+                className="px-4 py-2 bg-gradient-to-r from-[#b8860b] to-[#e0b83a] text-white font-black rounded-xl border border-[#b8860b]/30 flex items-center justify-center gap-2 text-[10px] uppercase tracking-wider shadow-sm cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                Télécharger le registre PDF
+              </button>
+              {activeSubTab === 'registre' && (() => {
+                const isMonth = filterMonth !== 'all' && filterMonth !== 'custom';
+                const i = monthOptions.indexOf(filterMonth);
+                return (
+                  <>
+                    {(startDate || endDate) && (
+                      <p className="text-[10px] font-bold text-slate-500 text-center md:text-right">
+                        Période : du {startDate ? format(new Date(`${startDate}T12:00:00`), 'dd/MM/yyyy') : '…'} au {endDate ? format(new Date(`${endDate}T12:00:00`), 'dd/MM/yyyy') : '…'}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-center md:justify-end gap-2">
+                      {isMonth && (
+                        <button type="button" onClick={() => i < monthOptions.length - 1 && handleMonthFilter(monthOptions[i + 1])} disabled={i >= monthOptions.length - 1}
+                          className="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center justify-center shadow-2xs"
+                          title="Mois précédent" aria-label="Mois précédent">
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                      )}
+                      <div className="pb-keep flex items-center bg-white border border-[#E4D5A8] rounded-xl px-3 py-1.5 shadow-2xs">
+                        <select value={filterMonth} onChange={(e) => handleMonthFilter(e.target.value)} aria-label="Mois (période de clôture)"
+                          className="text-xs font-black text-[#1B2A44] bg-transparent outline-none cursor-pointer pr-1">
+                          <option value="all">Toute la période</option>
+                          {filterMonth === 'custom' && <option value="custom">Dates choisies</option>}
+                          {monthOptions.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}
+                        </select>
+                      </div>
+                      {isMonth && (
+                        <button type="button" onClick={() => i > 0 && handleMonthFilter(monthOptions[i - 1])} disabled={i <= 0}
+                          className="w-9 h-9 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 disabled:cursor-not-allowed cursor-pointer transition-colors flex items-center justify-center shadow-2xs"
+                          title="Mois suivant" aria-label="Mois suivant">
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button type="button" onClick={resetFilters}
+                        className="px-3.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider cursor-pointer border bg-white text-slate-700 border-slate-200">
+                        Mois en cours
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
           </div>
         </div>
       </div>
@@ -808,26 +870,6 @@ export const FailedBlasts: React.FC = () => {
             className="shrink-0 px-3 py-2 bg-white hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
           >
             Aller aux explications <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {/* Onglets */}
-        <div className="flex border-b border-slate-200 mb-8">
-          <button
-            onClick={() => setActiveSubTab('registre')}
-            className={`py-3.5 px-6 font-black uppercase text-xs tracking-wider border-b-2 transition-all ${
-              activeSubTab === 'registre' ? 'border-red-800 text-red-800' : 'border-transparent text-slate-400 hover:text-slate-900'
-            }`}
-          >
-            Registre
-          </button>
-          <button
-            onClick={() => setActiveSubTab('rapports')}
-            className={`py-3.5 px-6 font-black uppercase text-xs tracking-wider border-b-2 transition-all ${
-              activeSubTab === 'rapports' ? 'border-red-800 text-red-800' : 'border-transparent text-slate-400 hover:text-slate-900'
-            }`}
-          >
-            Rapports (mensuel, semestriel, annuel)
           </button>
         </div>
 
@@ -871,29 +913,16 @@ export const FailedBlasts: React.FC = () => {
 
             {/* Filtres */}
             <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
-              <div className="flex items-center gap-2 text-[10px] font-black uppercase text-slate-400 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2 text-[10px] font-black uppercase text-slate-500 border-b border-slate-100 pb-3">
                 <Filter className="w-4 h-4" />
                 <span>Filtres du registre</span>
                 <span className="ml-auto text-[10px] font-black text-slate-500">
                   {sorted.length} résultat{sorted.length !== 1 ? 's' : ''}
                 </span>
-                <button
-                  onClick={resetFilters}
-                  className="ml-2 px-3 py-1 text-[9px] font-black uppercase bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg transition-all cursor-pointer border border-slate-200"
-                >
-                  Mois en cours
-                </button>
+
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="space-y-1">
-                  <label className="text-[9px] font-black uppercase text-slate-500 block">Mois (période de clôture)</label>
-                  <select value={filterMonth} onChange={(e) => handleMonthFilter(e.target.value)} className={selectCls}>
-                    <option value="all">Toute la période</option>
-                    {filterMonth === 'custom' && <option value="custom">Dates choisies</option>}
-                    {monthOptions.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}
-                  </select>
-                </div>
                 <div className="space-y-1">
                   <label className="text-[9px] font-black uppercase text-slate-500 block">Du</label>
                   <input type="date" value={startDate} onChange={(e) => { setStartDate(e.target.value); setFilterMonth('custom'); }} className={dateCls} />
@@ -938,11 +967,11 @@ export const FailedBlasts: React.FC = () => {
             {/* Tableau */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               {loading ? (
-                <div className="p-16 text-center text-xs font-black uppercase text-slate-400 animate-pulse tracking-widest">
+                <div className="p-16 text-center text-xs font-black uppercase text-slate-500 animate-pulse tracking-widest">
                   Chargement des volées ratées…
                 </div>
               ) : sorted.length === 0 ? (
-                <div className="p-16 text-center text-xs font-bold uppercase text-slate-400 tracking-wider">
+                <div className="p-16 text-center text-xs font-bold uppercase text-slate-500 tracking-wider">
                   Aucune volée ratée pour les filtres choisis.
                 </div>
               ) : (
@@ -982,7 +1011,7 @@ export const FailedBlasts: React.FC = () => {
                               {e.lostMeterage > 0 ? `-${toFixedFr(e.lostMeterage, 1)} m` : '0,0 m'}
                             </td>
                             <td className="px-3 py-3 min-w-[9rem]">
-                              <span className={e.cause ? 'font-bold text-slate-900' : 'font-semibold text-slate-400 italic'}>
+                              <span className={e.cause ? 'font-bold text-slate-900' : 'font-semibold text-slate-500 italic'}>
                                 {e.cause || (e.status === 'unjustified' ? 'Aucune cause identifiée' : NO_CAUSE_LABEL)}
                               </span>
                               {e.remarks && <p className="text-[10px] text-slate-500 font-medium mt-1 leading-snug">{e.remarks}</p>}
@@ -1017,7 +1046,7 @@ export const FailedBlasts: React.FC = () => {
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               ) : (
-                                <span className="text-[10px] text-slate-400 font-normal italic">Consultation</span>
+                                <span className="text-[10px] text-slate-500 font-normal italic">Consultation</span>
                               )}
                             </td>
                           </tr>
@@ -1029,7 +1058,7 @@ export const FailedBlasts: React.FC = () => {
               )}
             </div>
             {registry.duplicatesHidden > 0 && (
-              <p className="text-[10px] font-semibold text-slate-400">
+              <p className="text-[10px] font-semibold text-slate-500">
                 {registry.duplicatesHidden} ancienne{registry.duplicatesHidden > 1 ? 's' : ''} déclaration{registry.duplicatesHidden > 1 ? 's' : ''} identique{registry.duplicatesHidden > 1 ? 's' : ''} à
                 une volée de Production {registry.duplicatesHidden > 1 ? 'ne sont' : "n'est"} pas recomptée{registry.duplicatesHidden > 1 ? 's' : ''}.
               </p>
@@ -1094,11 +1123,11 @@ export const FailedBlasts: React.FC = () => {
 
               <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-200 pb-6 gap-4">
                 <div>
-                  <h2 className="text-lg font-black uppercase tracking-widest text-[#B8860B]">{getReportSiteName()}</h2>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Forage et minage — travaux fond SMI Imiter</p>
+                  <h2 className="text-lg font-black uppercase tracking-widest text-[#8C6A1F]">{getReportSiteName()}</h2>
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Forage et minage — travaux fond SMI Imiter</p>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Rapport {reportKind}</span>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">Rapport {reportKind}</span>
                   <span className="text-xs font-mono font-black text-slate-900 uppercase">{reportTitle.code}</span>
                 </div>
               </div>
@@ -1147,10 +1176,10 @@ export const FailedBlasts: React.FC = () => {
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-black uppercase text-slate-950 tracking-wider">Où agir : les causes, de la plus fréquente à la moins fréquente</span>
-                  <span className="text-[10px] font-bold text-slate-400">Barres : volées ratées • ligne : pourcentage cumulé • cliquez une barre pour voir ces volées</span>
+                  <span className="text-[10px] font-bold text-slate-500">Barres : volées ratées • ligne : pourcentage cumulé • cliquez une barre pour voir ces volées</span>
                 </div>
                 {paretoData.length === 0 ? (
-                  <p className="text-xs font-semibold text-slate-400">Aucune volée ratée sur cette période.</p>
+                  <p className="text-xs font-semibold text-slate-500">Aucune volée ratée sur cette période.</p>
                 ) : (
                   <div className="h-64 bg-[#FDFBF6] rounded-2xl p-4 border border-[#ECE4D3]">
                     <ResponsiveContainer width="100%" height="100%">
@@ -1184,7 +1213,7 @@ export const FailedBlasts: React.FC = () => {
                   <span className="text-[11px] font-black uppercase text-slate-950 tracking-wider">
                     Calendrier : {scope.kind === 'month' ? 'jours × postes' : 'mois × postes'}
                   </span>
-                  <span className="text-[10px] font-bold text-slate-400">Plus la case est foncée, plus il y a de volées ratées • cliquez une case pour les voir</span>
+                  <span className="text-[10px] font-bold text-slate-500">Plus la case est foncée, plus il y a de volées ratées • cliquez une case pour les voir</span>
                 </div>
                 <div className="overflow-x-auto rounded-2xl border border-[#ECE4D3] bg-white p-3">
                   <table className="border-separate" style={{ borderSpacing: 3 }}>
@@ -1192,7 +1221,7 @@ export const FailedBlasts: React.FC = () => {
                       <tr>
                         <th className="w-16" />
                         {heatmap.cols.map(c => (
-                          <th key={c.key} className="text-[9px] font-black text-[#9C8552] text-center min-w-[22px]">{c.label}</th>
+                          <th key={c.key} className="text-[9px] font-black text-[#7A6A48] text-center min-w-[22px]">{c.label}</th>
                         ))}
                       </tr>
                     </thead>
@@ -1253,7 +1282,7 @@ export const FailedBlasts: React.FC = () => {
                 <BreakdownTable title="Par chantier" rows={report.byChantier} />
               </div>
 
-              <p className="text-[10px] text-slate-400 font-semibold italic text-center">
+              <p className="text-[10px] text-slate-500 font-semibold italic text-center">
                 Chiffres calculés sur les volées cochées « V.R » dans les registres de Production scellés{report.legacy > 0 ? ' et sur les anciennes déclarations' : ''}. Les mois suivent les dates de clôture.
               </p>
             </div>

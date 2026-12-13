@@ -61,7 +61,7 @@ export const SectorDonut: React.FC<SectorDonutProps> = ({ segments, totalMeterag
         <text x={CENTER} y={CENTER - 4} textAnchor="middle" style={{ fontSize: 15, fontWeight: 700, fill: '#1B2A44' }}>
           {fmtNum(totalMeterage)} m
         </text>
-        <text x={CENTER} y={CENTER + 13} textAnchor="middle" style={{ fontSize: 10, fill: '#9C8552' }}>
+        <text x={CENTER} y={CENTER + 13} textAnchor="middle" style={{ fontSize: 10, fill: '#7A6A48' }}>
           total
         </text>
       </svg>
@@ -80,7 +80,7 @@ export const SectorDonut: React.FC<SectorDonutProps> = ({ segments, totalMeterag
             </span>
             <span className="text-right text-[#5B4A2A] leading-tight">
               <strong className="font-mono">{fmtNum(a.meterage)} m</strong>
-              <span className="block text-[10px] text-[#9C8552]">
+              <span className="block text-[10px] text-[#7A6A48]">
                 {Math.round(a.fraction * 100)} % du total{a.plannedMeterage > 0 ? ` • ${a.progressPercent} % ${planLabel}` : ''}
               </span>
             </span>

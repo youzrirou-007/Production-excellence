@@ -390,7 +390,7 @@ export const MatriculeAutocomplete: React.FC<MatriculeAutocompleteProps> = ({
               }
             })();
           }}
-          className="w-full font-mono text-[11px] font-bold text-slate-800 bg-transparent outline-none uppercase placeholder-slate-400 py-0.5 disabled:text-gray-400 disabled:cursor-not-allowed"
+          className="w-full font-mono text-[11px] font-bold text-slate-800 bg-transparent outline-none uppercase placeholder-slate-500 py-0.5 disabled:text-gray-400 disabled:cursor-not-allowed"
         />
 
         {/* Status Indicator Icon */}
