@@ -7,9 +7,9 @@
  *  - type ajouté dans l'Administration : heures + remarque.
  */
 import React from 'react';
-import { ALL_BARS, parseBar, type ChantierSondage } from '../../lib/operationTypes';
-import { annexFieldsOf } from '../../lib/annexPlanRow';
-import { barLabelOf } from '../../lib/yieldClassification';
+import { ALL_BARS, parseBar, type ChantierSondage } from '../../../lib/operationTypes';
+import { annexFieldsOf } from '../../../lib/annexPlanRow';
+import { barLabelOf } from '../../../lib/yieldClassification';
 
 const INPUT = 'text-center text-[11px] font-bold bg-white border border-slate-200 rounded outline-none text-slate-800 font-mono px-1 py-0.5 focus:border-amber-400';
 const LBL = 'text-[9.5px] font-semibold text-slate-500';

@@ -67,12 +67,14 @@ const MINAGE_TYPES: string[] = ['Avancement', 'Cheminée', 'Creusement divers'];
   assert.equal(tr.data.sondages.length, 8);
   tr.data.sondages.forEach((x: any) => assert.equal(x.target, null, 'sondage sans cible (décision de Yahya)'));
 
-  // Explications : 305 ratées de minage + 279 rendements faibles + 10 travaux annexes ; 9 ratées non expliquées (septembre)
+  // Explications : 305 ratées de minage + 277 rendements faibles + 10 travaux annexes ; 9 ratées non expliquées (septembre)
   const exp = expectedGapCounts(parsed);
-  assert.deepEqual(exp, { ratees: 314, annex: 10, lowYield: 279, unexplained: 9 });
+  // 279 explications de rendement dans le classeur, dont 2 sur le creusement divers 1123 DF : jamais « rendement faible »
+  // (porte du métrage, payé au devis), donc pas reprises.
+  assert.deepEqual(exp, { ratees: 314, annex: 10, lowYield: 277, unexplained: 9 });
   const byKind = (k: string) => built.explanations.filter(e => e.data.gapType === k).length;
   assert.equal(byKind('volee_ratee'), 305);
-  assert.equal(byKind('rendement_faible'), 279);
+  assert.equal(byKind('rendement_faible'), 277);
   assert.equal(byKind('annexe_non_faite') + byKind('sondage_rate'), 10);
   assert.equal(byKind('sondage_rate'), 2);
   assert.deepEqual(built.backlog, { '2026-09': 9 });

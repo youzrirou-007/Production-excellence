@@ -27,6 +27,8 @@ export interface SectorExplo {
   anfoDecl: number; anfoCert: number;
   tovex: number; amorces: number; rounds: number; vr: number;
   theo: number; knownAnfoDecl: number; knownAnfoCert: number;
+  /** ANFO (déclaré / certifié) et Tovex des seules lignes comptées au mètre (jamais un creusement divers) : ratios « kg/m ». */
+  ratioAnfoDecl: number; ratioAnfoCert: number; ratioTovex: number;
 }
 export interface PersonExplo {
   matricule: string; name: string;
@@ -37,6 +39,7 @@ export interface PersonExplo {
   /** Rendement par barre (jamais de moyenne entre 1,8 m et 2,4 m) : mètres certifiés et volées comptées. */
   m18: number; r18: number; m24: number; r24: number; m18Cert: number; m24Cert: number;
   theo: number; knownAnfoDecl: number; knownAnfoCert: number;
+  ratioAnfoDecl: number; ratioAnfoCert: number; ratioTovex: number;
 }
 
 type Mode = 'sector' | 'miner' | 'aide';
@@ -70,11 +73,13 @@ const Pod: React.FC<{ kind: keyof typeof PRODUCT; total: string; ratio: string; 
 /** Trois pods côte à côte (ANFO, Tovex, amorces) pour une personne ou un secteur. */
 const ProductPods: React.FC<{
   meters: number; anfo: number; tovex: number; amorces: number; rounds: number; anfoDeclForSub?: number;
-}> = ({ meters, anfo, tovex, amorces, rounds, anfoDeclForSub }) => (
+  /** Explosifs des seules lignes comptées au mètre (porte du métrage) : base des ratios « kg/m ». */
+  ratioAnfo: number; ratioTovex: number;
+}> = ({ meters, anfo, tovex, amorces, rounds, anfoDeclForSub, ratioAnfo, ratioTovex }) => (
   <div className="flex flex-wrap gap-2">
-    <Pod kind="anfo" total={`${fmtNum(anfo, 1)} kg`} ratio={meters > 0 ? `${toFixedFr(anfo / meters, 2)} kg/m` : '—'}
+    <Pod kind="anfo" total={`${fmtNum(anfo, 1)} kg`} ratio={meters > 0 ? `${toFixedFr(ratioAnfo / meters, 2)} kg/m` : '—'}
       subDecl={anfoDeclForSub !== undefined ? `déclaré ${fmtNum(anfoDeclForSub, 0)} kg` : undefined} />
-    <Pod kind="tovex" total={`${fmtNum(tovex, 1)} kg`} ratio={meters > 0 ? `${toFixedFr(tovex / meters, 2)} kg/m` : '—'} />
+    <Pod kind="tovex" total={`${fmtNum(tovex, 1)} kg`} ratio={meters > 0 ? `${toFixedFr(ratioTovex / meters, 2)} kg/m` : '—'} />
     <Pod kind="amorces" total={fmtNum(amorces, 0)} ratio={rounds > 0 ? `${toFixedFr(amorces / rounds, 1)} /volée` : '—'} />
   </div>
 );
@@ -143,7 +148,8 @@ export const ExplosifsParPersonne: React.FC<{
             <p className="text-[9px] font-bold uppercase tracking-wide text-slate-400 mt-0.5">écart ANFO théo.</p>
           </div>
         </div>
-        <ProductPods meters={met} anfo={anfo} tovex={x.tovex} amorces={x.amorces} rounds={x.rounds + x.vr} anfoDeclForSub={cert ? x.anfoDecl : undefined} />
+        <ProductPods meters={met} anfo={anfo} tovex={x.tovex} amorces={x.amorces} rounds={x.rounds + x.vr} anfoDeclForSub={cert ? x.anfoDecl : undefined}
+          ratioAnfo={cert ? x.ratioAnfoCert : x.ratioAnfoDecl} ratioTovex={x.ratioTovex} />
         {(v18 !== null || v24 !== null) && (
           <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-bold text-slate-500" style={MONO}>
             <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">Avancement</span>
@@ -197,7 +203,8 @@ export const ExplosifsParPersonne: React.FC<{
                   </div>
                 </div>
                 <div className="flex flex-col gap-2">
-                  <ProductPods meters={met} anfo={anfo} tovex={s.tovex} amorces={s.amorces} rounds={s.rounds + s.vr} />
+                  <ProductPods meters={met} anfo={anfo} tovex={s.tovex} amorces={s.amorces} rounds={s.rounds + s.vr}
+                    ratioAnfo={cert ? s.ratioAnfoCert : s.ratioAnfoDecl} ratioTovex={s.ratioTovex} />
                 </div>
               </div>
             );

@@ -5,6 +5,11 @@
  * pages (Tableau de bord, Comparatif secteurs, Chantiers, Volées ratées, Espace DT, Travaux annexes, Dossier RH) ;
  * chaque résultat est comparé au fichier SMI : par mois, par secteur, par chantier, par personne et sur les 5 mois.
  * Utilisé par le test de bout en bout (`scripts/smi-import-test.ts`) et par la page d'import (aperçu et contrôle final).
+ *
+ * Porte du métrage (décision de Yahya) : un creusement divers n'a jamais de mètres, ni réalisés ni planifiés (payé au
+ * devis). Les attendus « comme la plateforme » appliquent donc la même règle au fichier ; les mètres de creusement
+ * divers du fichier sont contrôlés à part (ils sont bien dans les registres, prêts pour l'outil de report, qui les
+ * replace sur l'avancement : les totaux du fichier sont alors retrouvés exactement).
  */
 import { summarizeDay } from '../daySummaries';
 import { computeSectorAggregates, normalizeSectorName, recordSectorOf } from '../sectorAggregates';
@@ -47,6 +52,14 @@ export function checkPlatformTotals(parsed: ParsedSmi, docs: PlatformDocs): Chec
   const rowsOf = (m?: SmiMonth, pred: (r: SmiRow) => boolean = () => true) => parsed.rows.filter(r => (!m || r.month === m) && pred(r));
   const sum = (rows: SmiRow[], k: keyof SmiRow) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
   const isMin = (r: SmiRow) => r.famille === 'Minage';
+  // Porte du métrage : mètres d'une ligne tels que la plateforme les compte (0 pour un creusement divers)
+  const isDF = (r: SmiRow) => isMin(r) && r.operation === 'Creusement divers';
+  const met = (r: SmiRow) => (isDF(r) ? 0 : (Number(r.rendement) || 0));
+  const sumMet = (rows: SmiRow[]) => rows.reduce((t, r) => t + met(r), 0);
+  const dfMetersOf = (rows: SmiRow[]) => rows.filter(r => isDF(r) && r.statut !== 'Raté').reduce((t, r) => t + (Number(r.rendement) || 0), 0);
+  const rawDfMetersOfDocs = (ds: any[]) => ds.flatMap(d => POSTES.flatMap(p => d.postes?.[p]?.minage || []))
+    .filter((row: any) => (row?.reel?.advanceType) === 'Creusement divers' && row?.reel?.volee_ratee !== true)
+    .reduce((t: number, row: any) => t + (Number(row?.reel?.realMeterage) || 0), 0);
   const minageRowsOfDocs = (ds: any[]) => ds.flatMap(d => POSTES.flatMap(p => d.postes?.[p]?.minage || []));
 
   for (const m of [...SMI_MONTHS, undefined] as Array<SmiMonth | undefined>) {
@@ -58,9 +71,11 @@ export function checkPlatformTotals(parsed: ParsedSmi, docs: PlatformDocs): Chec
     const sPlan = days.reduce((s, d) => s + d.totalMeteragePlanned, 0);
     const sRounds = days.reduce((s, d) => s + d.totalRounds, 0);
     const ann = annexTotals(regsOf(m));
-    add(`Mois — ${label}`, 'Mètres de minage (tableau de bord)', sum(rowsOf(m, isMin), 'rendement'), sMet);
-    // Planifié (décision de Yahya) : 1 volée prévue par ligne de minage × avancée de sa barre (Administration)
-    const planExp = sum(rowsOf(m, isMin).map(r => ({ ...r, adv: advanceOf(r.barre as BarType) })) as any, 'adv' as any);
+    add(`Mois — ${label}`, 'Mètres de minage (tableau de bord)', sumMet(rowsOf(m, isMin)), sMet);
+    // Creusements divers du fichier : bien présents dans les registres (à reporter), jamais comptés par la plateforme
+    add(`Mois — ${label}`, 'Mètres de creusement divers du fichier (payés au devis, à reporter)', dfMetersOf(rowsOf(m)), rawDfMetersOfDocs(regsOf(m)));
+    // Planifié (décision de Yahya) : 1 volée prévue par ligne de minage × avancée de sa barre (Administration) ; jamais pour un creusement divers
+    const planExp = sum(rowsOf(m, r => isMin(r) && !isDF(r)).map(r => ({ ...r, adv: advanceOf(r.barre as BarType) })) as any, 'adv' as any);
     add(`Mois — ${label}`, 'Métrage prévu (tableau de bord) = volées prévues × avancée de la barre', planExp, sPlan);
     // Détail par type d'avancement et par barre (jamais mélangés) : planifié, réalisé, volées, ratées
     const tb = typeBreakdown(regsOf(m));
@@ -68,18 +83,18 @@ export function checkPlatformTotals(parsed: ParsedSmi, docs: PlatformDocs): Chec
       const fr = rowsOf(m, r => isMin(r) && r.operation === type);
       const t = tb.types.find(x => x.type === type);
       add(`Type ${type} — ${label}`, 'Volées prévues', fr.length, t?.plannedRounds ?? 0);
-      add(`Type ${type} — ${label}`, 'Métrage prévu (m)', fr.reduce((s, r) => s + advanceOf(r.barre as BarType), 0), t?.plannedMeters ?? 0);
+      add(`Type ${type} — ${label}`, 'Métrage prévu (m)', fr.reduce((s, r) => s + (isDF(r) ? 0 : advanceOf(r.barre as BarType)), 0), t?.plannedMeters ?? 0);
       add(`Type ${type} — ${label}`, 'Volées réalisées', fr.filter(r => r.volee).length, t?.realRounds ?? 0);
-      add(`Type ${type} — ${label}`, 'Métrage réalisé (m)', sum(fr.filter(r => r.statut !== 'Raté'), 'rendement'), t?.realMeters ?? 0);
+      add(`Type ${type} — ${label}`, 'Métrage réalisé (m)', sumMet(fr.filter(r => r.statut !== 'Raté')), t?.realMeters ?? 0);
       add(`Type ${type} — ${label}`, 'Volées ratées', fr.filter(r => r.statut === 'Raté').length, t?.ratees ?? 0);
     }
-    add(`Mois — ${label}`, 'Métrage réalisé du minage (détail par type)', sum(rowsOf(m, isMin), 'rendement'), tb.total.realMeters);
+    add(`Mois — ${label}`, 'Métrage réalisé du minage (détail par type)', sumMet(rowsOf(m, isMin)), tb.total.realMeters);
     const sondFile = rowsOf(m, r => r.operation === 'Sondage T28');
     add(`Mois — ${label}`, 'Sondages T28 (mètres réalisés)', sum(sondFile.filter(r => r.statut !== 'Raté'), 'rendement'), tb.sondage.meters);
     add(`Mois — ${label}`, 'Sondages T28 (lignes)', sondFile.length, tb.sondage.lines);
     add(`Mois — ${label}`, 'Sondages T28 (sondages différents)', new Set(sondFile.map(r => r.sondageNo)).size, tb.sondage.sondages);
     add(`Mois — ${label}`, 'Volées', rowsOf(m, r => isMin(r) && r.volee).length, sRounds);
-    add(`Mois — ${label}`, 'Rendement total = minage + sondage T28 (fichier SMI)', file.rendement, sMet + ann.sondageMeters);
+    add(`Mois — ${label}`, 'Rendement total = minage + sondage T28 (fichier SMI, hors creusements divers)', file.rendement - dfMetersOf(rowsOf(m)), sMet + ann.sondageMeters);
     add(`Mois — ${label}`, 'ANFO (kg)', file.anfo, days.reduce((s, d) => s + d.totalAnfo, 0) + ann.anfo);
     add(`Mois — ${label}`, 'Tovex (kg)', file.tovex, days.reduce((s, d) => s + d.totalTovex, 0) + ann.tovex);
     add(`Mois — ${label}`, 'Amorces', file.amorces, days.reduce((s, d) => s + d.totalAmorces, 0) + ann.amorces);
@@ -106,7 +121,7 @@ export function checkPlatformTotals(parsed: ParsedSmi, docs: PlatformDocs): Chec
       const fs = m ? parsed.fileTotals.bySector[s][m] : parsed.fileTotals.bySector[s].period;
       const agg = sec.sectors.find(x => x.name === s)!;
       const annS = annexTotals(regsOf(m), { rowFilter: (row) => normalizeSectorName(recordSectorOf(row, chantiers)) === s });
-      add(`Secteur ${s} — ${label}`, 'Rendement total = minage + sondage', fs.rendement, agg.realMet + annS.sondageMeters);
+      add(`Secteur ${s} — ${label}`, 'Rendement total = minage + sondage (hors creusements divers)', fs.rendement - dfMetersOf(rowsOf(m, r => r.sector === s)), agg.realMet + annS.sondageMeters);
       add(`Secteur ${s} — ${label}`, 'ANFO (kg)', fs.anfo, agg.anfo + annS.anfo);
       add(`Secteur ${s} — ${label}`, 'Tovex (kg)', fs.tovex, agg.tovex + annS.tovex);
       add(`Secteur ${s} — ${label}`, 'Boulons', fs.boulons, annS.bolts);
@@ -117,7 +132,7 @@ export function checkPlatformTotals(parsed: ParsedSmi, docs: PlatformDocs): Chec
 
   // Par chantier (page Chantiers)
   for (const c of chantiers) {
-    const expected = sum(parsed.rows.filter(r => isMin(r) && r.ouvrage === c.name && r.statut !== 'Raté'), 'rendement');
+    const expected = sumMet(parsed.rows.filter(r => isMin(r) && r.ouvrage === c.name && r.statut !== 'Raté'));
     add('Chantiers', c.name, expected, computeChantierRealMeterage(regs, c as any, chantiers as any));
   }
 
@@ -137,7 +152,7 @@ export function checkPlatformTotals(parsed: ParsedSmi, docs: PlatformDocs): Chec
   // Par barre (moyennes : volées réalisées avec des mètres) et par type, calculés par la plateforme
   const consAll = totalsOfMinage(minageRowsOfDocs(regs));
   const expBarAvg: BarTotalsMap = {};
-  parsed.rows.filter(r => isMin(r) && r.volee && r.rendement > 0).forEach(r => addToBarTotals(expBarAvg, r.barre, r.rendement, 1));
+  parsed.rows.filter(r => isMin(r) && r.volee && met(r) > 0).forEach(r => addToBarTotals(expBarAvg, r.barre, r.rendement, 1));
   Object.keys(expBarAvg).forEach(b => {
     add('Moyennes par barre (registre consolidé)', `${b} — mètres`, (expBarAvg as any)[b].meters, (consAll.byBar as any)[b]?.meters || 0);
     add('Moyennes par barre (registre consolidé)', `${b} — volées`, (expBarAvg as any)[b].rounds, (consAll.byBar as any)[b]?.rounds || 0);
@@ -145,7 +160,7 @@ export function checkPlatformTotals(parsed: ParsedSmi, docs: PlatformDocs): Chec
   add('Moyennes par barre (registre consolidé)', 'Aucune barre en trop', Object.keys(expBarAvg).length, Object.keys(consAll.byBar).length);
   const secAll = computeSectorAggregates(aligned() as any, chantiers).sectors;
   const expTypeAll: TypeTotals = {};
-  parsed.rows.filter(r => isMin(r) && r.statut !== 'Raté').forEach(r => addToTypeTotals(expTypeAll, r.operation as any, r.rendement, r.volee ? 1 : 0));
+  parsed.rows.filter(r => isMin(r) && r.statut !== 'Raté').forEach(r => addToTypeTotals(expTypeAll, r.operation as any, met(r), r.volee ? 1 : 0));
   Object.keys(expTypeAll).forEach(t => {
     const actM = secAll.reduce((s, x) => s + ((x.byType as any)[t]?.meters || 0), 0);
     const actR = secAll.reduce((s, x) => s + ((x.byType as any)[t]?.rounds || 0), 0);
@@ -159,7 +174,7 @@ export function checkPlatformTotals(parsed: ParsedSmi, docs: PlatformDocs): Chec
   people.forEach(mat => {
     const mine = parsed.rows.filter(r => isMin(r) && r.mineur?.matricule === mat);
     const st: any = rh.get(mat);
-    add('Dossier RH (mineur)', `${mat} — mètres de minage`, sum(mine.filter(r => r.statut !== 'Raté'), 'rendement'), st?.mineur?.meters ?? 0);
+    add('Dossier RH (mineur)', `${mat} — mètres de minage`, sumMet(mine.filter(r => r.statut !== 'Raté')), st?.mineur?.meters ?? 0);
     add('Dossier RH (mineur)', `${mat} — volées`, mine.filter(r => r.volee).length, st?.mineur?.rounds ?? 0);
   });
   // Sondage T28 et ancrage : à part, par personne (mineur ou aide de la ligne)

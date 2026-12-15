@@ -1,17 +1,16 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { 
-  Target, 
-  Box, 
-  Compass, 
-  Flame, 
-  ShieldCheck, 
-  TrendingUp, 
-  GraduationCap, 
-  ChevronLeft, 
+import {
+  Target,
+  Box,
+  Compass,
+  Flame,
+  ShieldCheck,
+  TrendingUp,
+  GraduationCap,
+  ChevronLeft,
   ArrowRight,
   Layers,
-  Crown,
   Sparkles,
   Ruler,
   BookOpen

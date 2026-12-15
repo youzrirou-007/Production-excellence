@@ -3,16 +3,9 @@ import { t } from '../data/mineurParfaitTranslations';
 import { IllustrationPurge, IllustrationForage, IllustrationSoufflage, IllustrationPortanole } from '../components/Illustrations';
 import { PhotoBannerBg } from '../components/PhotoBanner';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  ChevronDown, 
-  ChevronUp, 
-  Check, 
-  Info, 
-  AlertTriangle, 
-  HardHat, 
-  ArrowRight,
-  Sliders,
-  Sparkles
+import {
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 interface Hole {

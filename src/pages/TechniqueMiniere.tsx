@@ -1,15 +1,9 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Wrench, 
-  ChevronLeft, 
-  Compass, 
-  Layers, 
-  Flame, 
-  Activity, 
-  HelpCircle,
+import {
+  Wrench,
+  ChevronLeft,
   Crown,
-  Grid,
   LayoutGrid
 } from 'lucide-react';
 

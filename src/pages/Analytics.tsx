@@ -18,6 +18,7 @@ import { buildDaySummaries, type DaySummary } from '../lib/daySummaries';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { isSealedRegister } from '../lib/registerStatus';
 import { recordSectorOf, normalizeSectorName, rateOf } from '../lib/sectorAggregates';
+import { countedRealMeters, countsInMeterRatios, isCreusementDivers, liveRegisterMeters } from '../lib/meterageGate';
 import { subscribeShared } from '../lib/sharedData';
 import { shiftDay } from '../lib/dateWindows';
 
@@ -236,11 +237,7 @@ export const Analytics: React.FC = () => {
         // Minage
         const minage = pData.minage || [];
         minage.forEach((r: any) => {
-          const row = reelOf(r);
-          const rMet = row.realMeterage !== undefined && row.realMeterage !== null
-            ? row.realMeterage
-            : (row.meterage !== undefined ? row.meterage : 0);
-          dayMeterage += Number(rMet) || 0;
+          dayMeterage += liveRegisterMeters(r); // porte du métrage : un creusement divers vaut 0 m
         });
 
         // Extraction
@@ -289,6 +286,7 @@ export const Analytics: React.FC = () => {
           const row = reelOf(r);
           const cId = row.chantierId || r.plan?.chantierId;
           if (!cId) return;
+          if (isCreusementDivers(r)) return; // porte du métrage : un creusement divers (payé au devis) n'est pas classé en mètres
 
           if (!stats[cId]) {
             const ch = chantiers.find(c => c.id === cId);
@@ -302,10 +300,7 @@ export const Analytics: React.FC = () => {
               totalRounds: 0,
             };
           }
-          const rMet = row.realMeterage !== undefined && row.realMeterage !== null
-            ? row.realMeterage
-            : (row.meterage !== undefined ? row.meterage : 0);
-          stats[cId].totalMeterage += Number(rMet || 0);
+          stats[cId].totalMeterage += liveRegisterMeters(r);
           stats[cId].totalRounds += Number(row.realRounds || 0);
         });
       });
@@ -578,17 +573,6 @@ export const Analytics: React.FC = () => {
           const advance18 = Number(platformSettings?.advance_18m) > 0 ? Number(platformSettings.advance_18m) : 1.7;
           const advance24 = Number(platformSettings?.advance_24m) > 0 ? Number(platformSettings.advance_24m) : 2.3;
 
-          // Gabarit d'une ligne : celui de la ligne, sinon celui du chantier. Inconnu → la ligne n'entre PAS dans la comparaison au théorique
-          // (avant : un gabarit inconnu était compté comme 9 m², ce qui faussait les écarts).
-          const gabaritOfRow = (r: any, row: any): string | null => {
-            const g = Number(row.gallerySize ?? r.plan?.gallerySize);
-            if (g === 9) return '9m2';
-            if (g === 12) return '12m2';
-            const cId = row.chantierId || r.plan?.chantierId;
-            const gt = String((cId && chantiers.find(c => c.id === cId)?.galleryType) || '');
-            return gt.startsWith('9m2') || gt.startsWith('12m2') ? gt : null;
-          };
-
           const explosifStats = {
             totalAnfo: 0,
             totalTovex: 0,
@@ -597,6 +581,8 @@ export const Analytics: React.FC = () => {
             totalRounds: 0,
             failedRounds: 0,
             theoreticalMeterage: 0,
+            // ANFO des seules lignes comptées au mètre (jamais un creusement divers) : base de l'ANFO au mètre
+            ratioAnfo: 0,
             byMiner: {} as Record<string, {
               code: string;
               name: string;
@@ -605,6 +591,7 @@ export const Analytics: React.FC = () => {
               amorces: number;
               meterage: number;
               rounds: number;
+              ratioAnfo: number;
               ratioAnfoPerMeter: number;
               ratioAnfoPerRound: number;
               knownRounds: number;
@@ -625,8 +612,10 @@ export const Analytics: React.FC = () => {
                 const itemAnfo = Number(row.anfo) || 0;
                 const itemTovex = Number(row.tovex) || 0;
                 const itemAmorces = Number(row.amorces ?? row.ammorces) || 0;
-                const vMet = Number(row.realMeterage) || 0;
+                // Porte du métrage : un creusement divers vaut 0 m et ses volées/explosifs restent hors des ratios « par mètre »
+                const vMet = countedRealMeters(r);
                 const vRounds = Number(row.realRounds) || 0;
+                const inRatio = countsInMeterRatios(r);
 
                 if (row.volee_ratee === true) explosifStats.failedRounds += 1;
                 explosifStats.totalAnfo += itemAnfo;
@@ -634,11 +623,12 @@ export const Analytics: React.FC = () => {
                 explosifStats.totalAmorces += itemAmorces;
                 explosifStats.totalMeterage += vMet;
                 explosifStats.totalRounds += vRounds;
+                if (inRatio) explosifStats.ratioAnfo += itemAnfo;
 
                 // Avancée théorique de la barre de la ligne (réglage de l'Administration) ; barre inconnue : rien de théorique
                 const rb = barOfRow(r);
                 const adv = rb === '2.4m' ? advance24 : rb === '1.8m' ? advance18 : rb ? advanceOf(rb) : 0;
-                explosifStats.theoreticalMeterage += vRounds * adv;
+                if (inRatio) explosifStats.theoreticalMeterage += vRounds * adv;
 
                 const key = (row.minerMatricule || '').trim().toUpperCase() || 'NON RENSEIGNÉ';
                 if (!explosifStats.byMiner[key]) {
@@ -650,6 +640,7 @@ export const Analytics: React.FC = () => {
                     amorces: 0,
                     meterage: 0,
                     rounds: 0,
+                    ratioAnfo: 0,
                     ratioAnfoPerMeter: 0,
                     ratioAnfoPerRound: 0,
                     knownRounds: 0,
@@ -664,6 +655,7 @@ export const Analytics: React.FC = () => {
                 miner.amorces += itemAmorces;
                 miner.meterage += vMet;
                 miner.rounds += vRounds;
+                if (inRatio) miner.ratioAnfo += itemAnfo;
 
                 // Théorique par type d'avancement, section et barre (réglages de l'Administration) ; null = ligne exclue
                 const theo = vRounds > 0 ? theoreticalAnfoOfRow(r, chantiers) : null;
@@ -677,12 +669,12 @@ export const Analytics: React.FC = () => {
           });
 
           Object.values(explosifStats.byMiner).forEach(miner => {
-            miner.ratioAnfoPerMeter = miner.meterage > 0 ? (miner.anfo / miner.meterage) : 0;
+            miner.ratioAnfoPerMeter = miner.meterage > 0 ? (miner.ratioAnfo / miner.meterage) : 0;
             miner.ratioAnfoPerRound = miner.rounds > 0 ? (miner.anfo / miner.rounds) : 0;
           });
 
           const globalRatioAnfoPerMeter = explosifStats.totalMeterage > 0
-            ? explosifStats.totalAnfo / explosifStats.totalMeterage
+            ? explosifStats.ratioAnfo / explosifStats.totalMeterage
             : 0;
 
           const prodByDate = new Map<string, any>(filteredProduction.map(d => [dateOfDoc(d), d]));
@@ -692,6 +684,7 @@ export const Analytics: React.FC = () => {
             let dailyAnfo = 0;
             let dailyTovex = 0;
             let dailyMeterage = 0;
+            let dailyRatioAnfo = 0;
 
             if (prodDoc) {
               POSTES.forEach(pKey => {
@@ -700,7 +693,8 @@ export const Analytics: React.FC = () => {
                   if (!row) return;
                   dailyAnfo += Number(row.anfo || 0);
                   dailyTovex += Number(row.tovex || 0);
-                  dailyMeterage += Number(row.realMeterage || 0);
+                  dailyMeterage += countedRealMeters(r);
+                  if (countsInMeterRatios(r)) dailyRatioAnfo += Number(row.anfo || 0);
                 });
               });
             }
@@ -710,7 +704,7 @@ export const Analytics: React.FC = () => {
               formattedDate: frDayMonth(h.date),
               totalAnfo: dailyAnfo,
               totalTovex: dailyTovex,
-              ratioAnfoPerMeter: dailyMeterage > 0 ? (dailyAnfo / dailyMeterage) : 0
+              ratioAnfoPerMeter: dailyMeterage > 0 ? (dailyRatioAnfo / dailyMeterage) : 0
             };
           });
 

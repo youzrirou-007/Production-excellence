@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, AlertTriangle, Wind, Zap, ArrowRight, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Wind } from 'lucide-react';
 
 interface DrillingCleanHoleGraphicProps {
   mode?: 'interactive' | 'static';

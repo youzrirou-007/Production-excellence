@@ -30,7 +30,8 @@ import {
 import { format, parseISO } from 'date-fns';
 import { chartTooltipFormatter, toFixedFr, axisTickFr } from '../lib/formatNumber';
 import { plannedMeterageOf, planningIdForProductionDate, productionDateForPlanningId, type AdvanceSettings } from '../lib/plannedMeterage';
-import { serverNow, serverMiningDayStr } from '../lib/serverClock';
+import { countedRealMeters, countsInMeterRatios } from '../lib/meterageGate';
+import { serverMiningDayStr } from '../lib/serverClock';
 
 interface HistoryTrendsProps {
   allProductionDocs: any[];
@@ -100,6 +101,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
       let met18 = 0, rnd18 = 0, met24 = 0, rnd24 = 0;
       let realAnfo = 0;
       let realTovex = 0;
+      let ratioAnfo = 0; // ANFO des seules lignes comptées au mètre (jamais un creusement divers)
       // Agents distincts du jour : règle unique partagée (lib/presence)
       const presentAgents = presentAgentsOfRegister(pDoc, chantiers);
 
@@ -111,10 +113,12 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
           (post.minage || []).forEach((row: any) => {
             if (isTargetSector(getRecordSectorGroup(row))) {
               const r = row.reel || row || {};
-              realMet += Number(r.realMeterage || 0);
+              // Porte du métrage : un creusement divers (payé au devis) vaut 0 m
+              realMet += countedRealMeters(row);
               realRounds += Number(r.realRounds || 0);
+              if (countsInMeterRatios(row)) ratioAnfo += Number(r.anfo || 0);
               {
-                const vMet = Number(r.realMeterage || 0);
+                const vMet = countedRealMeters(row);
                 const vRnd = Number(r.realRounds || 0);
                 if (countsInYieldAverage(vMet, vRnd, r.volee_ratee)) {
                   const bar = barOfRow(row);
@@ -205,7 +209,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
       } catch(e){}
 
       const totalExplosives = realAnfo; // ANFO seul (Tovex et amorces à part)
-      const specificExplosive = realMet > 0 ? totalExplosives / realMet : null;
+      const specificExplosive = realMet > 0 ? ratioAnfo / realMet : null;
       // Un jour passé planifié sans registre scellé : son prévu compte dans le cumul, mais il n'a pas de « réalisé » à tracer
       const hasRegister = prodByDate.has(dateStr);
 

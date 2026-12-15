@@ -15,11 +15,8 @@ interface Step5Props {
 
 export const Step5DetonationSequence: React.FC<Step5Props> = ({
   step5Sequence,
-  setStep5Sequence,
   step5SequenceSuccess,
   step5SequenceSubmitted,
-  step5Q,
-  setStep5Q,
   moveSequenceItem,
   handleStep5VerifyOrder
 }) => {

@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { FormationSchemaViewer, FormationBlastStep } from './FormationSchemaViewer';
 import { GabaritType } from './types';
-import { Flame, ShieldAlert, BarChart3, Sparkles, Activity, Layers, Radio } from 'lucide-react';
+import { Flame, ShieldAlert, BarChart3, Activity, Radio } from 'lucide-react';
 
 export const LivingModulePreview: React.FC<{
   moduleId: string;
   category: 'schema' | 'explosifs' | 'securite' | 'diagnostic';
   schemaType?: GabaritType;
-}> = ({ moduleId, category, schemaType }) => {
+}> = ({ category, schemaType }) => {
   const [activeStep, setActiveStep] = useState<FormationBlastStep>('bouchon');
   const [isHovered, setIsHovered] = useState(false);
 

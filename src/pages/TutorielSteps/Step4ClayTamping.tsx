@@ -17,7 +17,6 @@ interface Step4Props {
 
 export const Step4ClayTamping: React.FC<Step4Props> = ({
   draggedSlots,
-  setDraggedSlots,
   step4OrderError,
   step4OrderSuccess,
   step4SliderVal,

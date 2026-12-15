@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, ClipboardList, Eye, Trash2 } from 'lucide-react';
 import { toFixedFr } from '../lib/formatNumber';
 import { productionDateForPlanningId } from '../lib/plannedMeterage';
+import { countedStoredMeterage } from '../lib/meterageGate';
 
 /* ──────────────────────────────────────────────────────────────────────────
    Cahiers de planification en calendrier (page Planification › Cahiers).
@@ -46,7 +47,8 @@ export const PlanningCahiersCalendar: React.FC<{
 
   const stats = (r: any) => {
     const main = (r?.minageRows || []).filter((x: any) => !isVoleeRow(x));
-    return { chantiers: main.length, metres: main.reduce((t: number, x: any) => t + (Number(x.meterage) || 0), 0) };
+    // Porte du métrage : un creusement divers est payé au devis (jamais de mètres prévus)
+    return { chantiers: main.length, metres: main.reduce((t: number, x: any) => t + countedStoredMeterage(x), 0) };
   };
 
   const [y, mo] = month.split('-').map(Number);

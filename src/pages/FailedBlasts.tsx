@@ -16,7 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { collection, query, onSnapshot, doc, deleteDoc, where } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, where } from 'firebase/firestore';
 import { serverNow } from '../lib/serverClock';
 import { submitApprovalRequest } from '../lib/approvals';
 import { getFreeWindowMs, getFreeWindowHours } from '../lib/operationalDelays';

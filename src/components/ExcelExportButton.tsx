@@ -1,5 +1,6 @@
 import React from 'react';
 import { ANNEX_TYPES, readAnnexType } from '../lib/operationTypes';
+import { countedStoredMeterage, isCreusementDivers } from '../lib/meterageGate';
 import { annexDetailText } from '../lib/annexPlanRow';
 import { FileSpreadsheet } from 'lucide-react';
 import logoImg from '../assets/images/excellence_logo.png';
@@ -474,7 +475,8 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
             let tM = 0, tA = 0, tT = 0, tAm = 0, tV = 0;
             secRows.forEach(r => {
               const rounds = num(r.plannedRounds ?? r.realRounds);
-              tM += num(r.meterage); tA += num(r.anfo); tT += num(r.tovex); tAm += num(r.amorces); tV += rounds;
+              // Porte du métrage : un creusement divers est payé au devis (jamais de mètres)
+              tM += countedStoredMeterage(r); tA += num(r.anfo); tT += num(r.tovex); tAm += num(r.amorces); tV += rounds;
               dataRow(ws, [
                 chantierCell(r.chantierId),
                 r.advanceType || '—',
@@ -483,7 +485,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
                 r.gallerySize ? `${r.gallerySize} m²` : '—',
                 r.barType ? `${String(r.barType).replace('m', '').replace('.', ',')} m` : '—',
                 rounds,
-                Number(num(r.meterage).toFixed(1)),
+                isCreusementDivers(r) ? 'Au devis' : Number(countedStoredMeterage(r).toFixed(1)),
                 Number(num(r.anfo).toFixed(1)),
                 Number(num(r.tovex).toFixed(1)),
                 num(r.amorces),

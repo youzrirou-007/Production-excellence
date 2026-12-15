@@ -1,19 +1,14 @@
 import React, { useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Award, 
-  ShieldCheck, 
-  Download, 
-  Printer, 
-  X, 
-  CheckCircle2, 
-  Sparkles, 
-  QrCode,
-  Calendar,
-  User,
-  FileCheck
+import {
+  Award,
+  ShieldCheck,
+  Printer,
+  X,
+  CheckCircle2,
+  QrCode
 } from 'lucide-react';
-import { playSuccessChime, playUiClick } from '../../utils/audioFeedback';
+import { playUiClick } from '../../utils/audioFeedback';
 
 interface PrestigeCertificateModalProps {
   isOpen: boolean;

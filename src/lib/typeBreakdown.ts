@@ -12,6 +12,7 @@ import {
   type AdvanceType, type BarType,
 } from './operationTypes';
 import { plannedMeterageOf } from './plannedMeterage';
+import { liveRegisterMeters } from './meterageGate';
 
 const POSTES = ['poste1', 'poste2', 'poste3'] as const;
 const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -34,11 +35,14 @@ export interface TypeBreakdown {
   importedRows: number;
 }
 
-/** Note des mois repris du fichier SMI : le creusement divers garde les mètres du suivi (souvent 0 m par volée). */
+/**
+ * Note du creusement divers (porte du métrage, décision de Yahya) : payé au devis, il n'a jamais de mètres ;
+ * ses volées et ses volées ratées restent comptées. Affichée dès qu'un creusement divers apparaît dans le tableau.
+ */
 export const SMI_CREUSEMENT_NOTE =
-  "Creusement divers : métrage réalisé appliqué tel que fourni par le suivi « ACTIVITÉ HYDROMINES SMI » ; beaucoup de ces volées y sont tirées sans avancement (0 m), d'où un taux de réalisation bas.";
+  "Creusement divers (DF, niches…) : payé au devis, il n'a jamais de mètres, ni prévus ni réalisés, et n'entre dans aucun taux de réalisation ; ses volées et ses volées ratées restent comptées.";
 export const showSmiCreusementNote = (tb: TypeBreakdown): boolean =>
-  tb.importedRows > 0 && tb.types.some(t => t.type === 'Creusement divers');
+  tb.types.some(t => t.type === 'Creusement divers' && (t.realRounds > 0 || t.ratees > 0 || t.plannedRounds > 0));
 
 const empty = (): BreakdownCell => ({ plannedRounds: 0, plannedMeters: 0, realRounds: 0, realMeters: 0, ratees: 0 });
 const add = (a: BreakdownCell, b: BreakdownCell) => {
@@ -66,8 +70,8 @@ export function typeBreakdown(registers: any[]): TypeBreakdown {
       c.plannedMeters = r6(c.plannedMeters + (planned ? plannedMeterageOf(plan) : 0));
       if (reel.volee_ratee === true) c.ratees += 1;
       else {
-        const raw = reel.realMeterage !== undefined && reel.realMeterage !== null ? reel.realMeterage : reel.meterage;
-        c.realMeters = r6(c.realMeters + num(raw));
+        // Porte du métrage : un creusement divers (payé au devis) vaut 0 m
+        c.realMeters = r6(c.realMeters + liveRegisterMeters(row));
         if (isVolee(reel)) c.realRounds += num(reel.realRounds) > 0 ? num(reel.realRounds) : 1;
       }
       cells.set(key, c);

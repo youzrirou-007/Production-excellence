@@ -17,7 +17,6 @@ const RhPodium = lazy(() => import('../components/dt/RhPodium').then(m => ({ def
 // Outil de génération PDF embarqué directement dans le rapport mensuel exporté (fichier HTML autonome)
 // pour ne plus dépendre d'un chargement depuis Internet (cdnjs) au moment du clic « Télécharger ».
 import { calculateAssistantMinerStats } from '../lib/rhCalculations';
-import { getExplosifsData } from './TechniqueMiniere/explosifsCalc';
 import { isDateInMonthPeriod, monthKeyForDate, getMonthPeriod, previousMonthKey, ClosuresMap } from '../lib/closurePeriods';
 import { motion } from 'motion/react';
 import {
@@ -27,8 +26,15 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
-  collection, doc, query, where, orderBy, limit,
-  onSnapshot, setDoc, updateDoc, arrayUnion, writeBatch
+  collection,
+  doc,
+  query,
+  where,
+  orderBy,
+  limit,
+  onSnapshot,
+  arrayUnion,
+  writeBatch
 } from 'firebase/firestore';
 import { format } from 'date-fns';
 import { toFixedFr, fmtNum } from '../lib/formatNumber';
@@ -46,7 +52,7 @@ import { planningIdForProductionDate } from '../lib/plannedMeterage';
 import { isSealedRegister } from '../lib/registerStatus';
 import { collectBlastRows, totalsOf as blastTotalsOf, BLAST_SECTORS } from '../lib/blastReview';
 import type { JournalDayData, JournalPoste, PosteStatus } from '../components/dt/JournalDay';
-import { explosifsEcartState, EXPLOSIFS_ECART_TOLERANCE_PCT, gabaritOfMinageRow } from '../lib/explosifsDeviation';
+import { explosifsEcartState, EXPLOSIFS_ECART_TOLERANCE_PCT } from '../lib/explosifsDeviation';
 import { addDaysStr, formatDateFr } from '../lib/wagonsTarget';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { detectMinageGapsForDoc, isResolvedStatus } from '../lib/nonRealisation';
@@ -61,6 +67,7 @@ import { MineShaft, type ShaftLevel } from '../components/dt/MineShaft';
 import { SectorDials } from '../components/dt/SectorDials';
 import { BureFocus } from '../components/dt/BureFocus';
 import { rowReal, findChantierForRow } from '../lib/chantierProgress';
+import { countedRealMeters, countsInMeterRatios } from '../lib/meterageGate';
 import { theoreticalAnfoOfRow as theoreticalAnfoOfRowLib } from '../lib/theoreticalAnfo';
 import { buildCertifier } from '../lib/certification';
 import { computeRh } from '../lib/rhDossier';
@@ -802,8 +809,8 @@ export const EspaceDT: React.FC = () => {
         (doc?.postes?.[pKey]?.minage || []).forEach((r: any) => {
           const sec = sectorKeyOf(r);
           if (!sec) return;
-          const row = r.reel || r;
-          const meterage = Number(row.realMeterage || 0);
+          // Porte du métrage : un creusement divers (payé au devis) vaut 0 m
+          const meterage = countedRealMeters(r);
           // Même recherche que Chantiers et Alertes : identifiant, plan, puis nom.
           const rr = rowReal(r);
           const chantier = findChantierForRow(allChantiers, rr.chantierId, rr.chantierNames, docDate);
@@ -841,7 +848,8 @@ export const EspaceDT: React.FC = () => {
       .map((c: any) => ({
         type: c.type as string, bar: c.bar as string | null,
         rounds: c.rounds, ratees: c.ratees, meters: c.meters, planRounds: c.planRounds, planMeters: c.planMeters,
-        avg: c.rounds > 0 ? c.meters / c.rounds : null,
+        // Creusement divers : payé au devis, jamais de moyenne en mètres
+        avg: c.rounds > 0 && c.type !== 'Creusement divers' ? c.meters / c.rounds : null,
       }));
     // Le taux du cadran porte sur les opérations d'avancement seules (décision de Yahya, 4 déc. 2026).
     const avancementOf = (activity: Record<string, any>) => Object.values(activity || {})
@@ -859,7 +867,7 @@ export const EspaceDT: React.FC = () => {
       const contribution = totalReel > 0 ? ((v.realMet + sondage) / totalReel) * 100 : 0;
       const chantierBreakdown = Object.entries(byChantier[v.name] || {})
         .map(([, v]) => ({ chantier: v.label, meterage: v.meters }))
-        .sort((a, b) => b.meterage - a.meterage);
+        .sort((a, b) => b.meterage - a.meterage); // métrage déjà filtré (somme de countedRealMeters par chantier)
       return {
         name: v.name,
         reel: av.real, plan: av.plan, pct,
@@ -872,7 +880,7 @@ export const EspaceDT: React.FC = () => {
           petards: annex?.petards || 0, madHours: annex?.madHours || 0,
         },
         contribution,
-        rounds: v.realRounds, vol: v.realVol, planVol: v.planVol, volPct,
+        rounds: v.realRounds, ratioRounds: v.ratioRounds, vol: v.realVol, planVol: v.planVol, volPct,
         anfoPerMeter: v.realMet > 0 ? v.specificAnfo : null,
         anfo: v.anfo, tovex: v.tovex,
         chantierBreakdown,
@@ -1032,6 +1040,8 @@ export const EspaceDT: React.FC = () => {
       month: string;
       totalReel: number;
       totalAnfo: number;
+      /** ANFO des seules lignes comptées au mètre (jamais un creusement divers) : pour l'ANFO au mètre. */
+      ratioAnfo: number;
       totalWagonsReel: number;
       daysCount: number;
       knownAnfo: number;
@@ -1046,7 +1056,7 @@ export const EspaceDT: React.FC = () => {
       const month = resolveClosureMonth(dateStr); // mois de clôture (Règle B), pas mois calendaire
 
       if (!statsMap[month]) {
-        statsMap[month] = { month, totalReel: 0, totalAnfo: 0, totalWagonsReel: 0, daysCount: 0, knownAnfo: 0, theorAnfo: 0, unknownRounds: 0, totalRounds: 0 };
+        statsMap[month] = { month, totalReel: 0, totalAnfo: 0, ratioAnfo: 0, totalWagonsReel: 0, daysCount: 0, knownAnfo: 0, theorAnfo: 0, unknownRounds: 0, totalRounds: 0 };
       }
 
       const current = statsMap[month];
@@ -1059,8 +1069,10 @@ export const EspaceDT: React.FC = () => {
           const row = r.reel || r;
           if (!row) return;
           const anfo = Number(row.anfo || 0);
-          current.totalReel += Number(row.realMeterage || 0);
+          // Porte du métrage : un creusement divers vaut 0 m et son ANFO reste hors de l'ANFO au mètre
+          current.totalReel += countedRealMeters(r);
           current.totalAnfo += anfo;
+          if (countsInMeterRatios(r)) current.ratioAnfo += anfo;
           current.totalRounds += Number(row.realRounds || row.rounds || 0);
           const theo = theoreticalAnfoOfRow(r);
           if (theo === null) current.unknownRounds += Number(row.realRounds || row.rounds || 0) || (row.volee_ratee === true ? 1 : 0);
@@ -1101,6 +1113,7 @@ export const EspaceDT: React.FC = () => {
       const gap: number | null = comparable ? declaredOnAtt - geometreMeters : null;
       const gapPct: number | null = comparable ? computeEcartPctActual(geometreMeters, declaredOnAtt) : null;
       const anfo = stats ? stats.totalAnfo : 0;
+      const ratioAnfo = stats ? stats.ratioAnfo : 0;
       return {
         month, // YYYY-MM
         declaredMeters,
@@ -1111,7 +1124,7 @@ export const EspaceDT: React.FC = () => {
         gapPct,
         anfo,
         wagons: stats ? stats.totalWagonsReel : 0,
-        specificCharge: declaredMeters > 0 ? anfo / declaredMeters : null,
+        specificCharge: declaredMeters > 0 ? ratioAnfo / declaredMeters : null,
         rounds: stats ? stats.totalRounds : 0,
         daysCount: stats ? stats.daysCount : 0,
         isCurrent: month === currentClosureMonth,
@@ -1138,12 +1151,14 @@ export const EspaceDT: React.FC = () => {
     let monthlyAmorces = 0;
     let monthlyMeterage = 0;
     let monthlyRounds = 0;
+    // Explosifs des seules lignes comptées au mètre (porte du métrage) : pour les ratios « par mètre »
+    let ratioAnfo = 0, ratioTovex = 0, ratioAmorces = 0;
     let monthlyTheorAnfo = 0;
     let knownAnfo = 0;      // ANFO des lignes dont le gabarit est connu : seul comparable au théorique
     let unknownRounds = 0;  // volées sans gabarit connu : exclues de la comparaison
     // Mêmes sommes, jour par jour et secteur par secteur (Bure compté dans Imiter Est).
     const byDay: Record<string, { theo: number; known: number }> = {};
-    const bySector: Record<string, { anfo: number; tovex: number; meters: number; theo: number; known: number }> = {};
+    const bySector: Record<string, { anfo: number; tovex: number; meters: number; theo: number; known: number; ratioAnfo: number }> = {};
 
     // Théorique = calcul technique (getExplosifsData), ligne par ligne selon la galerie (9/12 m²) et la barre (1,8 m / 2,4 m).
     allProductionDocs
@@ -1161,16 +1176,20 @@ export const EspaceDT: React.FC = () => {
             const anfo = Number(row.anfo || 0);
             const rnd = Number(row.realRounds || row.rounds || 0);
             const sk = sectorKeyOf(r) || 'Non renseigné';
-            const sec = (bySector[sk] = bySector[sk] || { anfo: 0, tovex: 0, meters: 0, theo: 0, known: 0 });
+            const sec = (bySector[sk] = bySector[sk] || { anfo: 0, tovex: 0, meters: 0, theo: 0, known: 0, ratioAnfo: 0 });
+            // Porte du métrage : un creusement divers vaut 0 m et ses explosifs restent hors des ratios « par mètre »
+            const meters = countedRealMeters(r);
+            const inRatio = countsInMeterRatios(r);
 
             monthlyAnfo += anfo;
             monthlyTovex += Number(row.tovex || 0);
             monthlyAmorces += Number(row.amorces || row.ammorces || 0);
-            monthlyMeterage += Number(row.realMeterage || 0);
+            monthlyMeterage += meters;
             monthlyRounds += rnd;
+            if (inRatio) { ratioAnfo += anfo; ratioTovex += Number(row.tovex || 0); ratioAmorces += Number(row.amorces || row.ammorces || 0); sec.ratioAnfo += anfo; }
             sec.anfo += anfo;
             sec.tovex += Number(row.tovex || 0);
-            sec.meters += Number(row.realMeterage || 0);
+            sec.meters += meters;
 
             const theo = theoreticalAnfoOfRow(r);
             if (theo === null) { unknownRounds += rnd || (row.volee_ratee === true ? 1 : 0); return; }
@@ -1185,10 +1204,13 @@ export const EspaceDT: React.FC = () => {
     const theorique = monthlyTheorAnfo;
     const ecart = knownAnfo - theorique;
     const ecartPct: number | null = theorique > 0 ? (ecart / theorique) * 100 : null;
-    const avgAnfoPerMeter = monthlyMeterage > 0 ? (monthlyAnfo / monthlyMeterage) : 0;
+    const avgAnfoPerMeter = monthlyMeterage > 0 ? (ratioAnfo / monthlyMeterage) : 0;
 
     return {
       monthlyAnfo,
+      ratioAnfo,
+      ratioTovex,
+      ratioAmorces,
       monthlyTovex,
       monthlyAmorces,
       monthlyMeterage,
@@ -1556,10 +1578,12 @@ export const EspaceDT: React.FC = () => {
         const mi = s.mineur, ai = s.aide;
         if (mi.postes > 0) miners.push({ matricule: mat, name: explosifsNameOf(mat), postes: mi.postes, rounds: mi.rounds, vr: mi.vr,
           metersDecl: mi.meters, metersCert: mi.metersCert, anfoDecl: mi.anfo, anfoCert: mi.anfoCert, tovex: mi.tovexCert, amorces: mi.amorcesCert,
-          m18: mi.m18, r18: mi.r18, m24: mi.m24, r24: mi.r24, m18Cert: mi.m18Cert, m24Cert: mi.m24Cert, theo: mi.theo, knownAnfoDecl: mi.knownAnfo, knownAnfoCert: mi.knownAnfoCert });
+          m18: mi.m18, r18: mi.r18, m24: mi.m24, r24: mi.r24, m18Cert: mi.m18Cert, m24Cert: mi.m24Cert, theo: mi.theo, knownAnfoDecl: mi.knownAnfo, knownAnfoCert: mi.knownAnfoCert,
+          ratioAnfoDecl: mi.ratioAnfo, ratioAnfoCert: mi.ratioAnfoCert, ratioTovex: mi.ratioTovexCert });
         if (ai.postes > 0) aides.push({ matricule: mat, name: explosifsNameOf(mat), postes: ai.postes, rounds: ai.rounds, vr: ai.vr,
           metersDecl: ai.meters, metersCert: ai.metersCert, anfoDecl: ai.anfo, anfoCert: ai.anfoCert, tovex: ai.tovexCert, amorces: ai.amorcesCert,
-          m18: ai.m18, r18: ai.r18, m24: ai.m24, r24: ai.r24, m18Cert: ai.m18Cert, m24Cert: ai.m24Cert, theo: ai.theo, knownAnfoDecl: ai.knownAnfo, knownAnfoCert: ai.knownAnfoCert });
+          m18: ai.m18, r18: ai.r18, m24: ai.m24, r24: ai.r24, m18Cert: ai.m18Cert, m24Cert: ai.m24Cert, theo: ai.theo, knownAnfoDecl: ai.knownAnfo, knownAnfoCert: ai.knownAnfoCert,
+          ratioAnfoDecl: ai.ratioAnfo, ratioAnfoCert: ai.ratioAnfoCert, ratioTovex: ai.ratioTovexCert });
       });
     }
     return { miners, aides };
@@ -1568,18 +1592,20 @@ export const EspaceDT: React.FC = () => {
   const explosifsSectors = useMemo(() => {
     const certifier = explosifsCert ? buildCertifier({ docs: allProductionDocs, closures, chantiers: certChantiersDT, attachements: allAttachements }) : null;
     const base: Record<string, any> = {};
-    (['Imiter 1', 'Imiter 2', 'Imiter Est'] as const).forEach(n => { base[n] = { name: n, metersDecl: 0, metersCert: 0, anfoDecl: 0, anfoCert: 0, tovex: 0, amorces: 0, rounds: 0, vr: 0, theo: 0, knownAnfoDecl: 0, knownAnfoCert: 0 }; });
+    (['Imiter 1', 'Imiter 2', 'Imiter Est'] as const).forEach(n => { base[n] = { name: n, metersDecl: 0, metersCert: 0, anfoDecl: 0, anfoCert: 0, tovex: 0, amorces: 0, rounds: 0, vr: 0, theo: 0, knownAnfoDecl: 0, knownAnfoCert: 0, ratioAnfoDecl: 0, ratioAnfoCert: 0, ratioTovex: 0 }; });
     allProductionDocs.forEach(d => {
       const ds = d.date || d.id; if (!ds || !isDateInMonthPeriod(ds, explosifsMonth, closures)) return;
       POSTE_KEYS_DT.forEach(pKey => (d.postes?.[pKey]?.minage || []).forEach((row: any) => {
         const sec = sectorKeyOf(row); if (!sec) return;
-        const r = row.reel || row; const m = Number(r.realMeterage || 0) || 0; const anfo = Number(r.anfo || 0) || 0;
+        // Porte du métrage : un creusement divers vaut 0 m et ses explosifs restent hors des ratios « par mètre »
+        const r = row.reel || row; const m = countedRealMeters(row); const anfo = Number(r.anfo || 0) || 0;
         const L = certifier ? certifier.lineOf(row, String(ds).substring(0, 10)) : null;
         const theo = theoreticalAnfoOfRowLib(row, allChantiers);
         const b = base[sec];
         b.metersDecl += m; b.metersCert += m * (L ? L.meterFactor : 1);
         b.anfoDecl += anfo; b.anfoCert += anfo * (L ? L.anfoFactor : 1);
         b.tovex += (Number(r.tovex || 0) || 0) * (L ? L.tovexFactor : 1); b.amorces += (Number(r.amorces || r.ammorces || 0) || 0) * (L ? L.amorcesFactor : 1);
+        if (countsInMeterRatios(row)) { b.ratioAnfoDecl += anfo; b.ratioAnfoCert += anfo * (L ? L.anfoFactor : 1); b.ratioTovex += (Number(r.tovex || 0) || 0) * (L ? L.tovexFactor : 1); }
         b.rounds += Number(r.realRounds || r.rounds || 0) || 0;   // volées réussies (comme le haut de l'onglet)
         if (r.volee_ratee === true) b.vr += 1;                    // volées ratées comptées à part
         if (theo !== null) { b.theo += theo; b.knownAnfoDecl += anfo; b.knownAnfoCert += anfo * (L ? L.anfoFactor : 1); }
@@ -3120,6 +3146,9 @@ export const EspaceDT: React.FC = () => {
                 amorces: expStats.monthlyAmorces,
                 meters: expStats.monthlyMeterage,
                 rounds: expStats.monthlyRounds,
+                ratioAnfo: expStats.ratioAnfo,
+                ratioTovex: expStats.ratioTovex,
+                ratioAmorces: expStats.ratioAmorces,
                 planMeters: explosifsHistory.reduce((t, d) => t + d.totalMeteragePlanned, 0),
                 theo: expStats.theorique,
                 knownAnfo: expStats.knownAnfo,
@@ -3135,6 +3164,7 @@ export const EspaceDT: React.FC = () => {
                 amorces: h.totalAmorces,
                 meters: h.totalMeterageRealised,
                 rounds: h.totalRounds,
+                ratioAnfo: h.ratioAnfo,
                 theo: expStats.byDay[h.date]?.theo || 0,
                 knownAnfo: expStats.byDay[h.date]?.known || 0,
               }))}
@@ -3145,6 +3175,7 @@ export const EspaceDT: React.FC = () => {
                 meters: expStats.bySector[name]?.meters || 0,
                 theo: expStats.bySector[name]?.theo || 0,
                 knownAnfo: expStats.bySector[name]?.known || 0,
+                ratioAnfo: expStats.bySector[name]?.ratioAnfo || 0,
               }))}
               onOpenDay={(d) => { pickJournalDate(d); setActiveTab('journal'); }}
             />

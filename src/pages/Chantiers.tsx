@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
 import { CountUp } from './Chantiers/CountUp';
-import { Plus, MapPin, Layers, Target, X, Upload, ImageIcon, Unlock, Lock, Trash2, CheckCircle, Search, Edit2, Flame, Clock, TrendingUp, TrendingDown, Calendar, CheckCircle2, AlertTriangle, Maximize2, Printer, ArrowRight, ChevronRight, ChevronLeft, Sparkles, Zap, Download, Copy, ExternalLink, RefreshCw, ArrowUpRight, ArrowDownRight } from 'lucide-react';
-import { collection, query, onSnapshot, addDoc, deleteDoc, doc, updateDoc, setDoc, deleteField, where } from 'firebase/firestore';
+import { Plus, MapPin, Layers, Target, X, Upload, ImageIcon, Unlock, Lock, Trash2, CheckCircle, Search, Edit2, Flame, Clock, TrendingUp, TrendingDown, Calendar, CheckCircle2, AlertTriangle, Maximize2, Printer, ArrowRight, ChevronRight, ChevronLeft, Sparkles, Zap, Download, Copy, ExternalLink, RefreshCw } from 'lucide-react';
+import { collection, query, onSnapshot, doc, deleteField, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useSite } from '../contexts/SiteContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -19,6 +19,7 @@ import { usePresentationMode, PresentationButton, PresentationBar, PRESENTATION_
 import { SectorDonut } from './Chantiers/SectorDonut';
 import { PhotoBannerBg } from '../components/PhotoBanner';
 import { chantierStartDate, chantierEndDate, findChantierForRow, rowReal } from '../lib/chantierProgress';
+import { countsInMeterRatios } from '../lib/meterageGate';
 import { plannedMeterageOf, productionDateForPlanningId } from '../lib/plannedMeterage';
 import { RED_BELOW_PCT } from '../lib/operationalAlerts';
 import { buildFailedBlastRegistry } from '../lib/failedBlasts';
@@ -26,14 +27,14 @@ import { fmtNum, fmtKg, fmtTovexKg, toFixedFr } from '../lib/formatNumber';
 import { isSealedRegister } from '../lib/registerStatus';
 import { isDateInMonthPeriod, getMonthPeriod, previousMonthKey, ClosuresMap } from '../lib/closurePeriods';
 import { classifyYield, classifyYieldOrNull, YIELD_THRESHOLDS, avgPerRound, formatYieldByBarText, barLabelOf } from '../lib/yieldClassification';
-import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, readAdvanceType, barsIn, typesIn, ALL_BARS, ADVANCE_TYPES, chantierAdvanceTypes, chantierSection, sectionLabel as sectionLabelTxt, type BarTotalsMap, type TypeTotals, type BarType, type AdvanceType, type SectionM2, type ChantierSondage } from '../lib/operationTypes';
+import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, readAdvanceType, barsIn, typesIn, ADVANCE_TYPES, chantierAdvanceTypes, chantierSection, sectionLabel as sectionLabelTxt, type BarTotalsMap, type TypeTotals, type BarType, type AdvanceType, type SectionM2, type ChantierSondage } from '../lib/operationTypes';
 import { ChantierTypeFields, SondagesEditor, chantierTypeError } from './Chantiers/ChantierTypeFields';
 import { countsInYieldAverage } from '../lib/yieldClassification';
 import { YieldByBar } from '../components/YieldByBar';
 import { confirmDialog } from '../components/ConfirmHost';
 import { notify } from '../components/ToastHost';
 import { KpiCard } from '../components/KpiCard';
-import { collectActivity, totalsByKind, dailyByKind, metersByChantier, ACTIVITY_FILTERS, ACTIVITY_KINDS, ACTIVITY_LABEL, ACTIVITY_COLOR, type ActivityFilter, type ActivityKind } from '../lib/chantierActivity';
+import { collectActivity, totalsByKind, metersByChantier, ACTIVITY_FILTERS, ACTIVITY_KINDS, ACTIVITY_LABEL, ACTIVITY_COLOR, type ActivityFilter, type ActivityKind } from '../lib/chantierActivity';
 import { ActivityTotalPlate } from './Chantiers/ActivityTotalPlate';
 import { ActivityTabs } from './Chantiers/ActivityTabs';
 import { subscribeShared } from '../lib/sharedData';
@@ -78,15 +79,20 @@ const mergeTypesInto = (into: TypeTotals, from?: TypeTotals | null) => {
  *  - totaux : toutes les lignes (mètres saisis, volées comptées) ;
  *  - moyennes par barre (1,8 / 2,4 m et `byBar`) : seulement les volées réalisées avec des mètres (`countsInYieldAverage`),
  *    chaque barre à part, cheminée comprise ;
- *  - par type d'avancement : toutes les lignes non ratées.
+ *  - par type d'avancement : toutes les lignes non ratées ;
+ *  - un creusement divers vaut 0 m (porte du métrage) : ses volées et son ANFO restent dans les totaux, mais pas dans
+ *    les moyennes ni dans l'ANFO au mètre (`ratioAnfo`).
  */
 function aggregateRecords(records: VoleeRecord[]) {
   let totalAnfo = 0, totalTovex = 0, totalAmorces = 0, totalRounds = 0, totalMeterage = 0;
+  // ANFO des seules lignes comptées au mètre (porte du métrage : jamais un creusement divers) → ratio « kg/m »
+  let ratioAnfo = 0;
   let rounds18m = 0, rounds24m = 0, meterage18m = 0, meterage24m = 0;
   const byBar: BarTotalsMap = {};
   const byType: TypeTotals = {};
   records.forEach(r => {
     totalAnfo += r.anfo || 0; totalTovex += r.tovex || 0; totalAmorces += r.amorces || 0;
+    if (countsInMeterRatios(r)) ratioAnfo += r.anfo || 0;
     totalRounds += r.realRounds; totalMeterage += r.realMeterage;
     if (countsInYieldAverage(r.realMeterage, r.realRounds, r.isRatee)) {
       if (r.barType === '2.4m') { rounds24m += r.realRounds; meterage24m += r.realMeterage; }
@@ -95,7 +101,7 @@ function aggregateRecords(records: VoleeRecord[]) {
     }
     if (!r.isRatee && r.advanceType) addToTypeTotals(byType, readAdvanceType(r), r.realMeterage, r.realRounds);
   });
-  return { totalAnfo, totalTovex, totalAmorces, totalRounds, totalMeterage: round6(totalMeterage), rounds18m, rounds24m, meterage18m, meterage24m, byBar, byType };
+  return { totalAnfo, ratioAnfo, totalTovex, totalAmorces, totalRounds, totalMeterage: round6(totalMeterage), rounds18m, rounds24m, meterage18m, meterage24m, byBar, byType };
 }
 
 /** Moyenne réelle (m/volée) de la barre qui a le plus de volées ; null sans volée. */
@@ -977,7 +983,7 @@ export const Chantiers: React.FC = () => {
     const { records, deblayageRecords } = raw;
     const chantierFailedBlasts = raw.failedBlasts;
     const agg = aggregateRecords(records);
-    const { totalAnfo, totalTovex, totalAmorces, rounds18m, rounds24m, meterage18m, meterage24m, byBar, byType, totalRounds } = agg;
+    const { totalAnfo, ratioAnfo, totalTovex, totalAmorces, rounds18m, rounds24m, meterage18m, meterage24m, byBar, byType, totalRounds } = agg;
     const failedRounds = chantierFailedBlasts.length;
     const totalTirsCount = totalRounds + failedRounds;
     // Aucun tir = pas de taux (jamais « 100 % » inventé)
@@ -1007,6 +1013,7 @@ export const Chantiers: React.FC = () => {
         byType,
         totalMeterage: effectiveMeterage,
         totalAnfo,
+        ratioAnfo,
         totalTovex,
         totalAmorces,
         estimatedRoundsLeft,
@@ -1033,7 +1040,7 @@ export const Chantiers: React.FC = () => {
     const currentFailed = monthKey === 'all' ? fullData.failedBlasts : fullData.failedBlasts.filter(fb => inPeriod(fb.date));
 
     const agg = aggregateRecords(currentRecords);
-    const { rounds18m, rounds24m, meterage18m, meterage24m, totalAnfo, totalTovex, totalAmorces, totalRounds, totalMeterage, byBar, byType } = agg;
+    const { rounds18m, rounds24m, meterage18m, meterage24m, totalAnfo, ratioAnfo, totalTovex, totalAmorces, totalRounds, totalMeterage, byBar, byType } = agg;
     const failedRounds = currentFailed.length;
     const totalTirs = totalRounds + failedRounds;
     const successRate: number | null = totalTirs > 0 ? Math.round((totalRounds / totalTirs) * 100) : null;
@@ -1064,6 +1071,7 @@ export const Chantiers: React.FC = () => {
       meterage18m: Number(meterage18m.toFixed(2)),
       meterage24m: Number(meterage24m.toFixed(2)),
       totalAnfo: Number(totalAnfo.toFixed(1)),
+      ratioAnfo,
       totalTovex: Number(totalTovex.toFixed(2)),
       totalAmorces,
       totalVolume: Number(totalVolume.toFixed(1)),
@@ -1159,12 +1167,6 @@ export const Chantiers: React.FC = () => {
     const level = barType ? classifyYieldOrNull(realMeterage, barType) : null;
     if (!level) return null;
     return level === 'performant' ? 'green' : level === 'faible' ? 'red' : 'orange';
-  };
-
-  // Couleur de texte d'une moyenne, selon les seuils de SA barre (1.8m et 2.4m ne sont jamais mélangées)
-  const yieldColorClass = (avg: number, bar: '1.8m' | '2.4m') => {
-    const level = classifyYield(avg, bar);
-    return level === 'performant' ? 'text-[#2E7A4C]' : level === 'faible' ? 'text-[#A44F2E]' : 'text-[#B45309]';
   };
 
   // Série pour la future courbe annuelle/journalière : un seul passage sur activeProductionDocs,
@@ -1331,7 +1333,7 @@ export const Chantiers: React.FC = () => {
       const byType: TypeTotals = {};
       let failedRounds = 0;
       let prevMonthMeterage = 0;
-      let totalAnfo = 0;
+      let totalAnfo = 0, ratioAnfo = 0;
       let totalTovex = 0;
       let totalAmorces = 0;
       let totalVolume = 0;
@@ -1350,6 +1352,7 @@ export const Chantiers: React.FC = () => {
         mergeTypesInto(byType, currentStats.byType);
         failedRounds += currentStats.failedRounds;
         totalAnfo += currentStats.totalAnfo;
+        ratioAnfo += currentStats.ratioAnfo;
         totalTovex += currentStats.totalTovex;
         totalAmorces += currentStats.totalAmorces;
         totalVolume += currentStats.totalVolume;
@@ -1367,7 +1370,7 @@ export const Chantiers: React.FC = () => {
       const effectiveSecPlanned = selectedMonth === 'all' ? totalPlanned : plannedMeterageMonth;
       // Pourcentage réel, jamais plafonné : un dépassement d'objectif doit se voir
       const progressPercent = effectiveSecPlanned > 0 ? Math.round((totalMeterage / effectiveSecPlanned) * 100) : 0;
-      const anfoPerMeter = totalMeterage > 0 ? Number((totalAnfo / totalMeterage).toFixed(1)) : 0;
+      const anfoPerMeter = totalMeterage > 0 ? Number((ratioAnfo / totalMeterage).toFixed(1)) : 0;
       
       // Month-over-month delta
       const deltaMeterage = previousMonth ? Number((totalMeterage - prevMonthMeterage).toFixed(1)) : 0;
@@ -1425,7 +1428,7 @@ export const Chantiers: React.FC = () => {
     const byBar: BarTotalsMap = {};
     const byType: TypeTotals = {};
     let failedRounds = 0;
-    let totalAnfo = 0;
+    let totalAnfo = 0, ratioAnfo = 0;
     let totalTovex = 0;
     let totalAmorces = 0;
     let totalVolume = 0;
@@ -1445,6 +1448,7 @@ export const Chantiers: React.FC = () => {
       mergeTypesInto(byType, stats.byType);
       failedRounds += stats.failedRounds;
       totalAnfo += stats.totalAnfo;
+      ratioAnfo += stats.ratioAnfo;
       totalTovex += stats.totalTovex;
       totalAmorces += stats.totalAmorces;
       totalVolume += stats.totalVolume;
@@ -1461,7 +1465,7 @@ export const Chantiers: React.FC = () => {
     const effectivePlanned = selectedMonth === 'all' ? totalPlanned : plannedMeterageMonth;
     // Pourcentage réel, jamais plafonné à 100 %
     const progressPercent = effectivePlanned > 0 ? Math.round((totalMeterage / effectivePlanned) * 100) : 0;
-    const anfoPerMeter = totalMeterage > 0 ? Number((totalAnfo / totalMeterage).toFixed(1)) : 0;
+    const anfoPerMeter = totalMeterage > 0 ? Number((ratioAnfo / totalMeterage).toFixed(1)) : 0;
     const deltaMeterage = previousMonth ? Number((totalMeterage - prevTotalMeterage).toFixed(1)) : 0;
     const deltaPercent = (previousMonth && prevTotalMeterage > 0)
       ? Math.round(((totalMeterage - prevTotalMeterage) / prevTotalMeterage) * 100)
@@ -1926,7 +1930,7 @@ table { width: 100%; border-collapse: collapse; } th { text-align: left; font-si
 <div class="box"><div class="bt">Métrage par poste</div><table><tr><th>Poste</th><th class="n">Métrage</th><th class="n">Volées</th></tr>
 ${shifts.map(r => `<tr><td>${escHtml(r.label)}</td><td class="n">${fmtNum(r.meters, 1)} m</td><td class="n">${r.rounds}</td></tr>`).join('') || '<tr><td colspan="3">—</td></tr>'}</table></div>
 <div class="box"><div class="bt">Explosifs (tout l'historique)</div><table>
-<tr><td>ANFO</td><td class="n">${fmtKg(s.totalAnfo)} kg</td></tr><tr><td>ANFO au mètre</td><td class="n">${s.totalMeterage > 0 ? toFixedFr(s.totalAnfo / s.totalMeterage, 1) : '—'} kg/m</td></tr>
+<tr><td>ANFO</td><td class="n">${fmtKg(s.totalAnfo)} kg</td></tr><tr><td>ANFO au mètre</td><td class="n">${s.totalMeterage > 0 ? toFixedFr(s.ratioAnfo / s.totalMeterage, 1) : '—'} kg/m</td></tr>
 <tr><td>TOVEX</td><td class="n">${fmtTovexKg(s.totalTovex)} kg</td></tr><tr><td>Détonateurs</td><td class="n">${fmtNum(s.totalAmorces)}</td></tr></table></div>
 </div>
 <div class="box"><div class="bt">Mineurs inscrits sur les lignes tirées</div><table><tr><th>Mineur</th><th class="n">Métrage</th><th class="n">Volées</th></tr>
@@ -1960,6 +1964,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
       byBar: fullStats.stats.byBar,
       byType: fullStats.stats.byType,
       totalAnfo: fullStats.stats.totalAnfo,
+      ratioAnfo: fullStats.stats.ratioAnfo,
       totalTovex: fullStats.stats.totalTovex,
       totalAmorces: fullStats.stats.totalAmorces,
     } : {
@@ -1974,6 +1979,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
       byBar: monthStats.byBar,
       byType: monthStats.byType,
       totalAnfo: monthStats.totalAnfo,
+      ratioAnfo: monthStats.ratioAnfo,
       totalTovex: monthStats.totalTovex,
       totalAmorces: monthStats.totalAmorces,
     };
@@ -1992,7 +1998,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
     // Projection sur le rendement RÉEL cumulé du chantier (toutes périodes) : le reste est un reste du projet entier
     const fullDominantAvg = dominantAvgOf(fullStats.stats.byBar);
     const estRoundsLeft: number | null = fullDominantAvg !== null && fullDominantAvg > 0 ? Math.ceil(remainingMeterage / fullDominantAvg) : null;
-    const anfoPerMeter = activeStats.totalMeterage > 0 ? Number((activeStats.totalAnfo / activeStats.totalMeterage).toFixed(1)) : 0;
+    const anfoPerMeter = activeStats.totalMeterage > 0 ? Number((activeStats.ratioAnfo / activeStats.totalMeterage).toFixed(1)) : 0;
 
     return (
       <div className="fixed inset-0 z-[320] overflow-hidden">
@@ -2433,20 +2439,6 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
   const performantChantiers = chantiersWithLastVolee.filter(x => x.classification === 'green');
   const acceptableChantiers = chantiersWithLastVolee.filter(x => x.classification === 'orange');
   const faibleChantiers = chantiersWithLastVolee.filter(x => x.classification === 'red');
-
-  // Écarts réalisé vs planifié par chantier, pour la période affichée
-  const chantierGapList = sortedChantiers
-    .filter(c => c.status === 'ouvert')
-    .map(c => {
-      const stats = getChantierMonthBreakdown(c.id, selectedMonth);
-      // Même base que la carte : objectif du chantier (vue globale) ou prévu du mois (planning)
-      const pct = stats.plannedMeterage > 0 ? Math.round((stats.totalMeterage / stats.plannedMeterage) * 100) : 0;
-      const deltaPercent = pct - 100;
-      return { id: c.id, name: c.name, ...stats, pct, deltaPercent };
-    })
-    .filter(c => c.plannedMeterage > 0)
-    .sort((a, b) => a.deltaPercent - b.deltaPercent);
-  const worstGapChantier = chantierGapList.length > 0 ? chantierGapList[0] : null;
 
   // Navigation de période : ◀ mois ▶ + bascule mois en cours / vue globale (flèches seules, le mois est affiché entre elles)
   // onBanner : sur la photo, l'état désactivé est déjà rendu par le style « verre sombre » de la bannière (pas d'opacité en plus)

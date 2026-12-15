@@ -1,6 +1,7 @@
 import { countsInYieldAverage } from './yieldClassification';
 import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, barOfRow, type AdvanceType, type BarType, type BarTotalsMap, type TypeTotals } from './operationTypes';
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
+import { countedRealMeters, countsInMeterRatios } from './meterageGate';
 import type { AlignedDay } from './alignedDays';
 
 /**
@@ -35,6 +36,9 @@ export interface SectorAgg {
   realMet: number;
   planMet: number;
   realRounds: number;
+  /** Volées et ANFO des seules lignes comptées au mètre (jamais un creusement divers) : pour m/volée et kg/m. */
+  ratioRounds: number;
+  ratioAnfo: number;
   realVol: number;
   planVol: number;
   anfo: number;
@@ -58,7 +62,7 @@ export interface SectorStats extends SectorAgg {
 }
 
 const emptyAgg = (name: string): SectorAgg => ({
-  name, realMet: 0, planMet: 0, realRounds: 0, realVol: 0, planVol: 0, anfo: 0, tovex: 0, m18: 0, r18: 0, m24: 0, r24: 0, byBar: {}, byType: {}, activity: {}
+  name, realMet: 0, planMet: 0, realRounds: 0, ratioRounds: 0, ratioAnfo: 0, realVol: 0, planVol: 0, anfo: 0, tovex: 0, m18: 0, r18: 0, m24: 0, r24: 0, byBar: {}, byType: {}, activity: {}
 });
 
 function activityCell(t: SectorAgg, type: AdvanceType, bar: BarType | null): ActivityCell {
@@ -117,11 +121,14 @@ export function computeSectorAggregates(
           const norm = normalizeSectorName(recordSectorOf(row, chantiers));
           if (!norm) return;
           const reel = row.reel || row || {};
-          const vMet = Number(reel.realMeterage || 0);
+          // Porte du métrage : un creusement divers (payé au devis) et une volée ratée valent 0 m
+          const vMet = countedRealMeters(row);
           const vRounds = Number(reel.realRounds || 0);
+          const inRatio = countsInMeterRatios(row);
           targets(norm).forEach(t => {
             t.realMet += vMet;
             t.realRounds += vRounds;
+            if (inRatio) { t.ratioRounds += vRounds; t.ratioAnfo += Number(reel.anfo || 0); }
             // Cumul par barre : les barres ne sont jamais mélangées dans une moyenne ; seules les volées réalisées comptent
             if (countsInYieldAverage(vMet, vRounds, reel.volee_ratee)) {
               const bar = barOfRow(row);
@@ -180,7 +187,8 @@ export function computeSectorAggregates(
       metSuccessRate: rateOf(s.realMet, s.planMet),
       volSuccessRate: rateOf(s.realVol, s.planVol),
       anfoTotal,
-      specificAnfo: s.realMet > 0 ? anfoTotal / s.realMet : 0
+      // ANFO au mètre : sans l'ANFO des creusements divers (ils n'ont aucun mètre en face)
+      specificAnfo: s.realMet > 0 ? s.ratioAnfo / s.realMet : 0
     };
   };
   return {

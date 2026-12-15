@@ -1,24 +1,12 @@
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Sparkles, 
-  RotateCcw, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Flame, 
-  Layers, 
-  Compass, 
-  Play, 
-  Pause, 
-  Clock, 
-  ShieldCheck, 
-  Award, 
-  Check, 
-  ArrowRight,
+import { motion } from 'motion/react';
+import {
+  RotateCcw,
+  CheckCircle2,
+  AlertTriangle,
+  Flame,
   Info,
-  ChevronRight,
-  TrendingDown,
-  Gauge
+  ChevronRight
 } from 'lucide-react';
 
 // =========================================================================

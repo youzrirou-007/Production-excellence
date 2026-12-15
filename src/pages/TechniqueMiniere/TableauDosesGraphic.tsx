@@ -1,5 +1,5 @@
 import React from 'react';
-import { Table, Flame, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { Flame } from 'lucide-react';
 
 interface TableauDosesGraphicProps {
   lang?: 'fr' | 'ar';

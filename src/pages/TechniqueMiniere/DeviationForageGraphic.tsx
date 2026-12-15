@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, AlertTriangle, CheckCircle2, ArrowRight } from 'lucide-react';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 interface DeviationForageGraphicProps {
   lang?: 'fr' | 'ar';

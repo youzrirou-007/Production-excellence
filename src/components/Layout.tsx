@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
 import { Check, BarChart3, Users, HardHat, AlertTriangle, LogOut, Menu, ChevronsLeft, ChevronsRight, Database, Plus, MapPin, Calendar, RefreshCw, Activity, Wrench, Mail, AlertCircle, CheckCircle2, Crown, Hammer, GraduationCap, FileText, TrendingUp, Mountain } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSite } from '../contexts/SiteContext';
@@ -37,7 +37,6 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-const hydrominesChars = "HYDROMINES".split("");
 
 interface NavItem {
   id: string;
@@ -193,7 +192,6 @@ export const Layout: React.FC<{
   // Intro de la goutte : 'intro' (en cours) -> 'reveal' (l'eau s'ouvre sur la galerie) -> 'done'
   const [introPhase, setIntroPhase] = React.useState<'intro' | 'reveal' | 'done'>(() =>
     introAlreadySeen() || (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'done' : 'intro');
-  const prefersReducedMotion = useReducedMotion();
   const [postAuthPhase, setPostAuthPhase] = React.useState<
     'hidden' | 'showing' | 'wiping' | 'done'
   >('hidden');

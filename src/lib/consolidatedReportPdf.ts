@@ -4,6 +4,7 @@ import {
   totalsOfMinage, totalsOfDeblayage, totalsOfExtraction, totalsOfMaintenance, bySectorKey,
 } from './consolidatedReport';
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
+import { countedRealMeters, isCreusementDivers } from './meterageGate';
 import { classifyYieldOrNull, barLabelOf, YIELD_LABELS } from './yieldClassification';
 import { advanceTypeOfRow, barOfRow, sectionOfRow } from './operationTypes';
 import { rateOf } from './sectorAggregates';
@@ -330,10 +331,13 @@ export async function buildConsolidatedPdf(input: ConsolidatedPdfInput): Promise
       const rows: RowObj[] = s.minage.map(r => {
         const reel = rowReel(r);
         const rounds = Number(reel.realRounds) || 0;
-        const meters = Number(reel.realMeterage) || 0;
+        // Porte du métrage : un creusement divers est payé au devis (jamais de mètres ni de rendement)
+        const isDF = isCreusementDivers(r);
+        const meters = countedRealMeters(r);
         const failed = isFailedRound(r);
         let yieldCell: CellObj;
         if (failed) yieldCell = { text: 'VOLÉE RATÉE', bold: true, color: RED };
+        else if (isDF) yieldCell = { text: 'Au devis', color: GREY };
         else if (rounds > 0) {
           const ry = meters / rounds;
           const rb = barOfRow(r);
@@ -351,7 +355,7 @@ export async function buildConsolidatedPdf(input: ConsolidatedPdfInput): Promise
             `${personWithMat(reel.minerMatricule) || '—'}\nAide : ${personWithMat(reel.assistantMatricule) || 'N/A'}`,
             pn(reel.realHoles, 0),
             pn(rounds, 0),
-            f1(meters),
+            isDF ? '—' : f1(meters),
             plan > 0 ? f1(plan) : '—',
             yieldCell,
             f1(explosiveOf(r, 'anfo')),

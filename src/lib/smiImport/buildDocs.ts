@@ -274,7 +274,7 @@ export function buildSmiDocs(parsed: ParsedSmi, actor: ImportActor, nowIso: stri
         }
       });
       const planChiefs: Record<string, string> = Object.fromEntries(Object.entries(sectorChefs).map(([s, c]) => [s, (c as any).chiefMatricule]));
-      const secondChiefs = Object.entries(sectorChefs).filter(([, c]) => (c as any).secondChiefMatricule).map(([s, c]) => `${date} ${pk} ${s}`);
+      const secondChiefs = Object.entries(sectorChefs).filter(([, c]) => (c as any).secondChiefMatricule).map(([s]) => `${date} ${pk} ${s}`);
       if (secondChiefs.length) twoChiefs.push(...secondChiefs);
       postes[pk] = {
         chiefMatricule: '', chiefName: '', secondChiefMatricule: '', secondChiefName: '',
@@ -368,9 +368,11 @@ export function buildSmiDocs(parsed: ParsedSmi, actor: ImportActor, nowIso: stri
   }
 
   // Contrôle : chaque ligne avec une explication de rendement dans le classeur a bien un écart détecté.
+  // Un creusement divers n'est jamais « rendement faible » (porte du métrage : payé au devis) : son explication de
+  // rendement du classeur n'est pas reprise.
   const explainedLines = new Set(explanations.map(e => e.data.smiLine));
   parsed.rows.forEach(r => {
-    if (r.explicationRendement && !explainedLines.has(r.line)) problems.push(`Ligne ${r.line} : explication de rendement faible sans écart détecté (vérifier les seuils « Faible » d'Administration : 1,3 m / 1,9 m).`);
+    if (r.explicationRendement && r.operation !== 'Creusement divers' && !explainedLines.has(r.line)) problems.push(`Ligne ${r.line} : explication de rendement faible sans écart détecté (vérifier les seuils « Faible » d'Administration : 1,3 m / 1,9 m).`);
     if ((r.statut === 'Raté' || r.statut === 'NON FAIT') && r.cause && !explainedLines.has(r.line)) problems.push(`Ligne ${r.line} : ratée / NON FAIT avec cause sans écart détecté.`);
   });
 
@@ -383,7 +385,8 @@ export function buildSmiDocs(parsed: ParsedSmi, actor: ImportActor, nowIso: stri
 export function expectedGapCounts(parsed: ParsedSmi) {
   const ratees = parsed.rows.filter(r => r.famille === 'Minage' && r.statut === 'Raté').length;
   const annex = parsed.rows.filter(r => r.famille === 'Travaux annexes' && (r.statut === 'NON FAIT' || r.statut === 'Raté')).length;
-  const lowYield = parsed.rows.filter(r => !!r.explicationRendement).length;
+  // Un creusement divers n'est jamais « rendement faible » (porte du métrage) : son explication n'est pas attendue
+  const lowYield = parsed.rows.filter(r => !!r.explicationRendement && r.operation !== 'Creusement divers').length;
   const unexplained = parsed.rows.filter(r => (r.statut === 'Raté' || r.statut === 'NON FAIT') && !r.cause).length;
   return { ratees, annex, lowYield, unexplained };
 }

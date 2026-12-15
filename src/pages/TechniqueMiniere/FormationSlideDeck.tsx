@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import jsPDF from 'jspdf';
 import confetti from 'canvas-confetti';
 import { motion, AnimatePresence } from 'motion/react';
-import { FormationSchemaViewer, FormationBlastStep, STEP_DELAYS_MS, STEP_COLORS } from './FormationSchemaViewer';
+import { FormationSchemaViewer, FormationBlastStep } from './FormationSchemaViewer';
 import { BlueprintInspectionViewer } from './BlueprintInspectionViewer';
 import { DrillingCleanHoleGraphic } from './DrillingCleanHoleGraphic';
 import { BourrageDiagramViewer } from './BourrageDiagramViewer';
@@ -39,17 +39,39 @@ import {
   toggleAudioSound, 
   getAudioSoundState 
 } from '../../utils/audioFeedback';
-import type { GabaritType, HoleInfo, ExtendedModuleType, Slide, SlideKeyMetric, SlideQuizQuestion } from './types';
+import type { GabaritType, ExtendedModuleType, Slide, SlideKeyMetric, SlideQuizQuestion } from './types';
 import bannerExcellenceImg from '../../assets/images/Banner excellence.jpg';
 import formationsBgImg from '../../assets/images/Formations arriere plan.jpg';
 import formationsArBgImg from '../../assets/images/Formation arabe.jpg';
 import excellenceLogoImg from '../../assets/images/excellence_logo.png';
-import { 
-  ChevronLeft, ChevronRight, X, ShieldAlert, CheckCircle2, Award, 
-  RotateCcw, FileText, Share2, Flame, Zap, 
-  AlertTriangle, Gauge, Check, HelpCircle, Layers, Wrench, Eye,
-  Maximize2, Minimize2, ListOrdered, BookOpen, ShieldCheck, Compass, Tv, Play,
-  Pause, Clock, Download, UserCheck, Shield, Volume2, VolumeX, ZoomIn, Ruler, Crosshair
+import {
+  ChevronLeft,
+  ChevronRight,
+  X,
+  ShieldAlert,
+  CheckCircle2,
+  Award,
+  RotateCcw,
+  Flame,
+  Zap,
+  Check,
+  HelpCircle,
+  Layers,
+  Wrench,
+  Eye,
+  Maximize2,
+  Minimize2,
+  ListOrdered,
+  BookOpen,
+  ShieldCheck,
+  Compass,
+  Play,
+  Pause,
+  Clock,
+  Download,
+  Volume2,
+  VolumeX,
+  ZoomIn
 } from 'lucide-react';
 
 export type { ExtendedModuleType, Slide, SlideKeyMetric, SlideQuizQuestion };

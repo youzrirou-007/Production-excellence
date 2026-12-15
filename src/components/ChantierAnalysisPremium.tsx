@@ -66,7 +66,6 @@ const dateFr = (s: string): string => {
   }
 };
 
-const GALLERY_LABELS: Record<string, string> = { '9m2': '9 m²', '12m2': '12 m²' };
 
 interface ChantierAgg {
   meters: number;

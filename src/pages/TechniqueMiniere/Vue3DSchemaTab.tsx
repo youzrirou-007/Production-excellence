@@ -1,15 +1,12 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Play, 
-  Pause, 
-  RotateCcw, 
-  SkipForward, 
-  ChevronLeft, 
-  ChevronRight, 
-  Flame, 
-  Info, 
-  ShieldAlert, 
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
+  Info,
   Activity,
   Eye,
   Sliders,
@@ -20,7 +17,6 @@ import {
   Compass,
   HardHat,
   Zap,
-  Lock,
   Grid,
   Radio,
   Sparkles,
@@ -52,15 +48,13 @@ export const Vue3DSchemaTab: React.FC<Vue3DSchemaTabProps> = ({ gabarit }) => {
   const [showArches, setShowArches] = useState<boolean>(true);
   const [showDrillMachine, setShowDrillMachine] = useState<boolean>(true);
   const [showLasers, setShowLasers] = useState<boolean>(true);
-  const [showSeismograph, setShowSeismograph] = useState<boolean>(true);
-  const [showFores, setShowFores] = useState<boolean>(true);
+  const [showFores] = useState<boolean>(true);
   const [showExplosives, setShowExplosives] = useState<boolean>(true);
-  const [showWalls, setShowWalls] = useState<boolean>(true);
+  const [showWalls] = useState<boolean>(true);
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
   const [dustDensity, setDustDensity] = useState<'none' | 'low' | 'high'>('none');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showHoleLabels, setShowHoleLabels] = useState<boolean>(true);
-  const [showCrosshairs, setShowCrosshairs] = useState<boolean>(true);
 
   // Real-time playback variables (for simulation)
   const [realtimeMode, setRealtimeMode] = useState<boolean>(false);
@@ -493,10 +487,6 @@ export const Vue3DSchemaTab: React.FC<Vue3DSchemaTabProps> = ({ gabarit }) => {
     setIsPlaying(false);
   };
 
-  const handleGoToEnd = () => {
-    setActiveStep(maxStep);
-    setIsPlaying(false);
-  };
 
   // Retrieve blasting step for specific hole
   const getBlastStepForHole = (hole: HoleInfo, gab: GabaritType) => {

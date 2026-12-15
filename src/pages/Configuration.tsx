@@ -5,7 +5,6 @@ import {
   Settings,
   Trash2,
   Check,
-  AlertTriangle,
   Users,
   ShieldAlert,
   Search,
@@ -18,7 +17,7 @@ import {
   Download,
   ShieldCheck
 } from 'lucide-react';
-import { collection, onSnapshot, doc, deleteDoc, setDoc, query, Timestamp } from 'firebase/firestore';
+import { collection, onSnapshot, doc, query, Timestamp } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { actorFromAuth, writeAudit, commitWithAudit, type AuditedOp } from '../lib/auditTrail';

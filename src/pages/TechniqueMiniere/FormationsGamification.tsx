@@ -1,10 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import confetti from 'canvas-confetti';
-import { 
-  Trophy, Award, Crown, Sparkles, Star, CheckCircle2, 
-  ShieldCheck, Flame, Layers, Zap, BookOpen, Clock, X, ChevronRight, Lock
+import {
+  Trophy,
+  Crown,
+  Sparkles,
+  Star,
+  CheckCircle2,
+  ShieldCheck,
+  Flame,
+  Zap,
+  BookOpen,
+  X,
+  Lock
 } from 'lucide-react';
-import { playSuccessChime, playUiClick } from '../../utils/audioFeedback';
+import { playUiClick } from '../../utils/audioFeedback';
 
 export interface MiningRank {
   title: string;

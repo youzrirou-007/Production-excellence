@@ -1,6 +1,6 @@
 import React from 'react';
 import { Lock, Unlock, Loader2 } from 'lucide-react';
-import { collection, doc, limit, onSnapshot, orderBy, query, setDoc, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { actorFromAuth, commitWithAudit } from '../lib/auditTrail';

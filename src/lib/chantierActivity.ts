@@ -1,7 +1,8 @@
 /**
  * Page Chantiers — lecture par type d'activité (décision de Yahya, 4 déc. 2026).
  *
- * Le métrage du mois = minage (Avancement + Cheminée + Creusement divers) + Sondage T28, comme l'Espace DT.
+ * Le métrage du mois = minage (Avancement + Cheminée) + Sondage T28, comme l'Espace DT. Un creusement divers (DF, niches…)
+ * est payé au devis : il n'a jamais de mètres et n'est pas lu ici (porte du métrage, décision de Yahya) ; il a sa page.
  * Les registres scellés et les fiches de planification sont lus une fois en lignes typées (réalisé et prévu),
  * puis cumulés par type, par barre et par jour. Rien n'est filtré : volées à 0 m et ratées sont comptées.
  * Le sondage T28 ne se planifie jamais en mètres : il n'a pas de prévu.
@@ -9,11 +10,13 @@
 import { advanceTypeOfRow, readAnnexType, type AdvanceType, type BarType } from './operationTypes';
 import { findChantierForRow, rowReal } from './chantierProgress';
 import { plannedMeterageOf, productionDateForPlanningId, type AdvanceSettings } from './plannedMeterage';
+import { countedRealMeters, isCreusementDivers } from './meterageGate';
 
 export type ActivityKind = AdvanceType | 'Sondage T28';
 export type ActivityFilter = 'all' | ActivityKind;
 export const ACTIVITY_KINDS: ActivityKind[] = ['Avancement', 'Cheminée', 'Creusement divers', 'Sondage T28'];
-export const ACTIVITY_FILTERS: ActivityFilter[] = ['all', ...ACTIVITY_KINDS];
+/** Boutons de la courbe : « Tout » = Avancement + Cheminée + Sondage T28 ; jamais de bouton « Creusement divers » (payé au devis). */
+export const ACTIVITY_FILTERS: ActivityFilter[] = ['all', ...ACTIVITY_KINDS.filter(k => k !== 'Creusement divers')];
 export const ACTIVITY_LABEL: Record<ActivityFilter, string> = {
   all: 'Tout', 'Avancement': 'Avancement', 'Cheminée': 'Cheminée', 'Creusement divers': 'Creusement divers', 'Sondage T28': 'Sondage T28',
 };
@@ -47,10 +50,10 @@ export function collectActivity(
     POSTES.forEach(pk => {
       (doc?.postes?.[pk]?.minage || []).forEach((row: any) => {
         const r = rowReal(row);
+        if (r.isDF) return; // porte du métrage : un creusement divers est payé au devis (page « Creusements divers »)
         const c = findChantierForRow(chantiers, r.chantierId, r.chantierNames, date);
         if (!c) return;
-        // Les mètres saisis sur une ligne sont gardés tels quels (décision du 3 déc. : minage 1 449,52 m)
-        const meters = Number(r.reel.realMeterage !== undefined ? r.reel.realMeterage : (row?.realMeterage || 0)) || 0;
+        const meters = countedRealMeters(row);
         real.push({ chantierId: c.id, date, kind: advanceTypeOfRow(row), bar: r.bar, meters, rounds: r.rounds, ratee: r.isRatee });
       });
       (doc?.postes?.[pk]?.boulonnage || []).forEach((row: any) => {
@@ -73,6 +76,7 @@ export function collectActivity(
     POSTES.forEach(pk => {
       (sheet.postes?.[pk]?.minage || []).forEach((row: any) => {
         const p = row.plan || row;
+        if (isCreusementDivers(p)) return; // porte du métrage : jamais de mètres prévus pour un creusement divers
         const c = findChantierForRow(chantiers, p.chantierId, [p.chantierName], prodDate);
         if (!c) return;
         const meters = plannedMeterageOf(p, opts.advances);

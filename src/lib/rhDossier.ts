@@ -17,6 +17,7 @@ import { countsInYieldAverage } from './yieldClassification';
 import { addToBarTotals, barOfRow, readAnnexType, type BarTotalsMap } from './operationTypes';
 import { isProvisional, type Certifier } from './certification';
 import { plannedMeterageOf, planningIdForProductionDate, type AdvanceSettings } from './plannedMeterage';
+import { countedRealMeters, countsInMeterRatios } from './meterageGate';
 import { readWagonsTarget } from './wagonsTarget';
 import { realMatriculesOfPoste, normMat, PRESENCE_POSTES, type PresencePosteKey } from './planPresence';
 import { fmtNum } from './formatNumber';
@@ -61,6 +62,8 @@ export interface RhDrillStats {
   byBar: BarTotalsMap; byBarCert: BarTotalsMap;
   anfo: number; tovex: number; amorces: number;
   anfoCert: number; tovexCert: number; amorcesCert: number;
+  /** ANFO et Tovex des seules lignes comptées au mètre (jamais un creusement divers) : pour les ratios « kg/m ». */
+  ratioAnfo: number; ratioTovex: number; ratioAnfoCert: number; ratioTovexCert: number;
   /** Théorique des lignes au gabarit connu, et l'ANFO de ces mêmes lignes (déclaré / certifié). */
   theo: number; knownAnfo: number; knownAnfoCert: number;
   /** Mètres sur des chantiers pas encore mesurés par le géomètre (gardés au déclaré). */
@@ -114,6 +117,7 @@ export const registerDateOf = (d: any): string => str(d?.date || d?.id).slice(0,
 const emptyDrill = (): RhDrillStats => ({
   metersCert: 0, m18Cert: 0, m24Cert: 0, byBar: {}, byBarCert: {},
   anfo: 0, tovex: 0, amorces: 0, anfoCert: 0, tovexCert: 0, amorcesCert: 0,
+  ratioAnfo: 0, ratioTovex: 0, ratioAnfoCert: 0, ratioTovexCert: 0,
   theo: 0, knownAnfo: 0, knownAnfoCert: 0, provisional: 0, byChantier: {},
 });
 
@@ -256,7 +260,9 @@ export function computeRh(
       (post.minage || []).forEach((row: any) => {
         const r = row?.reel || {};
         const plan = row?.plan || {};
-        const meters = num(r.realMeterage);
+        // Porte du métrage : un creusement divers (payé au devis) et une volée ratée valent 0 m
+        const meters = countedRealMeters(row);
+        const inRatio = countsInMeterRatios(row);
         const rounds = num(r.realRounds);
         const vr = r.volee_ratee === true;
         const place = () => [chantierLabel(str(r.chantierId || plan.chantierId), opts.chantiers), rowSectorOf(row, opts.chantiers)].filter(Boolean).join(' · ');
@@ -279,6 +285,10 @@ export function computeRh(
           d.anfoCert += anfo * (L ? L.anfoFactor : 1);
           d.tovexCert += tovex * (L ? L.tovexFactor : 1);
           d.amorcesCert += amorces * (L ? L.amorcesFactor : 1);
+          if (inRatio) {
+            d.ratioAnfo += anfo; d.ratioTovex += tovex;
+            d.ratioAnfoCert += anfo * (L ? L.anfoFactor : 1); d.ratioTovexCert += tovex * (L ? L.tovexFactor : 1);
+          }
           if (theo !== null) { d.theo += theo; d.knownAnfo += anfo; d.knownAnfoCert += anfo * (L ? L.anfoFactor : 1); }
           d.provisional += prov;
           if (counts) {
@@ -431,7 +441,7 @@ export function computeRh(
         const secTouched = new Set<string>();
         (post.minage || []).forEach((row: any) => {
           if (!inScope(row)) return;
-          const m = num(row?.reel?.realMeterage);
+          const m = countedRealMeters(row);
           const Lc = opts.certifier ? opts.certifier.lineOf(row, date) : null;
           const mc = m * (Lc ? Lc.meterFactor : 1);
           met += m; metCert += mc; if (Lc && isProvisional(Lc.status)) metProv += m;
@@ -548,11 +558,11 @@ export function teamOfRole(people: Map<string, RhPersonStats>, role: RhRole) {
     m18: sum(p => p.mineur.m18), r18: sum(p => p.mineur.r18), m24: sum(p => p.mineur.m24), r24: sum(p => p.mineur.r24),
     byBar: mergeBars(list.map(p => p.mineur.byBar)), byBarCert: mergeBars(list.map(p => p.mineur.byBarCert)),
     sondageMeters: sum(p => p.annexes.sondageMeters), anchorHoles: sum(p => p.annexes.anchorHoles),
-    minerMeters: sum(p => p.mineur.meters), minerAnfo: sum(p => p.mineur.anfo),
+    minerMeters: sum(p => p.mineur.meters), minerAnfo: sum(p => p.mineur.anfo), minerRatioAnfo: sum(p => p.mineur.ratioAnfo),
     aideMeters: sum(p => p.aide.meters),
     // Mêmes repères en certifié (mesures géométriques + consommation réelle).
     m18Cert: sum(p => p.mineur.m18Cert), m24Cert: sum(p => p.mineur.m24Cert),
-    minerMetersCert: sum(p => p.mineur.metersCert), minerAnfoCert: sum(p => p.mineur.anfoCert),
+    minerMetersCert: sum(p => p.mineur.metersCert), minerAnfoCert: sum(p => p.mineur.anfoCert), minerRatioAnfoCert: sum(p => p.mineur.ratioAnfoCert),
     aideMetersCert: sum(p => p.aide.metersCert), chefMetersCert: sum(p => p.chef.metersCert),
     bolts: sum(p => p.boulonnage.bolts), plannedBolts: sum(p => p.boulonnage.plannedBolts),
     volume: sum(p => p.conducteur.volume),

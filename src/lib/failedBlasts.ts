@@ -24,6 +24,7 @@ import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
 import { normalizeSectorName, recordSectorOf } from './sectorAggregates';
 import { findChantierForRow } from './chantierProgress';
 import { monthKeyForDate, type ClosuresMap } from './closurePeriods';
+import { isCreusementDivers } from './meterageGate';
 
 export type FailedBlastStatus = 'pending' | 'explained' | 'unjustified';
 export type FailedBlastSource = 'production' | 'declaration';
@@ -160,8 +161,10 @@ export function buildFailedBlastRegistry(input: BuildRegistryInput): FailedBlast
         const resolvedChantierId = chantier?.id || rawChantierId;
         const exp = explanations[g.id];
         const status: FailedBlastStatus = exp && isResolvedStatus(exp.status) ? asStatus(exp.status) : 'pending';
+        // Porte du métrage : une V.R de creusement divers reste une V.R, mais sans mètres prévus ni perdus (payé au devis)
+        const isDF = isCreusementDivers(row);
         let planned = plannedMeterageOf(plan, advances);
-        if (!(planned > 0)) {
+        if (!(planned > 0) && !isDF) {
           // Pas de planning la veille (saisie libre, chantier ajouté en Production) : on estime la perte avec
           // l'avancée standard de la barre réellement utilisée, seulement si la barre est connue.
           const knownBar = reel.barType || row.barType || plan.barType;

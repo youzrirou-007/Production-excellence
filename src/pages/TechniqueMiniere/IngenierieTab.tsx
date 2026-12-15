@@ -1,19 +1,15 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { BookOpen, Compass, Award, ShieldAlert, Check, HelpCircle, Activity, ArrowRight } from 'lucide-react';
 import { QUIZ_DATA } from './data';
 
 import { GabaritType } from './types';
-import { getExplosifsData } from './explosifsCalc';
 import bannerExcellenceImg from '../../assets/images/Banner excellence.jpg';
 
 interface IngenierieTabProps {
   gabarit: GabaritType;
 }
 
-export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
-  const is9m2 = gabarit.startsWith('9m2');
-  const explosifs = getExplosifsData(gabarit, '1.8');
+export const IngenierieTab: React.FC<IngenierieTabProps> = () => {
 
   const [subTab, setSubTab] = useState<'tiges' | 'ateliers' | 'examen'>('tiges');
 
@@ -314,7 +310,6 @@ export const IngenierieTab: React.FC<IngenierieTabProps> = ({ gabarit }) => {
               <div className="space-y-6">
                 {QUIZ_DATA.map((q, qIdx) => {
                   const isCorrect = selectedAnswers[q.id] === q.correctAnswer;
-                  const isWrong = selectedAnswers[q.id] !== undefined && selectedAnswers[q.id] !== q.correctAnswer;
 
                   return (
                     <div key={q.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5 shadow-xs">

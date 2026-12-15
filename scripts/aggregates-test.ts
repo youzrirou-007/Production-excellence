@@ -22,11 +22,12 @@ const reg = {
 const chantiers = [{ id: 'c1', sector: 'Imiter 1' }];
 const day = summarizeDay({ prodDate: reg.date, planDate: '2026-06-30', prodDoc: reg, planDoc: null } as any);
 assert.equal(day.totalRounds, 2);
-assert.equal(Math.round(day.totalMeterageRealised * 100) / 100, 5.4); // les mètres saisis sans explosif comptent
+// les mètres saisis sans explosif comptent ; jamais ceux d'un creusement divers (porte du métrage : payé au devis)
+assert.equal(Math.round(day.totalMeterageRealised * 100) / 100, 3.9);
 const sec = computeSectorAggregates([{ prodDate: reg.date, planDate: '', prodDoc: reg, planDoc: null }] as any, chantiers).sectors[0];
 assert.deepEqual(sec.byBar, { '1.8m': { meters: 1.6, rounds: 1 }, '1.2m': { meters: 1.0, rounds: 1 } });
 assert.equal(sec.m18, 1.6); assert.equal(sec.r18, 1); // la cheminée 1,2 m n'entre jamais dans la moyenne 1,8 m
-assert.deepEqual(sec.byType['Creusement divers'], { meters: 1.5, rounds: 0 });
+assert.equal(sec.byType['Creusement divers']?.meters ?? 0, 0); // creusement divers : jamais de mètres
 assert.deepEqual(sec.byType['Cheminée'], { meters: 1.0, rounds: 1 });
 const cons = totalsOfMinage(reg.postes.poste1.minage);
 assert.deepEqual(cons.byBar, sec.byBar);
@@ -37,5 +38,5 @@ assert.deepEqual(gaps.map(g => g.kind), ['volee_ratee']);
 // Espace DT : mètres de toutes les lignes, tirs = volées + ratées
 const bt = totalsOf(collectBlastRows([{ date: reg.date, doc: reg }], { chantiers, theoOf: () => null, nameOf: x => x }));
 assert.equal(bt.tirs, 3);
-assert.equal(Math.round(bt.meters * 100) / 100, 5.4);
+assert.equal(Math.round(bt.meters * 100) / 100, 3.9);
 console.log('aggregates OK');

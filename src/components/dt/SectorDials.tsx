@@ -46,6 +46,8 @@ export interface SectorDialData {
   /** Part du secteur dans le métrage total de la période, en %. */
   contribution: number;
   rounds: number;
+  /** Volées des seules lignes comptées au mètre (jamais un creusement divers) : base de la moyenne m/volée. */
+  ratioRounds: number;
   vol: number;
   planVol: number;
   /** Taux de réalisation du déblayage (m³ réalisés ÷ prévus) ; `null` = rien de planifié. */
@@ -100,7 +102,6 @@ const Dial: React.FC<{ uid: string; sector: SectorDialData; bure?: BureDialData 
   const vTone = rateTone(sector.volPct);
   const vFill = sector.volPct === null ? 0 : Math.max(0, Math.min(sector.volPct, 100)) / 100;
 
-  const bTone = rateTone(bure?.pct ?? null);
   const bFill = bure && bure.pct !== null ? Math.max(0, Math.min(bure.pct, 100)) / 100 : 0;
   const BR = 20;
   const BCY = 168;
@@ -349,7 +350,9 @@ export const SectorDials: React.FC<{
                     <span className="dt-act__num" role="cell">{sealed ? a.rounds : '—'}</span>
                     <span className={`dt-act__num ${a.ratees > 0 ? 'dt-act__num--bad' : 'dt-act__num--mute'}`} role="cell">{sealed ? a.ratees : '—'}</span>
                     <span className="dt-act__num" role="cell">
-                      <span className={a.meters === 0 ? 'dt-act__num--mute' : ''}>{sealed ? toFixedFr(a.meters, 1) : '—'}</span>
+                      {a.type === 'Creusement divers'
+                        ? <span className="dt-act__num--mute" title="Payé au devis : jamais de mètres">Au devis</span>
+                        : <span className={a.meters === 0 ? 'dt-act__num--mute' : ''}>{sealed ? toFixedFr(a.meters, 1) : '—'}</span>}
                       {a.planMeters > 0 && <span className="dt-act__plan">/ {toFixedFr(a.planMeters, 1)}</span>}
                     </span>
                     <span className="dt-act__num dt-act__num--avg" role="cell">{sealed && a.avg !== null ? toFixedFr(a.avg, 2) : '—'}</span>
@@ -375,7 +378,7 @@ export const SectorDials: React.FC<{
                   <span className="dt-act__num" role="cell">{sealed ? s.rounds : '—'}</span>
                   <span className="dt-act__num" role="cell">{sealed ? s.activity.reduce((n, a) => n + a.ratees, 0) + s.sondage.ratees : '—'}</span>
                   <span className="dt-act__num" role="cell">{sealed ? toFixedFr(s.totalMet, 1) : '—'}</span>
-                  <span className="dt-act__num dt-act__num--avg" role="cell" title="Mètres de minage ÷ volées réalisées">{sealed && s.rounds > 0 ? toFixedFr(s.minage / s.rounds, 2) : '—'}</span>
+                  <span className="dt-act__num dt-act__num--avg" role="cell" title="Mètres de minage ÷ volées réalisées">{sealed && s.ratioRounds > 0 ? toFixedFr(s.minage / s.ratioRounds, 2) : '—'}</span>
                 </span>
               </span>
 

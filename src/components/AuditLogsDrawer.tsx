@@ -57,8 +57,7 @@ export const logPlanningAction = async (userEmail: string, action: string, post:
 
 export const AuditLogsDrawer: React.FC<AuditLogsDrawerProps> = ({
   isOpen,
-  onClose,
-  selectedDate
+  onClose
 }) => {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);

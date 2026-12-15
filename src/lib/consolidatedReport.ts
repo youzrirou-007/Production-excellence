@@ -2,6 +2,7 @@ import { recordSectorOf } from './sectorAggregates';
 import { countsInYieldAverage } from './yieldClassification';
 import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, barOfRow, type BarTotalsMap, type TypeTotals } from './operationTypes';
 import { plannedMeterageOf, planningIdForProductionDate, productionDateForPlanningId, type AdvanceSettings } from './plannedMeterage';
+import { countedRealMeters } from './meterageGate';
 import { readWagonsTarget } from './wagonsTarget';
 import { isSealedRegister } from './registerStatus';
 
@@ -152,7 +153,8 @@ export function totalsOfMinage(rows: any[], advances?: AdvanceSettings | null): 
   const t = emptyMinageTotals();
   (rows || []).forEach(r => {
     const reel = rowReel(r);
-    const m = num(reel.realMeterage);
+    // Porte du métrage : un creusement divers (payé au devis) et une volée ratée valent 0 m
+    const m = countedRealMeters(r);
     const rd = num(reel.realRounds);
     t.rows += 1;
     t.meterage += m;

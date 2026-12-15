@@ -5,12 +5,12 @@ import { countsInYieldAverage } from '../lib/yieldClassification';
 import { addToBarTotals, barOfRow, type BarTotalsMap } from '../lib/operationTypes';
 import type { AdvanceSettings } from '../lib/plannedMeterage';
 import { findChantierForRow } from '../lib/chantierProgress';
+import { countedRealMeters, countsInMeterRatios } from '../lib/meterageGate';
 import { calculateChiefStats } from '../lib/rhCalculations';
 import { chiefsOfPost } from '../lib/rhDossier';
 import { computeSectorAggregates, recordSectorOf } from '../lib/sectorAggregates';
 import { buildAlignedDays, type AlignedDay } from '../lib/alignedDays';
-import { serverNow, serverMiningDayStr } from '../lib/serverClock';
-import { format } from 'date-fns';
+import { serverMiningDayStr } from '../lib/serverClock';
 
 /* Calcul des classements de la période (mineurs, conducteurs, chefs de poste, chantiers, équipes d'extraction, secteurs).
    Un seul calcul, utilisé par le tableau « Classements » de la page Analyse et par le podium de l'Espace DT. */
@@ -61,7 +61,7 @@ export function useLeaderboards({
   );
 
   const leaderboards = useMemo(() => {
-    type Miner = { matricule: string; name: string; meters: number; rounds: number; anfo: number; tovex: number; shifts: Set<string>; m18: number; r18: number; m24: number; r24: number; byBar: BarTotalsMap };
+    type Miner = { matricule: string; name: string; meters: number; rounds: number; anfo: number; ratioAnfo: number; tovex: number; shifts: Set<string>; m18: number; r18: number; m24: number; r24: number; byBar: BarTotalsMap };
     type Driver = { matricule: string; name: string; volume: number; godets: number; shifts: Set<string> };
     type Chantier = { id: string; name: string; sector: string; meters: number; volume: number; rounds: number };
     type Crew = { key: string; treuilliste: string; equipiers: string[]; wagonsActual: number; wagonsTarget: number; postes: number };
@@ -113,20 +113,23 @@ export function useLeaderboards({
           const r = row.reel || row || {};
           const plan = row.plan || {};
           const secName = recordSectorOf(row, chantiers);
-          const meters = Number(r.realMeterage || 0);
+          // Porte du métrage : un creusement divers (payé au devis) vaut 0 m et son ANFO reste hors du kg/m
+          const meters = countedRealMeters(row);
           const rounds = Number(r.realRounds || 0);
           const anfo = Number(r.anfo || 0);
+          const inRatio = countsInMeterRatios(row);
           const tovex = Number(r.tovex || 0);
 
           if (r.minerMatricule) {
             const mat = String(r.minerMatricule).toUpperCase().trim();
             if (!minerData[mat]) {
-              minerData[mat] = { matricule: mat, name: getPersonnelName(mat), meters: 0, rounds: 0, anfo: 0, tovex: 0, shifts: new Set<string>(), m18: 0, r18: 0, m24: 0, r24: 0, byBar: {} };
+              minerData[mat] = { matricule: mat, name: getPersonnelName(mat), meters: 0, rounds: 0, anfo: 0, ratioAnfo: 0, tovex: 0, shifts: new Set<string>(), m18: 0, r18: 0, m24: 0, r24: 0, byBar: {} };
             }
             const m = minerData[mat];
             m.meters += meters;
             m.rounds += rounds;
             m.anfo += anfo;
+            if (inRatio) m.ratioAnfo += anfo;
             m.tovex += tovex;
             m.shifts.add(shiftKey);
             // Cumul par barre : 1,8 m et 2,4 m ne sont jamais mélangées dans une moyenne ; seules les volées réalisées comptent
@@ -200,7 +203,7 @@ export function useLeaderboards({
         ...m,
         shiftsCount: m.shifts.size,
         anfoTotal: m.anfo,
-        anfoPerMeter: m.meters > 0 ? m.anfo / m.meters : 0 // kg/m
+        anfoPerMeter: m.meters > 0 ? m.ratioAnfo / m.meters : 0 // kg/m, sans l'ANFO des creusements divers
       };
     }).sort((a, b) => b.meters - a.meters || b.rounds - a.rounds);
 

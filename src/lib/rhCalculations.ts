@@ -2,6 +2,7 @@ import { countsInYieldAverage } from './yieldClassification';
 import { barOfRow } from './operationTypes';
 import { plannedMeterageOf, planningIdForProductionDate, AdvanceSettings } from './plannedMeterage';
 import { chiefsOfPost, rowSectorOf, type RhChantierRef } from './rhDossier';
+import { countedRealMeters, countsInMeterRatios } from './meterageGate';
 
 /**
  * Reusable Calculation Functions for HR Files (Miner, Driver, Chief, Assistant Miner)
@@ -64,6 +65,7 @@ export function calculateMinerStats(matricule: string, productionDocs: any[]): M
   let rounds24 = 0;
   let totalAnfo = 0;
   let totalTovex = 0;
+  let ratioAnfo = 0; // ANFO des seules lignes comptées au mètre (jamais un creusement divers)
 
   if (target) {
     productionDocs.forEach(pDoc => {
@@ -71,10 +73,12 @@ export function calculateMinerStats(matricule: string, productionDocs: any[]): M
         (pDoc.postes?.[pKey]?.minage || []).forEach((row: any) => {
           const r = row.reel || row;
           if (norm(r.minerMatricule) === target) {
-            totalMeters += Number(r.realMeterage || 0);
+            // Porte du métrage : un creusement divers (payé au devis) vaut 0 m
+            totalMeters += countedRealMeters(row);
             totalRounds += Number(r.realRounds || 0);
+            if (countsInMeterRatios(row)) ratioAnfo += Number(r.anfo || 0);
             // Cumul par barre : 1.8m et 2.4m ne sont jamais mélangées dans une moyenne ; seules les volées réalisées comptent
-            const vMet = Number(r.realMeterage || 0);
+            const vMet = countedRealMeters(row);
             const vRounds = Number(r.realRounds || 0);
             if (countsInYieldAverage(vMet, vRounds, r.volee_ratee)) {
               if (barOfRow(row) === '2.4m') {
@@ -93,7 +97,7 @@ export function calculateMinerStats(matricule: string, productionDocs: any[]): M
     });
   }
 
-  const specificAnfoConsumption = totalMeters > 0 ? totalAnfo / totalMeters : 0;
+  const specificAnfoConsumption = totalMeters > 0 ? ratioAnfo / totalMeters : 0;
 
   return {
     matricule,
@@ -176,7 +180,7 @@ export function calculateChiefStats(
         const inScope = (row: any) => scope === 'all' || scope.has(rowSectorOf(row, chantiers));
 
         (realPost.minage || []).forEach((row: any) => {
-          if (inScope(row)) totalMetersUnderManagement += Number((row.reel || row).realMeterage || 0);
+          if (inScope(row)) totalMetersUnderManagement += countedRealMeters(row); // un creusement divers : 0 m
         });
         (realPost.deblayage || []).forEach((row: any) => {
           if (inScope(row)) totalVolumeUnderManagement += Number((row.reel || row).volumeEstimated || 0);
@@ -215,7 +219,7 @@ export function calculateAssistantMinerStats(matricule: string, productionDocs: 
           const r = row.reel || row;
           if (norm(r.assistantMatricule) === target) {
             roundsAssisted += Number(r.realRounds || 0);
-            totalMetersAssisted += Number(r.realMeterage || 0);
+            totalMetersAssisted += countedRealMeters(row); // un creusement divers : 0 m
           }
         });
       });

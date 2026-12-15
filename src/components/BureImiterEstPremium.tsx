@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { toFixedFr } from '../lib/formatNumber';
 import { plannedMeterageOf, type AdvanceSettings } from '../lib/plannedMeterage';
+import { countedRealMeters } from '../lib/meterageGate';
 import { recordSectorOf, normalizeSectorName } from '../lib/sectorAggregates';
 import { buildAlignedDays, type AlignedDay } from '../lib/alignedDays';
 import { serverNow } from '../lib/serverClock';
@@ -102,7 +103,8 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
         (real.minage || []).forEach((row: any) => {
           if (!isBureRow(row)) return;
           const r = row.reel || row || {};
-          const meters = Number(r.realMeterage || 0);
+          // Porte du métrage : un creusement divers (payé au devis) vaut 0 m et reste hors des moyennes
+          const meters = countedRealMeters(row);
           const rnds = Number(r.realRounds || 0);
           d.forageReal += meters;
           d.rounds += rnds;

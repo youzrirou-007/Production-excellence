@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutGrid, Target, Sparkles, Shield, ArrowDown } from 'lucide-react';
+import { LayoutGrid } from 'lucide-react';
 
 interface FamillesTrousGraphicProps {
   lang?: 'fr' | 'ar';

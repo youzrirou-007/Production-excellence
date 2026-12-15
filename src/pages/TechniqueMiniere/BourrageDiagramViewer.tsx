@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, ShieldAlert, Scale, Layers, HelpCircle, ArrowRight } from 'lucide-react';
+import { CheckCircle2, ShieldAlert, Scale, Layers } from 'lucide-react';
 
 interface BourrageDiagramViewerProps {
   diameterMm?: number;
@@ -69,8 +69,6 @@ const TEXT = {
 };
 
 export const BourrageDiagramViewer: React.FC<BourrageDiagramViewerProps> = ({
-  diameterMm = 38,
-  holeDepthM = 1.70,
   lang = 'fr'
 }) => {
   const t = TEXT[lang];

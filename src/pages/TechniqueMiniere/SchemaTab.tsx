@@ -177,34 +177,6 @@ export const SchemaTab: React.FC<SchemaTabProps> = ({ gabarit }) => {
     }
   };
 
-  // Cavity expansion dimensions on SVG
-  const getCavityRadius = () => {
-    if (is9m2) {
-      switch (activeStep) {
-        case 0: return 0;
-        case 1: return 45;   // Bouchon central
-        case 2: return 90;   // G1
-        case 3: return 140;  // G2
-        case 4: return 200;  // G3
-        case 5: return 200;  // Radier + Parements
-        case 6: return 200;  // Voûte
-        default: return 0;
-      }
-    } else {
-      switch (activeStep) {
-        case 0: return 0;
-        case 1: return 60;   // Bouchon central
-        case 2: return 120;  // G1 coins
-        case 3: return 200;  // G2 petite croix
-        case 4: return 280;  // G3 grand carré
-        case 5: return 360;  // G4 grande croix
-        case 6: return 360;  // Radier + Parements
-        case 7: return 360;  // Voûte
-        default: return 0;
-      }
-    }
-  };
-
   // Helper to determine the blasting step for each hole type
   const getBlastStepForHole = (hole: HoleInfo, gab: GabaritType) => {
     if (hole.type === 'vide') return -1;
@@ -684,29 +656,6 @@ export const SchemaTab: React.FC<SchemaTabProps> = ({ gabarit }) => {
   ];
 
   const stepExplanations = is9m2 ? stepExplanationsNine : stepExplanationsTwelve;
-
-  // Colors for rendering the holes based on type
-  const getHoleColorClasses = (hole: HoleInfo, status: string) => {
-    if (status === 'exploded') {
-      return 'fill-slate-800/20 stroke-slate-600/35 stroke-[1px] opacity-40';
-    }
-    if (status === 'blasting') {
-      return 'fill-red-500 stroke-yellow-400 stroke-[4px] animate-pulse';
-    }
-
-    switch (hole.type) {
-      case 'vide': return 'fill-white stroke-slate-500 stroke-[3px]';
-      case 'charge': return 'fill-slate-900 stroke-white stroke-[3px]';
-      case 'g1': return 'fill-blue-500 stroke-blue-600 stroke-[3px]';
-      case 'g2': return 'fill-red-500 stroke-red-600 stroke-[3px]';
-      case 'g3': return 'fill-cyan-400 stroke-cyan-500 stroke-[3px]';
-      case 'g4': return 'fill-orange-500 stroke-orange-600 stroke-[3px]';
-      case 'radier': return 'fill-violet-500 stroke-violet-600 stroke-[3px]';
-      case 'parement': return 'fill-teal-500 stroke-teal-600 stroke-[3px]';
-      case 'voute': return 'fill-rose-500 stroke-rose-600 stroke-[3px]';
-      default: return 'fill-slate-400';
-    }
-  };
 
   // Logic to draw vector arrow pointing from hole center towards the epicentre (500, 430) for 12m2, and (500, 350) for 9m2
   const getArrowCoords = (hole: HoleInfo) => {
@@ -2467,7 +2416,7 @@ interface Iso3DViewProps {
 }
 
 const Iso3DView: React.FC<Iso3DViewProps> = ({
-  gabarit, activeStep, holesToRender, getBlastStepForHole, setHoveredHole, hoveredHole
+  gabarit, activeStep, holesToRender, getBlastStepForHole, setHoveredHole
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const is9m2 = gabarit.startsWith('9m2');

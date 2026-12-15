@@ -12,6 +12,7 @@
  *  - séries mensuelles.
  */
 import type { VoleeRecord } from '../pages/TechniqueMiniere/ChantierVoleeModal';
+import { countsInMeterRatios } from './meterageGate';
 import { addToBarTotals, ALL_BARS, type BarTotalsMap, type BarType } from './operationTypes';
 
 // ───────────────────────────── dates (UTC pur, jamais de décalage de fuseau) ─────────────────────────────
@@ -196,8 +197,8 @@ export function chantierAlerts(
   const out: ChantierAlert[] = [];
   if (!refDate) return out;
 
-  // 1. Inactivité
-  const shots = records.filter(r => shot(r) && r.date <= refDate);
+  // 1. Inactivité — une volée de creusement divers (0 m, payée au devis) est bien un jour de travail
+  const shots = records.filter(r => (shot(r) || (!countsInMeterRatios(r) && r.realRounds > 0)) && r.date <= refDate);
   const lastDate = shots.reduce<string | null>((m, r) => (!m || r.date > m ? r.date.substring(0, 10) : m), null);
   const since = lastDate || startDate;
   if (since && since <= refDate) {
@@ -260,6 +261,7 @@ export function byMiner(records: VoleeRecord[]): ShareRow[] {
 }
 
 // ───────────────────────────── séries mensuelles ─────────────────────────────
+/** `anfo` = ANFO des volées comptées au mètre (porte du métrage : jamais un creusement divers), pour l'ANFO au mètre. */
 export interface MonthPoint { month: string; meters: number; rounds18: number; rounds24: number; meters18: number; meters24: number; byBar: BarTotalsMap; anfo: number }
 
 export function monthlySeries(records: VoleeRecord[], months: string[], monthKeyOf: (date: string) => string): MonthPoint[] {
@@ -267,7 +269,7 @@ export function monthlySeries(records: VoleeRecord[], months: string[], monthKey
   records.forEach(r => {
     const p = map.get(monthKeyOf(r.date));
     if (!p) return;
-    p.anfo += r.anfo || 0;
+    if (countsInMeterRatios(r)) p.anfo += r.anfo || 0;
     if (!shot(r)) return;
     p.meters += r.realMeterage;
     if (r.barType === '2.4m') { p.rounds24 += r.realRounds; p.meters24 += r.realMeterage; }

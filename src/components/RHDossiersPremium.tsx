@@ -3,7 +3,7 @@ import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { classifyYield, barLabel, YIELD_THRESHOLDS, formatYieldByBarText } from '../lib/yieldClassification';
 import { YieldByBar } from './YieldByBar';
-import { HardHat, User, Search, Printer, CalendarRange, ChevronDown, X, FileSpreadsheet } from 'lucide-react';
+import { HardHat, Search, Printer, CalendarRange, ChevronDown, X, FileSpreadsheet } from 'lucide-react';
 import { toFixedFr, fmtNum } from '../lib/formatNumber';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -129,6 +129,8 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
       const mi = s.mineur;
       const met = cert ? mi.metersCert : mi.meters;
       const anfo = cert ? mi.anfoCert : mi.anfo, tov = cert ? mi.tovexCert : mi.tovex, amo = cert ? mi.amorcesCert : mi.amorces;
+      // Ratios « par mètre » : explosifs des seules lignes comptées au mètre (jamais un creusement divers)
+      const rAnfo = cert ? mi.ratioAnfoCert : mi.ratioAnfo, rTov = cert ? mi.ratioTovexCert : mi.ratioTovex;
       const m18 = cert ? mi.m18Cert : mi.m18, m24 = cert ? mi.m24Cert : mi.m24;
       const kAnfo = cert ? mi.knownAnfoCert : mi.knownAnfo;
       const ecartTheo = mi.theo > 0 ? ((kAnfo - mi.theo) / mi.theo) * 100 : null;
@@ -137,19 +139,19 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: 'Volées tirées', value: fmtNum(mi.rounds, 0), note: mi.vr > 0 ? plural(mi.vr, 'volée ratée', 'volées ratées') : 'aucune volée ratée', noteBad: mi.vr > 0 },
         { label: cert ? 'Mètres certifiés' : 'Mètres forés', value: `${fmtNum(met, 1)} m`, note: cert ? `déclaré ${fmtNum(mi.meters, 1)} m${mi.provisional > 0.05 ? ` · ${fmtNum(mi.provisional, 1)} m provisoires` : ''}` : undefined },
         { label: 'Rendement par barre', value: formatYieldByBarText({ meterage18: m18, rounds18: mi.r18, meterage24: m24, rounds24: mi.r24, byBar: cert ? mi.byBarCert : mi.byBar }), node: <YieldByBar byBar={cert ? mi.byBarCert : mi.byBar} meterage18={m18} rounds18={mi.r18} meterage24={m24} rounds24={mi.r24} size="sm" showCount={false} /> },
-        { label: cert ? 'ANFO certifié' : 'ANFO', value: `${fmtNum(anfo, 1)} kg`, note: met > 0 ? `${toFixedFr(anfo / met, 2)} kg/m${cert ? ` · déclaré ${fmtNum(mi.anfo, 1)} kg` : ''}` : undefined },
+        { label: cert ? 'ANFO certifié' : 'ANFO', value: `${fmtNum(anfo, 1)} kg`, note: met > 0 ? `${toFixedFr(rAnfo / met, 2)} kg/m${cert ? ` · déclaré ${fmtNum(mi.anfo, 1)} kg` : ''}` : undefined },
         { label: 'Écart au théorique', value: ecartTheo === null ? '—' : `${ecartTheo > 0 ? '+' : ''}${toFixedFr(ecartTheo, 0)} %`, tone: ecartTheo === null ? 'none' : Math.abs(ecartTheo) <= EXPLOSIFS_ECART_TOLERANCE_PCT ? 'ok' : 'bad', note: mi.theo > 0 ? `théorique ${fmtNum(mi.theo, 1)} kg` : 'gabarit inconnu' },
-        { label: cert ? 'Tovex certifié' : 'Tovex', value: `${fmtNum(tov, 2)} kg`, note: met > 0 ? `${toFixedFr(tov / met, 2)} kg/m` : undefined },
+        { label: cert ? 'Tovex certifié' : 'Tovex', value: `${fmtNum(tov, 2)} kg`, note: met > 0 ? `${toFixedFr(rTov / met, 2)} kg/m` : undefined },
         { label: cert ? 'Amorces certifiées' : 'Amorces', value: fmtNum(amo, 0), note: mi.rounds + mi.vr > 0 ? `${toFixedFr(amo / (mi.rounds + mi.vr), 1)} par volée${mi.vr > 0 ? ' (ratées comprises)' : ''}` : undefined },
       );
       if (t.count > 1) {
         const yt = formatYieldByBarText({ meterage18: cert ? t.m18Cert : t.m18, rounds18: t.r18, meterage24: cert ? t.m24Cert : t.m24, rounds24: t.r24, byBar: cert ? t.byBarCert : t.byBar }, { withCount: false });
-        const tm = cert ? t.minerMetersCert : t.minerMeters, ta = cert ? t.minerAnfoCert : t.minerAnfo;
+        const tm = cert ? t.minerMetersCert : t.minerMeters, ta = cert ? t.minerRatioAnfoCert : t.minerRatioAnfo;
         bench.push(`Ensemble des ${t.count} mineurs : ${yt}${tm > 0 ? ` · ${toFixedFr(ta / tm, 2)} kg/m ANFO` : ''}`);
         const tm18 = cert ? t.m18Cert : t.m18, tm24 = cert ? t.m24Cert : t.m24;
         if (mi.r18 > 0 && t.r18 > 0) cmp.push({ label: 'Rendement 1,8 m', me: m18 / mi.r18, team: tm18 / t.r18, unit: 'm/volée', decimals: 2 });
         if (mi.r24 > 0 && t.r24 > 0) cmp.push({ label: 'Rendement 2,4 m', me: m24 / mi.r24, team: tm24 / t.r24, unit: 'm/volée', decimals: 2 });
-        if (met > 0 && tm > 0) cmp.push({ label: 'ANFO au mètre', me: anfo / met, team: ta / tm, unit: 'kg/m', decimals: 2 });
+        if (met > 0 && tm > 0) cmp.push({ label: 'ANFO au mètre', me: rAnfo / met, team: ta / tm, unit: 'kg/m', decimals: 2 });
       }
       break;
     }
@@ -157,13 +159,14 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
       const a = s.aide;
       const amet = cert ? a.metersCert : a.meters;
       const aanfo = cert ? a.anfoCert : a.anfo;
+      const raanfo = cert ? a.ratioAnfoCert : a.ratioAnfo, ratov = cert ? a.ratioTovexCert : a.ratioTovex;
       tiles.push(
         { label: 'Postes en aide', value: fmtNum(a.postes, 0) },
         { label: 'Volées assistées', value: fmtNum(a.rounds, 0), note: a.vr > 0 ? plural(a.vr, 'volée ratée', 'volées ratées') : undefined, noteBad: a.vr > 0 },
         { label: cert ? 'Mètres certifiés' : 'Mètres assistés', value: `${fmtNum(amet, 1)} m`, note: cert ? `déclaré ${fmtNum(a.meters, 1)} m${a.provisional > 0.05 ? ` · ${fmtNum(a.provisional, 1)} m provisoires` : ''}` : undefined },
         { label: 'Mètres par poste', value: a.postes > 0 ? `${toFixedFr(amet / a.postes, 1)} m` : '—' },
-        { label: cert ? 'ANFO certifié' : 'ANFO assisté', value: `${fmtNum(aanfo, 1)} kg`, note: amet > 0 ? `${toFixedFr(aanfo / amet, 2)} kg/m` : undefined },
-        { label: cert ? 'Tovex certifié' : 'Tovex', value: `${fmtNum(cert ? a.tovexCert : a.tovex, 2)} kg`, note: amet > 0 ? `${toFixedFr((cert ? a.tovexCert : a.tovex) / amet, 2)} kg/m` : undefined },
+        { label: cert ? 'ANFO certifié' : 'ANFO assisté', value: `${fmtNum(aanfo, 1)} kg`, note: amet > 0 ? `${toFixedFr(raanfo / amet, 2)} kg/m` : undefined },
+        { label: cert ? 'Tovex certifié' : 'Tovex', value: `${fmtNum(cert ? a.tovexCert : a.tovex, 2)} kg`, note: amet > 0 ? `${toFixedFr(ratov / amet, 2)} kg/m` : undefined },
         { label: cert ? 'Amorces certifiées' : 'Amorces', value: fmtNum(cert ? a.amorcesCert : a.amorces, 0), note: a.rounds + a.vr > 0 ? `${toFixedFr((cert ? a.amorcesCert : a.amorces) / (a.rounds + a.vr), 1)} par volée${a.vr > 0 ? ' (ratées comprises)' : ''}` : undefined },
       );
       if (t.count > 1 && t.postes > 0) {

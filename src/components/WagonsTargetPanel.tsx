@@ -29,7 +29,7 @@ interface WagonsTargetPanelProps {
  * Un changement est toujours daté : il ne s'applique qu'aux plannings à partir de sa date d'application.
  * Les plannings, registres et statistiques antérieurs gardent leur objectif d'origine.
  */
-export const WagonsTargetPanel: React.FC<WagonsTargetPanelProps> = ({ settings, operator, operatorUid }) => {
+export const WagonsTargetPanel: React.FC<WagonsTargetPanelProps> = ({ settings, operator }) => {
   const today = todayStr();
   const history = useMemo(() => normalizeWagonsHistory(settings.wagonsTargetHistory), [settings.wagonsTargetHistory]);
   const currentValue = getWagonsTargetForDate(settings, today);

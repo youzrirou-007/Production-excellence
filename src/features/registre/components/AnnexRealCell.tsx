@@ -9,9 +9,9 @@
  *  - type ajouté : heures, remarque + Fait / Non fait.
  */
 import React from 'react';
-import { ALL_BARS, parseBar, type ChantierSondage } from '../../lib/operationTypes';
-import { isBoltAnnex, needsDoneChoice } from '../../lib/annexRegisterRow';
-import { barLabelOf } from '../../lib/yieldClassification';
+import { ALL_BARS, parseBar, type ChantierSondage } from '../../../lib/operationTypes';
+import { isBoltAnnex, needsDoneChoice } from '../../../lib/annexRegisterRow';
+import { barLabelOf } from '../../../lib/yieldClassification';
 
 const INPUT = 'text-center text-[11px] font-black bg-white border border-slate-200 rounded outline-none text-emerald-950 font-mono px-1 py-0.5 focus:border-emerald-400 disabled:bg-slate-100 disabled:text-slate-400';
 const LBL = 'text-[9.5px] font-semibold text-slate-500';

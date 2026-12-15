@@ -1,22 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { 
-  ZoomIn, 
-  Layers, 
-  Maximize2, 
-  RotateCw, 
-  Eye, 
-  Ruler, 
-  Info, 
-  Crosshair,
-  Compass,
-  CheckCircle2
+import { motion } from 'motion/react';
+import {
+  ZoomIn,
+  Layers,
+  Eye,
+  Ruler,
+  Crosshair
 } from 'lucide-react';
 import { HOLES_DATA, HOLES_DATA_9, HOLES_DATA_12_INTL, HOLES_DATA_9_INTL } from './data';
 import { getExplosifsData } from './explosifsCalc';
 import type { GabaritType, HoleInfo } from './types';
 import { STEP_COLORS, STEP_DELAYS_MS, getStepGroup, type FormationBlastStep } from './FormationSchemaViewer';
-import { playUiClick, playBlastImpulse } from '../../utils/audioFeedback';
+import { playUiClick } from '../../utils/audioFeedback';
 
 interface BlueprintInspectionViewerProps {
   gabarit: GabaritType;

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useDeferredValue, lazy, Suspense } from 'react';
 import { OperationRulesPanel } from '../components/admin/OperationRulesPanel';
 import { Plus, Search, Trash2, X, HardHat, Filter, Edit2, Check, Users, Briefcase, ChevronDown, Tractor, ClipboardList, Settings, Lock, Unlock, Eraser, AlertTriangle, Ruler, Zap, Bomb, Save, Clock, CheckCircle2, XCircle, Ban, Activity } from 'lucide-react';
-import { collection, query, onSnapshot, deleteDoc, doc, getDocs, orderBy, limit, updateDoc, setDoc, collectionGroup, deleteField } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, getDocs, orderBy, limit, updateDoc, setDoc, collectionGroup, deleteField } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { approvePlanningUnlock, rejectPlanningUnlock, formatDateTimeFr, approveApprovalRequest, rejectApprovalRequest, APPROVAL_TYPE_LABEL, type ApprovalRequest } from '../lib/approvals';

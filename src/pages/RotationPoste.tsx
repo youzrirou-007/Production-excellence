@@ -3,7 +3,13 @@ import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import {
-  collection, query, onSnapshot, getDoc, doc, setDoc, updateDoc, writeBatch,
+  collection,
+  query,
+  onSnapshot,
+  getDoc,
+  doc,
+  setDoc,
+  writeBatch
 } from 'firebase/firestore';
 import {
   Check, CheckCircle2, AlertTriangle, ArrowLeftRight, ArrowRight, CalendarDays, Download, Eye, Printer,

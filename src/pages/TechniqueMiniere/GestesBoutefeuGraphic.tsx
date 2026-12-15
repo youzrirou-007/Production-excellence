@@ -1,5 +1,5 @@
 import React from 'react';
-import { Wind, Crosshair, Layers, ShieldCheck, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Wind, Crosshair, Layers, ShieldCheck, CheckCircle2 } from 'lucide-react';
 
 interface GestesBoutefeuGraphicProps {
   lang?: 'fr' | 'ar';

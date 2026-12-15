@@ -69,7 +69,7 @@ const posteHtml = (p: PrintPoste) => {
   const tv = p.minage.reduce((t, r) => t + (r.volees || 0), 0);
   const minage = block('Forage et minage', 'b-min',
     ['Secteur', 'Chantier', 'Type', 'Mineur', 'Aide-mineur', 'Section', 'Barre', 'Vol.', 'Mètres', 'ANFO', 'Tovex', 'Amorces'],
-    p.minage.map((r) => `<tr>${secCell(r.sector)}<td class="b">${esc(r.chantier)}</td><td>${esc(r.advanceType)}</td><td class="l">${esc(r.miner)}</td><td class="l">${esc(r.aide)}</td><td>${esc(r.gabarit)}</td><td>${esc(r.barre)}</td><td class="n">${int(r.volees)}</td><td class="n b">${fr(r.metres)}</td><td class="n">${fr(r.anfo)}</td><td class="n">${fr(r.tovex)}</td><td class="n">${int(r.amorces)}</td></tr>`),
+    p.minage.map((r) => `<tr>${secCell(r.sector)}<td class="b">${esc(r.chantier)}</td><td>${esc(r.advanceType)}</td><td class="l">${esc(r.miner)}</td><td class="l">${esc(r.aide)}</td><td>${esc(r.gabarit)}</td><td>${esc(r.barre)}</td><td class="n">${int(r.volees)}</td><td class="n b">${r.advanceType === 'Creusement divers' ? 'Au devis' : fr(r.metres)}</td><td class="n">${fr(r.anfo)}</td><td class="n">${fr(r.tovex)}</td><td class="n">${int(r.amorces)}</td></tr>`),
     p.minage.length ? `<tr><td colspan="7" class="l b">Total du poste</td><td class="n b">${int(tv)}</td><td class="n b">${fr(tm)}</td><td class="n b">${fr(ta)}</td><td class="n b">${fr(tt)}</td><td class="n b">${int(tam)}</td></tr>` : undefined);
   const deb = block('Déblayage', 'b-deb', ['Secteur', 'Chantier', 'Conducteur', 'Engin', 'Godets', 'm³'],
     p.deblayage.map((r) => `<tr>${secCell(r.sector)}<td class="b">${esc(r.chantier)}</td><td class="l">${esc(r.conducteur)}</td><td>${esc(r.engin)}</td><td class="n">${int(r.godets)}</td><td class="n">${fr(r.volume)}</td></tr>`));

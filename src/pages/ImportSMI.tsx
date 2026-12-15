@@ -6,9 +6,10 @@
  *  3. Vider : contrôles bloquants, confirmation tapée « VIDER », suppression des seules collections de données ;
  *  4. Importer : base vide exigée, lots de 400, sceaux créés seulement s'ils manquent, puis contrôle final en relisant la base.
  * Jamais touchés : users, sites, platform_settings, settings/platform, engines, production_history.
+ * En bas de page, outil indépendant : report des anciens mètres des creusements divers (`DfMeterTransferCard`).
  */
 import React, { useState } from 'react';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
 import { AlertTriangle, CheckCircle2, Database, Download, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -24,6 +25,7 @@ import { firestorePort } from '../lib/smiImport/firestorePort';
 import { setYieldThresholds, YIELD_THRESHOLDS } from '../lib/yieldClassification';
 import { typeBreakdown } from '../lib/typeBreakdown';
 import { TypeBreakdownTable } from '../components/reports/TypeBreakdownTable';
+import { DfMeterTransferCard } from '../components/admin/DfMeterTransferCard';
 
 type FileKey = 'data' | 'chantiers' | 'effectif' | 'ratees';
 const FILES: { key: FileKey; label: string; expected: string }[] = [
@@ -291,6 +293,9 @@ export const ImportSMI: React.FC = () => {
           </div>
         )}
       </>)}
+
+      {/* Outil indépendant des 4 étapes : report des anciens mètres des creusements divers (porte du métrage) */}
+      <DfMeterTransferCard actor={actor} />
     </div>
   );
 };

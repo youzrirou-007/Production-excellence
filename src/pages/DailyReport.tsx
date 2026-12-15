@@ -30,6 +30,7 @@ import { isSealedRegister } from '../lib/registerStatus';
 import { buildAlignedDays } from '../lib/alignedDays';
 import { buildDaySummaries, type DaySummary } from '../lib/daySummaries';
 import { plannedMeterageOf } from '../lib/plannedMeterage';
+import { countedRealMeters, isCreusementDivers } from '../lib/meterageGate';
 import { rateOf, rateTone, type RateTone } from '../lib/sectorAggregates';
 import { serverNow } from '../lib/serverClock';
 import { classifyYieldOrNull, barLabelOf, YIELD_LABELS } from '../lib/yieldClassification';
@@ -134,6 +135,7 @@ const EMPTY_SUMMARY: DaySummary = {
   totalDeblayagePlanned: 0, totalDeblayageRealised: 0,
   totalWagonsPlanned: 0, totalWagonsRealised: 0,
   totalAnfo: 0, totalTovex: 0, totalAmorces: 0, totalRounds: 0,
+  ratioAnfo: 0, ratioTovex: 0, ratioAmorces: 0,
 };
 
 type TabId = 'minage' | 'deblayage' | 'extraction' | 'maintenance';
@@ -486,7 +488,9 @@ export const DailyReport: React.FC = () => {
               const reel = rowReel(r);
               const plan = rowPlan(r);
               const rounds = Number(reel.realRounds) || 0;
-              const meters = Number(reel.realMeterage) || 0;
+              // Porte du métrage : un creusement divers est payé au devis (jamais de mètres ni de rendement)
+              const isDF = isCreusementDivers(r);
+              const meters = countedRealMeters(r);
               const failed = isFailedRound(r);
               const planned = plannedMeterageOf(plan, advances);
               const bar = barOfRow(r);
@@ -496,6 +500,12 @@ export const DailyReport: React.FC = () => {
                 yieldCell = (
                   <span className="inline-flex px-2 py-0.5 border text-[8.5px] font-black uppercase rounded bg-red-50 text-red-800 border-red-200">
                     Volée ratée
+                  </span>
+                );
+              } else if (isDF) {
+                yieldCell = (
+                  <span className="inline-flex px-2 py-0.5 border text-[8.5px] font-black uppercase rounded bg-slate-50 text-slate-600 border-slate-200">
+                    Au devis
                   </span>
                 );
               } else if (rounds > 0) {
@@ -521,7 +531,7 @@ export const DailyReport: React.FC = () => {
                   </td>
                   <td className={`${TD} text-center font-mono text-[11px] text-slate-800`}>{fmtNum(reel.realHoles, 0)}</td>
                   <td className={`${TD} text-center font-mono text-[11px] text-slate-800`}>{fmtNum(rounds, 0)}</td>
-                  <td className={`${TD} text-center font-mono text-[11px] font-extrabold text-slate-900 bg-amber-50/20`}>{toFixedFr(meters, 1)}</td>
+                  <td className={`${TD} text-center font-mono text-[11px] font-extrabold text-slate-900 bg-amber-50/20`}>{isDF ? '—' : toFixedFr(meters, 1)}</td>
                   <td className={`${TD} text-center font-mono text-[11px] text-slate-400`}>{planned > 0 ? toFixedFr(planned, 1) : '—'}</td>
                   <td className={`${TD} text-center`}>{yieldCell}</td>
                   <td className={`${TD} text-center font-mono text-[11px] text-red-700`}>{fmtKg(explosiveOf(r, 'anfo'))}</td>
@@ -1247,7 +1257,7 @@ export const DailyReport: React.FC = () => {
                 const hasSectorChefs = Object.values(post.sectorChefs || {}).some((c: any) => String(c?.chiefMatricule || c?.chiefName || '').trim());
                 const sectorRows = (k: SheetKey) => post.sectors.flatMap(sec => sec[k]);
                 const pill = activeTab === 'minage'
-                  ? `${toFixedFr(sectorRows('minage').reduce((a: number, r: any) => a + (Number(rowReel(r).realMeterage) || 0), 0), 1)} m · ${sectorRows('minage').length} ligne${sectorRows('minage').length > 1 ? 's' : ''}`
+                  ? `${toFixedFr(sectorRows('minage').reduce((a: number, r: any) => a + countedRealMeters(r), 0), 1)} m · ${sectorRows('minage').length} ligne${sectorRows('minage').length > 1 ? 's' : ''}`
                   : activeTab === 'deblayage'
                   ? `${toFixedFr(sectorRows('deblayage').reduce((a: number, r: any) => a + (Number(rowReel(r).volumeEstimated) || 0), 0), 1)} m³`
                   : activeTab === 'extraction'

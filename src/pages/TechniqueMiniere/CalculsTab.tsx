@@ -1,6 +1,4 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
-import { Activity, Info, ShieldAlert, TrendingUp } from 'lucide-react';
 
 import { GabaritType } from './types';
 import { getExplosifsData } from './explosifsCalc';

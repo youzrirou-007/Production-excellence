@@ -10,10 +10,15 @@ import type { ExplosifsEcartState } from '../../lib/explosifsDeviation';
    Aucun calcul métier ici : l'Espace DT donne les chiffres (registres scellés).
    ────────────────────────────────────────────────────────────────────────── */
 
-export interface ExpDay { date: string; sealed: boolean; anfo: number; tovex: number; amorces: number; meters: number; rounds: number; theo: number; knownAnfo: number }
-export interface ExpSector { name: string; anfo: number; tovex: number; meters: number; theo: number; knownAnfo: number }
+/**
+ * `anfo` / `tovex` / `amorces` = consommation totale (creusements divers compris). Les ratios « par mètre » utilisent
+ * `ratioAnfo` / `ratioTovex` / `ratioAmorces` : explosifs des seules lignes comptées au mètre (porte du métrage).
+ */
+export interface ExpDay { date: string; sealed: boolean; anfo: number; tovex: number; amorces: number; meters: number; rounds: number; theo: number; knownAnfo: number; ratioAnfo: number }
+export interface ExpSector { name: string; anfo: number; tovex: number; meters: number; theo: number; knownAnfo: number; ratioAnfo: number }
 export interface ExpStats {
   anfo: number; tovex: number; amorces: number; meters: number; rounds: number;
+  ratioAnfo: number; ratioTovex: number; ratioAmorces: number;
   planMeters: number; theo: number; knownAnfo: number; ecartPct: number | null; state: ExplosifsEcartState; unknownRounds: number;
 }
 
@@ -77,7 +82,7 @@ export const ExplosifsView: React.FC<{
     theo: d.sealed && d.theo > 0 ? d.theo : null,
     pct: d.sealed && d.theo > 0 ? ((d.knownAnfo - d.theo) / d.theo) * 100 : null,
   }));
-  const maxKgm = Math.max(1, ...sectors.map((x) => (x.meters > 0 ? x.anfo / x.meters : 0)));
+  const maxKgm = Math.max(1, ...sectors.map((x) => (x.meters > 0 ? x.ratioAnfo / x.meters : 0)));
 
   return (
     <div className="space-y-4">
@@ -99,8 +104,8 @@ export const ExplosifsView: React.FC<{
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         <Tile label="ANFO consommé" value={<>{int0(s.anfo)}{unit('kg')}</>} note={s.rounds > 0 ? `${toFixedFr(s.anfo / s.rounds, 1)} kg par volée tirée` : 'Aucune volée tirée'} />
         <Tile label="Tovex et amorces" value={<>{toFixedFr(s.tovex, 1)}{unit('kg')}</>} note={`${int0(s.amorces)} amorces`} />
-        <Tile label="ANFO par mètre foré" value={<>{s.meters > 0 ? toFixedFr(s.anfo / s.meters, 1) : '—'}{unit('kg/m')}</>}
-          note={s.meters > 0 ? `Tovex ${toFixedFr(s.tovex / s.meters, 2)} kg/m · amorces ${toFixedFr(s.amorces / s.meters, 2)} /m · ${toFixedFr(s.meters, 1)} m forés` : 'Aucun mètre foré'} />
+        <Tile label="ANFO par mètre foré" value={<>{s.meters > 0 ? toFixedFr(s.ratioAnfo / s.meters, 1) : '—'}{unit('kg/m')}</>}
+          note={s.meters > 0 ? `Tovex ${toFixedFr(s.ratioTovex / s.meters, 2)} kg/m · amorces ${toFixedFr(s.ratioAmorces / s.meters, 2)} /m · ${toFixedFr(s.meters, 1)} m forés` : 'Aucun mètre foré'} />
         <Tile label="Forage du mois" value={<>{toFixedFr(s.meters, 1)}{unit(`/ ${toFixedFr(s.planMeters, 1)} m`)}</>}
           note={s.planMeters > 0 ? `${toFixedFr((s.meters / s.planMeters) * 100, 0)} % du prévu (planning de la veille)` : 'Aucun prévu'} />
       </div>
@@ -156,7 +161,7 @@ export const ExplosifsView: React.FC<{
         <p className="text-[10px] font-black uppercase tracking-widest text-[#7C6A3E] mb-3">Par secteur</p>
         <div className="space-y-1.5">
           {sectors.map((x) => {
-            const kgm = x.meters > 0 ? x.anfo / x.meters : null;
+            const kgm = x.meters > 0 ? x.ratioAnfo / x.meters : null;
             const pct = x.theo > 0 ? ((x.knownAnfo - x.theo) / x.theo) * 100 : null;
             const sst = STATE[stateOf(pct, tol)];
             return (
@@ -204,7 +209,7 @@ export const ExplosifsView: React.FC<{
                     <td className={`px-3 py-2 text-right font-black ${dst.text}`}>{pct === null ? "—" : `${signed(pct, 1)} %`}</td>
                     <td className="px-3 py-2 text-right text-slate-600">{d.sealed ? `${toFixedFr(d.tovex, 1)} kg` : '—'}</td>
                     <td className="px-3 py-2 text-right text-slate-600">{d.sealed ? int0(d.amorces) : '—'}</td>
-                    <td className="px-3 py-2 text-right text-slate-600">{d.sealed && d.meters > 0 ? toFixedFr(d.anfo / d.meters, 1) : '—'}</td>
+                    <td className="px-3 py-2 text-right text-slate-600">{d.sealed && d.meters > 0 ? toFixedFr(d.ratioAnfo / d.meters, 1) : '—'}</td>
                     <td className="px-4 py-2 text-right"><ArrowUpRight className="inline w-3.5 h-3.5 text-slate-300" /></td>
                   </tr>
                 );

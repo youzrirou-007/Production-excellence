@@ -70,18 +70,20 @@ export function buildRhExcelData(team: Map<string, RhPersonStats>, employees: Rh
     rows: miners.map(s => {
       const mi = s.mineur;
       const met = hasCert ? mi.metersCert : mi.meters;
-      const anfo = hasCert ? mi.anfoCert : mi.anfo;
       const tov = hasCert ? mi.tovexCert : mi.tovex;
       const amo = hasCert ? mi.amorcesCert : mi.amorces;
       const known = hasCert ? mi.knownAnfoCert : mi.knownAnfo;
+      // Ratios « par mètre » : explosifs des seules lignes comptées au mètre (jamais un creusement divers)
+      const rAnfo = hasCert ? mi.ratioAnfoCert : mi.ratioAnfo;
+      const rTov = hasCert ? mi.ratioTovexCert : mi.ratioTovex;
       return {
         matricule: s.matricule, name: nameOf(s.matricule, employees),
         cells: [
           mi.postes, mi.rounds, mi.vr || 0,
           ...(hasCert ? [r1(mi.meters), r1(mi.metersCert)] : [r1(mi.meters)]),
           ...(hasCert ? [r1(mi.anfo), r1(mi.anfoCert)] : [r1(mi.anfo)]),
-          met > 0 ? r2(anfo / met) : null,
-          r1(tov), met > 0 ? r2(tov / met) : null,
+          met > 0 ? r2(rAnfo / met) : null,
+          r1(tov), met > 0 ? r2(rTov / met) : null,
           Math.round(amo), mi.rounds + mi.vr > 0 ? r1(amo / (mi.rounds + mi.vr)) : null,
           ecartTheo(known, mi.theo) === null ? null : Math.round(ecartTheo(known, mi.theo)!),
           ...(hasCert ? [mi.provisional > 0.05 ? r1(mi.provisional) : null] : []),
@@ -122,9 +124,9 @@ export function buildRhExcelData(team: Map<string, RhPersonStats>, employees: Rh
           ...(hasCert ? [r1(a.meters), r1(a.metersCert)] : [r1(a.meters)]),
           a.postes > 0 ? r1(met / a.postes) : null,
           r1(hasCert ? a.anfoCert : a.anfo),
-          met > 0 ? r2((hasCert ? a.anfoCert : a.anfo) / met) : null,
+          met > 0 ? r2((hasCert ? a.ratioAnfoCert : a.ratioAnfo) / met) : null,
           r1(hasCert ? a.tovexCert : a.tovex),
-          met > 0 ? r2((hasCert ? a.tovexCert : a.tovex) / met) : null,
+          met > 0 ? r2((hasCert ? a.ratioTovexCert : a.ratioTovex) / met) : null,
           Math.round(hasCert ? a.amorcesCert : a.amorces), a.rounds + a.vr > 0 ? r1((hasCert ? a.amorcesCert : a.amorces) / (a.rounds + a.vr)) : null,
           ...(hasCert ? [a.provisional > 0.05 ? r1(a.provisional) : null] : []),
         ],

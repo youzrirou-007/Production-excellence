@@ -1,4 +1,5 @@
 import { advanceOf, parseBar, toAdvanceSettingsMap } from './operationTypes';
+import { isCreusementDivers } from './meterageGate';
 
 /**
  * Métrage PRÉVU d'une ligne de minage de la planification.
@@ -6,6 +7,7 @@ import { advanceOf, parseBar, toAdvanceSettingsMap } from './operationTypes';
  * Le planning enregistre déjà le métrage de la ligne (`meterage` = volées × avancée de la barre utilisée).
  * Si ce champ manque ou vaut 0, on le recalcule avec le NOMBRE DE VOLÉES × l'avancée de LA BARRE de la ligne
  * (réglée par barre dans l'Administration : barre − 0,1 m par défaut). Barre inconnue → 0 (jamais devinée).
+ * Un CREUSEMENT DIVERS n'a jamais de métrage prévu (payé au devis) : 0 — porte unique `meterageGate.ts`.
  */
 export interface AdvanceSettings {
   advance_18m?: number | null;
@@ -17,6 +19,7 @@ export const DEFAULT_ADVANCE_24M = 2.3;
 
 export function plannedMeterageOf(row: any, settings?: AdvanceSettings | null): number {
   if (!row) return 0;
+  if (isCreusementDivers(row)) return 0;
   const stored = Number(row.meterage);
   if (isFinite(stored) && stored > 0) return stored;
 

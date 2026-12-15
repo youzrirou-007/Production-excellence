@@ -10,6 +10,7 @@
 import { normalizeSectorName, recordSectorOf, type SectorName } from './sectorAggregates';
 import { explosifsEcartState, type ExplosifsEcartState } from './explosifsDeviation';
 import { isVolee } from './operationTypes';
+import { countedRealMeters, countsInMeterRatios, rawRealMeters } from './meterageGate';
 
 export const BLAST_SECTORS: SectorName[] = ['Imiter 1', 'Imiter 2', 'Imiter Est'];
 const POSTES = ['poste1', 'poste2', 'poste3'] as const;
@@ -27,6 +28,8 @@ export interface BlastRow {
   ratee: boolean;
   rounds: number;
   meters: number;
+  /** La ligne entre-t-elle dans les ratios « par mètre » ? Non pour un creusement divers (porte du métrage). */
+  inRatio: boolean;
   anfo: number;
   tovex: number;
   amorces: number;
@@ -60,7 +63,7 @@ export function collectBlastRows(days: Array<{ date: string; doc: any }>, opts: 
         const ratee = row.volee_ratee === true;
         const volee = isVolee(row);
         const rounds = volee ? (Number(row.realRounds) > 0 ? Number(row.realRounds) : 1) : 0;
-        const anyQty = Number(row.realMeterage || 0) > 0 || Number(row.anfo || 0) > 0 || Number(row.tovex || 0) > 0 || Number(row.amorces || row.ammorces || 0) > 0;
+        const anyQty = rawRealMeters(r) > 0 || Number(row.anfo || 0) > 0 || Number(row.tovex || 0) > 0 || Number(row.amorces || row.ammorces || 0) > 0;
         if (!ratee && !volee && !anyQty) continue; // ligne non réalisée : rien à compter
         const norm = normalizeSectorName(recordSectorOf(r, opts.chantiers));
         const sector: SectorName | null = norm === 'Bure' ? 'Imiter Est' : norm;
@@ -86,7 +89,9 @@ export function collectBlastRows(days: Array<{ date: string; doc: any }>, opts: 
           tir: ratee || volee,
           ratee,
           rounds,
-          meters: Number(row.realMeterage || 0),
+          // Porte du métrage : un creusement divers (payé au devis) vaut 0 m et reste hors des ratios « par mètre »
+          meters: countedRealMeters(r),
+          inRatio: countsInMeterRatios(r),
           anfo: Number(row.anfo || 0),
           tovex: Number(row.tovex || 0),
           amorces: Number(row.amorces || row.ammorces || 0),
@@ -127,10 +132,13 @@ export interface BlastTotals {
 
 export function totalsOf(rows: BlastRow[]): BlastTotals {
   let tirs = 0, ratees = 0, meters = 0, anfo = 0, tovex = 0, amorces = 0, knownAnfo = 0, theo = 0, unknownRounds = 0;
+  // Explosifs des seules lignes comptées au mètre (jamais un creusement divers) : base des ratios « par mètre »
+  let rAnfo = 0, rTovex = 0, rAmorces = 0;
   for (const r of rows) {
     if (r.tir) tirs++;
     if (r.ratee) ratees++;
     meters += r.meters; anfo += r.anfo; tovex += r.tovex; amorces += r.amorces;
+    if (r.inRatio) { rAnfo += r.anfo; rTovex += r.tovex; rAmorces += r.amorces; }
     if (!r.tir) continue; // pas une volée : hors comparaison au théorique
     if (r.theo === null) unknownRounds += r.rounds || (r.ratee ? 1 : 0); // une volée ratée sans gabarit compte pour 1 volée exclue
     else { theo += r.theo; knownAnfo += r.anfo; }
@@ -140,9 +148,9 @@ export function totalsOf(rows: BlastRow[]): BlastTotals {
     tirs, ratees,
     successPct: tirs > 0 ? ((tirs - ratees) / tirs) * 100 : null,
     meters, anfo, tovex, amorces,
-    anfoPerMeter: meters > 0 ? anfo / meters : null,
-    tovexPerMeter: meters > 0 ? tovex / meters : null,
-    amorcesPerMeter: meters > 0 ? amorces / meters : null,
+    anfoPerMeter: meters > 0 ? rAnfo / meters : null,
+    tovexPerMeter: meters > 0 ? rTovex / meters : null,
+    amorcesPerMeter: meters > 0 ? rAmorces / meters : null,
     knownAnfo, theo,
     anfoPctOfTheo: theo > 0 ? (knownAnfo / theo) * 100 : null,
     ecartPct,

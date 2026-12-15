@@ -1,29 +1,24 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Play, 
-  Pause, 
-  RotateCcw, 
-  Info, 
-  Layers, 
-  Compass, 
-  ChevronRight, 
-  ChevronLeft, 
-  Sparkles, 
-  AlertTriangle, 
-  TrendingDown, 
-  CheckCircle, 
+import {
+  Play,
+  Pause,
+  Info,
+  Layers,
+  Compass,
+  ChevronRight,
+  ChevronLeft,
+  AlertTriangle,
+  TrendingDown,
+  CheckCircle,
   AlertOctagon,
   ZoomIn,
   ZoomOut,
   Volume2,
   VolumeX,
-  Eye,
-  Activity,
   Maximize2,
   Minimize2,
   Move,
-  Gauge,
   Sliders,
   Target,
   Wrench,
@@ -32,14 +27,11 @@ import {
   Zap,
   HardHat,
   Droplet,
-  Flame,
-  Check,
-  CornerDownRight,
   Sun,
   Grid3X3,
   Palette
 } from 'lucide-react';
-import { HOLES_DATA, getHolesData } from './data';
+import { getHolesData } from './data';
 import { HoleInfo, GabaritType } from './types';
 import bannerExcellenceImg from '../../assets/images/Banner excellence.jpg';
 
@@ -273,7 +265,6 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
   // 'guide': Step-by-step 3D Guide, 'hud': Visual Laser Inclinometer, 'specs_t23': Montabert T23 Specs, 'compare': Good vs Bad split-screen
   const [viewMode, setViewMode] = useState<'guide' | 'hud' | 'specs_t23' | 'compare'>('guide');
   const [hudSimulatedDeviation, setHudSimulatedDeviation] = useState<number>(0.0); // Simulated deviation in deg for testing
-  const [hudActiveTab, setHudActiveTab] = useState<'laser' | 'compass' | 'tolerance'>('laser');
 
   // Animation & Séquencing States
   const [activePhaseIdx, setActivePhaseIdx] = useState<number>(0);
@@ -311,8 +302,7 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
   const [panY, setPanY] = useState<number>(0);
   const [dragMode, setDragMode] = useState<'rotate' | 'pan'>('rotate');
   const [isRotating, setIsRotating] = useState<boolean>(false); // disabled by default for clear static initial presentation
-  const [showParallelLines, setShowParallelLines] = useState<boolean>(true);
-  const [showAngles, setShowAngles] = useState<boolean>(true);
+  const [showParallelLines] = useState<boolean>(true);
   const [canvasTheme, setCanvasTheme] = useState<'studio' | 'grid' | 'spotlight'>('studio'); // 'studio' (Studio Pro Blanc), 'grid' (Plan Technique), 'spotlight' (Chantier 5000K)
 
   // Hovered Hole Info
@@ -1149,16 +1139,6 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
     return getReferenceHole(selectedHole, drillHolesList);
   }, [selectedHole, drillHolesList]);
 
-  // Good vs Bad Drilling mathematics
-  const getLostMeterage = (deviationAngle: number): { culot: number; yieldPct: number } => {
-    const targetCm = targetDepth * 100;
-    const radians = (deviationAngle * Math.PI) / 180;
-    const culot = Math.round(targetCm * Math.tan(radians));
-    const realAdvanceCm = Math.max(0, targetCm - culot);
-    const yieldPct = Math.min(100, Math.max(0, Math.round((realAdvanceCm / targetCm) * 100)));
-    return { culot, yieldPct };
-  };
-
   const manualCalculatorVerdict = useMemo(() => {
     const minTamping = 76; 
     const isConforme = calcTamping >= minTamping;
@@ -1641,7 +1621,6 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
                       const pEnd = projectPoint(hole.x, hole.y, holeDepth, angleX, angleY);
 
                       const holeVisuals = getHoleVisuals(hole.type);
-                      const cylinderColor = holeVisuals.cylinder;
                       const strokeColor = holeVisuals.stroke;
 
                       const isHovered = hoveredHole?.id === hole.id || (selectedHole?.id === hole.id);
@@ -2751,7 +2730,7 @@ export const DrillingGuideTab: React.FC<DrillingGuideTabProps> = ({ gabarit = '1
                   Choisir le trou à viser au front :
                 </span>
                 <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto bg-slate-50 p-2.5 rounded-2xl border border-slate-200">
-                  {drillHolesList.map((hole, idx) => {
+                  {drillHolesList.map((hole) => {
                     const isHoleSelected = selectedHole?.id === hole.id;
                     const visuals = getHoleVisuals(hole.type);
 

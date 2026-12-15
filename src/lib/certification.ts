@@ -28,6 +28,7 @@
 
 import { isDateInMonthPeriod, monthKeyForDate, previousMonthKey, nextMonthKey, type ClosuresMap } from './closurePeriods';
 import { rowReal, findChantierForRow } from './chantierProgress';
+import { countedRealMeters } from './meterageGate';
 
 const POSTES = ['poste1', 'poste2', 'poste3'] as const;
 
@@ -117,7 +118,8 @@ const monthDeclared = (docs: any[], mois: string, closures: ClosuresMap | null |
         out.anfo += Number(r.anfo || 0) || 0;
         out.tovex += Number(r.tovex || 0) || 0;
         out.amorces += Number(r.amorces || r.ammorces || 0) || 0;
-        const m = Number(r.realMeterage || 0) || 0;
+        // Porte du métrage : un creusement divers (payé au devis, jamais mesuré par le géomètre) vaut 0 m déclaré
+        const m = countedRealMeters(row);
         const id = chantierIdOfMinageRow(row, dateStr, chantiers);
         if (!id) { out.unassigned += m; return; }
         out.byChantier[id] = (out.byChantier[id] || 0) + m;
@@ -411,7 +413,7 @@ export function buildCertifier(opts: { docs: any[]; closures: ClosuresMap | null
     const cert = monthCert(mois);
     const id = chantierIdOfMinageRow(row, dateStr, opts.chantiers);
     const r = row?.reel || {};   // identique à rhDossier
-    const meters = Number(r.realMeterage || 0) || 0;
+    const meters = countedRealMeters(row); // porte du métrage : un creusement divers vaut 0 m
     const anfo = Number(r.anfo || 0) || 0;
     const tovex = Number(r.tovex || 0) || 0;
     const amorces = Number(r.amorces || r.ammorces || 0) || 0;

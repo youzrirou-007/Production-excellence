@@ -20,8 +20,7 @@ import { toFixedFr, axisTickFr, fmtNum } from '../lib/formatNumber';
 import type { AdvanceSettings } from '../lib/plannedMeterage';
 import { computeSectorAggregates } from '../lib/sectorAggregates';
 import { buildAlignedDays, type AlignedDay } from '../lib/alignedDays';
-import { serverNow, serverMiningDayStr } from '../lib/serverClock';
-import { format } from 'date-fns';
+import { serverMiningDayStr } from '../lib/serverClock';
 
 interface SectorsCompareProps {
   allProductionDocs: any[];

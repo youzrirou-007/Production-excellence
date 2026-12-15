@@ -1,6 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
-import { Flame, ShieldAlert, Zap, Layers } from 'lucide-react';
+import { ShieldAlert, Layers } from 'lucide-react';
 
 import { GabaritType } from './types';
 import { getExplosifsData } from './explosifsCalc';

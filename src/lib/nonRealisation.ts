@@ -23,6 +23,7 @@
 import { yieldThresholdOf } from './yieldClassification';
 import { isSealedRegister } from './registerStatus';
 import { barOfRow, isVolee, readAnnexType, slugLabel, DEFAULT_FAILURE_CAUSES, type BarType } from './operationTypes';
+import { countedStoredMeterage, liveRegisterMeters } from './meterageGate';
 
 /**
  * Seuil (inclus) du rendement faible, en mètres par volée, selon la barre : le seuil « Faible » ACTIF
@@ -110,13 +111,15 @@ export interface MinageRowGap {
  * - Volée ratée : marquage « V.R » (reel.volee_ratee).
  * - Rendement faible : seulement une VRAIE volée (`isVolee` : ANFO ou Tovex) dont la barre a un seuil « Faible ».
  *   Une ligne réalisée sans explosif (mètres sans volée) n'est jamais un rendement faible.
+ * - Un creusement divers (payé au devis) n'est JAMAIS un rendement faible ; une V.R de DF reste une V.R, avec 0 m prévu.
  */
 export const evaluateMinageRow = (plan: any, reel: any): MinageRowGap | null => {
   const p = plan || {};
   const r = reel || {};
   const barType = barOfRow({ plan: p, reel: r });
   const threshold = lowYieldThreshold(barType);
-  const plannedMeters = Number(p.meterage) || 0;
+  // Porte du métrage : un creusement divers n'a jamais de mètres prévus (payé au devis)
+  const plannedMeters = countedStoredMeterage(p);
 
   // 1) Volée ratée — marquage explicite « V.R » dans Production.
   if (r.volee_ratee === true) {
@@ -124,8 +127,8 @@ export const evaluateMinageRow = (plan: any, reel: any): MinageRowGap | null => 
   }
 
   // 2) Rendement faible — même lecture du métrage réel que Production (repli sur `meterage` pour les anciens registres).
-  const rawMeters = r.realMeterage !== undefined && r.realMeterage !== null ? r.realMeterage : r.meterage;
-  const realMeters = Number(rawMeters) || 0;
+  // Porte du métrage : un creusement divers vaut 0 m (jamais signalé)
+  const realMeters = liveRegisterMeters({ plan: p, reel: r });
   if (!(realMeters > 0)) return null; // 0 m sans V.R : volée non renseignée, pas signalée.
   if (!isVolee(r)) return null; // mètres sans explosif : pas une volée
   if (threshold === null) return null; // barre sans seuil (cheminée) : jamais « faible »

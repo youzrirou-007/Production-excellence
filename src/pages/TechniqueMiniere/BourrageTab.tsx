@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
-import { ShieldAlert, Info, HelpCircle, Activity, CheckCircle2, AlertTriangle, TrendingDown, ArrowRight, Zap } from 'lucide-react';
+import { ShieldAlert, Activity, CheckCircle2, AlertTriangle, TrendingDown, Zap } from 'lucide-react';
 
 import { GabaritType } from './types';
 import bannerExcellenceImg from '../../assets/images/Banner excellence.jpg';
@@ -9,7 +8,7 @@ interface BourrageTabProps {
   gabarit: GabaritType;
 }
 
-export const BourrageTab: React.FC<BourrageTabProps> = ({ gabarit }) => {
+export const BourrageTab: React.FC<BourrageTabProps> = () => {
   const [rockHardness, setRockHardness] = useState<'tres_dure' | 'smi_moyenne' | 'tendre'>('smi_moyenne');
   const [holeDepth, setHoleDepth] = useState<number>(1.7); // 1.0m to 3.0m
   const [tampingLengthCm, setTampingLengthCm] = useState<number>(76); // 0cm to 150cm
@@ -17,7 +16,6 @@ export const BourrageTab: React.FC<BourrageTabProps> = ({ gabarit }) => {
 
   // Physical Constants
   const HOLE_DIAMETER_MM = 38; // 38mm button bits
-  const ANFO_DENSITY = 0.80; // 0.80 g/cm³ — densité volumique ANFO SMI (conforme explosifsCalc.ts)
 
   // Geomechanical parameters based on rock hardness (Langefors-Konya)
   const rockProfiles = {

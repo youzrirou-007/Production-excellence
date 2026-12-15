@@ -1,4 +1,5 @@
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
+import { countedRealMeters, countsInMeterRatios } from './meterageGate';
 import type { AlignedDay } from './alignedDays';
 
 /**
@@ -25,6 +26,10 @@ export interface DaySummary {
   totalTovex: number;
   totalAmorces: number;
   totalRounds: number;
+  /** Explosifs des seules lignes comptées au mètre (jamais un creusement divers) : pour les ratios « par mètre ». */
+  ratioAnfo: number;
+  ratioTovex: number;
+  ratioAmorces: number;
 }
 
 export interface DaySummaryOptions {
@@ -61,7 +66,8 @@ export function summarizeDay(day: AlignedDay, opts: DaySummaryOptions = {}): Day
     totalMeteragePlanned: 0, totalMeterageRealised: 0,
     totalDeblayagePlanned: 0, totalDeblayageRealised: 0,
     totalWagonsPlanned: 0, totalWagonsRealised: 0,
-    totalAnfo: 0, totalTovex: 0, totalAmorces: 0, totalRounds: 0
+    totalAnfo: 0, totalTovex: 0, totalAmorces: 0, totalRounds: 0,
+    ratioAnfo: 0, ratioTovex: 0, ratioAmorces: 0
   };
 
   // Réalisé : registre scellé uniquement
@@ -69,11 +75,17 @@ export function summarizeDay(day: AlignedDay, opts: DaySummaryOptions = {}): Day
     POSTES.forEach(pKey => {
       (prodDoc.postes[pKey]?.minage || []).forEach((row: any) => {
         const reel = row?.reel || row || {};
-        s.totalMeterageRealised += num(reel.realMeterage);
+        // Porte du métrage : un creusement divers (payé au devis) et une volée ratée valent 0 m
+        s.totalMeterageRealised += countedRealMeters(row);
         s.totalRounds += num(reel.realRounds);
         s.totalAnfo += num(reel.anfo);
         s.totalTovex += num(reel.tovex);
         s.totalAmorces += num(reel.amorces ?? reel.ammorces);
+        if (countsInMeterRatios(row)) {
+          s.ratioAnfo += num(reel.anfo);
+          s.ratioTovex += num(reel.tovex);
+          s.ratioAmorces += num(reel.amorces ?? reel.ammorces);
+        }
       });
       (prodDoc.postes[pKey]?.deblayage || []).forEach((row: any) => {
         s.totalDeblayageRealised += num((row?.reel || row || {}).volumeEstimated);

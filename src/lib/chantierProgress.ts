@@ -1,6 +1,7 @@
 import { barOfRow, isVolee, type BarType } from './operationTypes';
 import { plannedMeterageOf, productionDateForPlanningId, type AdvanceSettings } from './plannedMeterage';
 import { docDateOf } from './wagonsTarget';
+import { countedRealMeters, isCreusementDivers } from './meterageGate';
 
 /**
  * MÉTRAGE RÉEL CUMULÉ D'UN CHANTIER — source unique.
@@ -109,8 +110,7 @@ export const computeChantierRealMeterage = (
         const plan = row.plan || {};
         const rowChantierId = row.chantierId || reel.chantierId || plan.chantierId;
         if (!rowMatchesChantier(chantier, allChantiers, rowChantierId, [row.chantierName, reel.chantierName], prodDate)) return;
-        if (reel.volee_ratee === true) return;
-        total += Number(reel.realMeterage !== undefined ? reel.realMeterage : (row.realMeterage || row.meterage || 0)) || 0;
+        total += countedRealMeters(row);
       });
     });
   });
@@ -122,6 +122,7 @@ const POSTE_KEYS_ALL = ['poste1', 'poste2', 'poste3'] as const;
 /**
  * Lecture UNIQUE d'une ligne de minage d'un registre scellé (mêmes règles que la page Chantiers) :
  * - une volée ratée (V.R) vaut 0 m et 0 volée ;
+ * - un creusement divers (DF) vaut 0 m (payé au devis) mais garde ses volées et ses explosifs (`isDF` pour les ratios) ;
  * - volées = `realRounds` tel qu'il est saisi (0 reste 0) ; s'il manque (ancienne ligne), 1 seulement pour une vraie
  *   volée (ANFO ou Tovex) ; une ligne réalisée sans explosif garde ses mètres mais compte 0 volée ;
  * - la barre vient du réel, puis du plan ; jamais devinée (`null` si non saisie).
@@ -130,8 +131,9 @@ export const rowReal = (row: any) => {
   const reel = row?.reel || row || {};
   const plan = row?.plan || {};
   const isRatee = reel.volee_ratee === true;
-  const rawMeters = Number(reel.realMeterage !== undefined ? reel.realMeterage : (row?.realMeterage || row?.meterage || 0)) || 0;
-  const meters = isRatee ? 0 : rawMeters;
+  // Porte unique du métrage : 0 m pour une volée ratée ET pour un creusement divers (payé au devis).
+  const isDF = isCreusementDivers(row);
+  const meters = countedRealMeters(row);
   const rawRounds = reel.realRounds !== undefined && reel.realRounds !== null && reel.realRounds !== '' ? reel.realRounds : row?.realRounds;
   const rounds = isRatee
     ? 0
@@ -143,6 +145,8 @@ export const rowReal = (row: any) => {
     reel,
     plan,
     isRatee,
+    /** Creusement divers : 0 m ; ses volées et explosifs restent comptés, mais jamais dans un ratio « par mètre ». */
+    isDF,
     meters,
     rounds,
     bar,

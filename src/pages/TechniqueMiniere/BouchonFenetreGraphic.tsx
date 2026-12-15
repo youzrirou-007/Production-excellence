@@ -1,5 +1,5 @@
 import React from 'react';
-import { Target, DoorOpen, Sparkles, CheckCircle2, ArrowRight } from 'lucide-react';
+import { DoorOpen } from 'lucide-react';
 
 interface BouchonFenetreGraphicProps {
   lang?: 'fr' | 'ar';

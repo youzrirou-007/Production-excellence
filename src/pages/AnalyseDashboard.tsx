@@ -54,11 +54,10 @@ import { usePresentationMode, PresentationButton, PresentationBar, PRESENTATION_
 import { KpiCard } from '../components/KpiCard';
 import { RhPodium } from '../components/dt/RhPodium';
 import { classifyYield, countsInYieldAverage } from '../lib/yieldClassification';
-import { addToBarTotals, barOfRow, advanceOf, type BarTotalsMap } from '../lib/operationTypes';
+import { addToBarTotals, barOfRow, type BarTotalsMap } from '../lib/operationTypes';
 import { theoreticalAnfoOfRow } from '../lib/theoreticalAnfo';
 import { YieldByBar } from '../components/YieldByBar';
-import { explosifsEcartState, EXPLOSIFS_ECART_LABEL, gabaritOfMinageRow } from '../lib/explosifsDeviation';
-import { getExplosifsData } from './TechniqueMiniere/explosifsCalc';
+import { explosifsEcartState, EXPLOSIFS_ECART_LABEL } from '../lib/explosifsDeviation';
 import { fmtNum, fmtKg, fmtTovexKg, chartTooltipFormatter, toFixedFr, axisTickFr } from '../lib/formatNumber';
 
 const SectorsCompare = lazy(() => import('../components/SectorsCompare').then(m => ({ default: m.SectorsCompare })));
@@ -75,6 +74,7 @@ import {
   calculateAssistantMinerStats 
 } from '../lib/rhCalculations';
 import { subscribeShared } from '../lib/sharedData';
+import { countedRealMeters, countsInMeterRatios, isCreusementDivers } from '../lib/meterageGate';
 
 // Onglets qui dépendent de la période choisie en haut de page (les autres lisent tout l'historique)
 const PERIOD_TABS: string[] = ['cockpit', 'secteurs', 'rh', 'materiel', 'sectors_compare', 'rankings', 'bure'];
@@ -379,6 +379,9 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
     let totalRealAnfo = 0;
     let totalPlanAnfo = 0;
     let totalRealTovex = 0;
+    // ANFO et Tovex des seules lignes comptées au mètre (jamais un creusement divers) : base des ratios « kg/m »
+    let ratioRealAnfo = 0;
+    let ratioRealTovex = 0;
     let totalPlanTovex = 0;
 
     let totalRealVolume = 0;
@@ -424,23 +427,26 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
             if (!isTargetSector(sector)) return;
             const reel = r.reel || r || {};
             const plan = r.plan || {};
-            totalRealMeterage += Number(reel.realMeterage || 0);
-            dayAgg.realMet += Number(reel.realMeterage || 0);
+            // Porte du métrage : un creusement divers (payé au devis) vaut 0 m et reste hors des moyennes et des kg/m
+            const met = countedRealMeters(r);
+            totalRealMeterage += met;
+            dayAgg.realMet += met;
             totalRealRounds += Number(reel.realRounds || 0);
             // Cumul par barre : 1.8m et 2.4m ne sont jamais mélangées dans une moyenne
-            if (countsInYieldAverage(Number(reel.realMeterage || 0), Number(reel.realRounds || 0), reel.volee_ratee)) {
+            if (countsInYieldAverage(met, Number(reel.realRounds || 0), reel.volee_ratee)) {
               const bar = barOfRow(r);
               if (bar === '2.4m') {
-                realMeterage24 += Number(reel.realMeterage || 0);
+                realMeterage24 += met;
                 realRounds24 += Number(reel.realRounds || 0);
               } else if (bar === '1.8m') {
-                realMeterage18 += Number(reel.realMeterage || 0);
+                realMeterage18 += met;
                 realRounds18 += Number(reel.realRounds || 0);
               }
-              addToBarTotals(realByBar, bar, Number(reel.realMeterage || 0), Number(reel.realRounds || 0));
+              addToBarTotals(realByBar, bar, met, Number(reel.realRounds || 0));
             }
             totalRealAnfo += Number(reel.anfo || 0);
             totalRealTovex += Number(reel.tovex || 0);
+            if (countsInMeterRatios(r)) { ratioRealAnfo += Number(reel.anfo || 0); ratioRealTovex += Number(reel.tovex || 0); }
             addAgent(uniqueRealAgents, reel.minerMatricule);
             addAgent(uniqueRealAgents, reel.assistantMatricule);
 
@@ -659,7 +665,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
       const minageRows = consolidatedMinageRows.filter(inSector);
       const deblayageRows = consolidatedDeblayageRows.filter(inSector);
 
-      const realMet = minageRows.reduce((acc, r) => acc + Number(r.reel?.realMeterage || 0), 0);
+      const realMet = minageRows.reduce((acc, r) => acc + countedRealMeters(r), 0); // un creusement divers : 0 m
       const planMet = consolidatedPlanMinage.filter(inSector).reduce((acc, r) => acc + r.planMet, 0);
 
       const realVol = deblayageRows.reduce((acc, r) => acc + Number(r.reel?.volumeEstimated || 0), 0);
@@ -689,6 +695,8 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
       totalRealAnfo,
       totalPlanAnfo,
       totalRealTovex,
+      ratioRealAnfo,
+      ratioRealTovex,
       totalPlanTovex,
       totalRealVolume,
       totalPlanVolume,
@@ -741,8 +749,9 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
 
   // Specific explosive calculations
   // ANFO seul : Tovex et amorces ne sont jamais additionnés à l'ANFO
-  const realSpecificExp = metrics.totalRealMeterage > 0 ? metrics.totalRealAnfo / metrics.totalRealMeterage : 0;
-  const realSpecificTovex = metrics.totalRealMeterage > 0 ? metrics.totalRealTovex / metrics.totalRealMeterage : 0;
+  // Sans les explosifs des creusements divers : ils n'ont aucun mètre en face (porte du métrage)
+  const realSpecificExp = metrics.totalRealMeterage > 0 ? metrics.ratioRealAnfo / metrics.totalRealMeterage : 0;
+  const realSpecificTovex = metrics.totalRealMeterage > 0 ? metrics.ratioRealTovex / metrics.totalRealMeterage : 0;
 
   // Théorique = calcul technique (getExplosifsData), ligne par ligne, sur les volées RÉELLEMENT tirées —
   // même méthode que l'Espace DT. Pas le prévu déclaré en planification (plan.anfo/plan.tovex), qui peut
@@ -752,11 +761,11 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
   let knownRealMeterage = 0;
   metrics.consolidatedMinageRows.forEach((r: any) => {
     // Théorique par type d'avancement, section et barre (réglages de l'Administration) ; null = ligne exclue
+    if (isCreusementDivers(r)) return; // payé au devis : aucun mètre, hors du théorique au mètre
     const theo = theoreticalAnfoOfRow(r, chantiers);
     if (theo === null) return;
-    const reel = r.reel || r;
     theorExpTotal += theo;
-    knownRealMeterage += Number(reel.realMeterage || 0);
+    knownRealMeterage += countedRealMeters(r);
   });
   const theorSpecificExp = knownRealMeterage > 0 ? theorExpTotal / knownRealMeterage : 0;
   // Écart au théorique : `null` quand le théorique n'est pas calculable (aucune ligne de gabarit connu)
@@ -853,7 +862,8 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
         POSTES.forEach(pKey => {
           (pDoc.postes?.[pKey]?.minage || []).forEach((row: any) => {
             const r = rowReal(row);
-            if (r.meters <= 0) return;
+            // Un creusement divers n'a jamais de mètres (payé au devis) : une volée tirée suffit pour dire qu'il a travaillé
+            if (r.meters <= 0 && !(r.isDF && r.rounds > 0)) return;
             const c = findChantierForRow(chantiers, r.chantierId, r.chantierNames, dateStr);
             if (c && (!lastChantierActive[c.id] || dateStr > lastChantierActive[c.id])) lastChantierActive[c.id] = dateStr;
           });
@@ -1856,7 +1866,10 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
                             {tirees.slice(0, tireesShown).map((row, idx) => {
                               const r = row.reel || {};
                               const plan = row.plan || {};
-                              const yields = r.realRounds > 0 ? (r.realMeterage / r.realRounds) : 0;
+                              // Porte du métrage : un creusement divers est payé au devis (ni mètres ni rendement)
+                              const isDF = isCreusementDivers(row);
+                              const met = countedRealMeters(row);
+                              const yields = r.realRounds > 0 ? (met / r.realRounds) : 0;
                               let statusBadge = 'bg-slate-50 text-slate-500 border-slate-200';
                               if (yields > 0) {
                                 const yieldLevel = classifyYield(yields, r.barType);
@@ -1875,7 +1888,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
                                     <div className="text-[9.5px] text-slate-400">Aide : {getPersonnelName(r.assistantMatricule) || 'aucun'}</div>
                                   </td>
                                   <td className="p-2.5 text-center font-mono">{r.realHoles || 0} / {plan.plannedHoles || 0}</td>
-                                  <td className="p-2.5 text-center font-mono font-black">{fmtNum(r.realMeterage, 2)} m</td>
+                                  <td className="p-2.5 text-center font-mono font-black">{isDF ? 'Au devis' : `${fmtNum(met, 2)} m`}</td>
                                   <td className="p-2.5 text-center font-mono text-slate-400">{toFixedFr(plannedMeterageOf(plan, advances), 1)} m</td>
                                   <td className="p-2.5 text-center">
                                     <span className={`px-1.5 py-0.5 border text-[9px] font-black rounded ${statusBadge}`}>

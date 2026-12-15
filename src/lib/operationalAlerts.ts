@@ -94,7 +94,8 @@ export function generateOperationalAlerts({ sealedDocs, planningSheets, chantier
         if (!c) return;
         if (!specs[c.id]) specs[c.id] = { meters: 0, explosives: 0, m18: 0, r18: 0, m24: 0, r24: 0 };
         const sp = specs[c.id];
-        const explosives = r.anfo; // ANFO seul, jamais additionné au Tovex
+        // ANFO seul, jamais additionné au Tovex ; sans l'ANFO d'un creusement divers (porte du métrage : 0 m en face)
+        const explosives = r.isDF ? 0 : r.anfo;
         sp.meters += r.meters;
         sp.explosives += explosives;
         if (countsInYieldAverage(r.meters, r.rounds, r.isRatee)) {
