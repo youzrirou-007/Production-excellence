@@ -93,6 +93,8 @@ export interface ExcelExtraction {
   treuilliste2?: string;
   treuilliste3?: string;
   ouvriersCount?: number;
+  interposte?: boolean;
+  interposteChef?: string;
 }
 
 export interface ExcelMaintenance {

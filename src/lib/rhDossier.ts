@@ -16,11 +16,12 @@
 import { countsInYieldAverage } from './yieldClassification';
 import { addToBarTotals, barOfRow, readAnnexType, type BarTotalsMap } from './operationTypes';
 import { isProvisional, type Certifier } from './certification';
+import { plannedLinesOfPoste, plannedMetersOfLine } from './plannedReassignment';
 import { plannedMeterageOf, planningIdForProductionDate, type AdvanceSettings } from './plannedMeterage';
 import { countedRealMeters, countsInMeterRatios } from './meterageGate';
 import { readWagonsTarget } from './wagonsTarget';
 import { realMatriculesOfPoste, normMat, PRESENCE_POSTES, type PresencePosteKey } from './planPresence';
-import { fmtNum } from './formatNumber';
+import { fmtNum, fmtGrillage } from './formatNumber';
 
 export const RH_SECTORS = ['Imiter 1', 'Imiter 2', 'Imiter Est'] as const;
 
@@ -55,6 +56,12 @@ export interface RhOptions {
 
 /** Forage d'une personne (mineur ou aide) : déclaré et certifié côte à côte, explosifs et comparaison au théorique. */
 export interface RhDrillStats {
+  /**
+   * Postes au forage (porte du métrage) : `postesMetrage` = postes avec au moins une ligne comptée au mètre (Avancement,
+   * Cheminée), base de « mètres par poste » ; `postesDF` = postes passés UNIQUEMENT en creusement divers (payé au devis) ;
+   * `postesMixtes` = postes avec les deux. Un poste en creusement divers ne fait jamais baisser un ratio par poste.
+   */
+  postesMetrage: number; postesDF: number; postesMixtes: number;
   metersCert: number;
   /** Rendement par barre (jamais de moyenne entre 1,8 m et 2,4 m) : mètres certifiés des volées comptées. */
   m18Cert: number; m24Cert: number;
@@ -83,7 +90,9 @@ export interface RhPersonStats {
   /** Autres travaux annexes, à part du minage et du boulonnage : mètres de sondage T28, trous d'ancrage, lignes. */
   annexes: { postes: number; sondageMeters: number; anchorHoles: number; lines: number };
   conducteur: { postes: number; volume: number; godets: number; engines: Record<string, number> };
-  extraction: { postes: number; asTreuilliste: number; asEquipier: number; wagons: number; target: number };
+  extraction: { postes: number; asTreuilliste: number; asEquipier: number; wagons: number; target: number; interposte: number };
+  /** Inter-postes de l'extraction où cette personne est restée comme chef (case facultative, décision de Yahya). */
+  interposteChef: number;
   maintenance: { postes: number; hours: number; engines: Record<string, number> };
   chef: {
     postes: number; sectors: Record<string, number>; meters: number; planned: number; volume: number;
@@ -115,6 +124,7 @@ const canonicalSector = (v: unknown): string => {
 export const registerDateOf = (d: any): string => str(d?.date || d?.id).slice(0, 10);
 
 const emptyDrill = (): RhDrillStats => ({
+  postesMetrage: 0, postesDF: 0, postesMixtes: 0,
   metersCert: 0, m18Cert: 0, m24Cert: 0, byBar: {}, byBarCert: {},
   anfo: 0, tovex: 0, amorces: 0, anfoCert: 0, tovexCert: 0, amorcesCert: 0,
   ratioAnfo: 0, ratioTovex: 0, ratioAnfoCert: 0, ratioTovexCert: 0,
@@ -128,7 +138,8 @@ const emptyStats = (matricule: string): RhPersonStats => ({
   boulonnage: { postes: 0, bolts: 0, plannedBolts: 0, grillage: 0 },
   annexes: { postes: 0, sondageMeters: 0, anchorHoles: 0, lines: 0 },
   conducteur: { postes: 0, volume: 0, godets: 0, engines: {} },
-  extraction: { postes: 0, asTreuilliste: 0, asEquipier: 0, wagons: 0, target: 0 },
+  extraction: { postes: 0, asTreuilliste: 0, asEquipier: 0, wagons: 0, target: 0, interposte: 0 },
+  interposteChef: 0,
   maintenance: { postes: 0, hours: 0, engines: {} },
   chef: { postes: 0, sectors: {}, meters: 0, planned: 0, volume: 0, metersCert: 0, bySector: {} },
   boutefeu: { postes: 0, sectors: {} },
@@ -236,6 +247,12 @@ export function computeRh(
     return s;
   };
   const mark = (m: string, role: RhRole, shift: string) => { roleShifts.get(m)?.[role].add(shift); };
+  // Postes au forage par personne : lignes comptées au mètre / lignes de creusement divers (porte du métrage)
+  const drillShifts = new Map<string, Record<'mineur' | 'aide', { metrage: Set<string>; df: Set<string> }>>();
+  const markDrill = (m: string, role: 'mineur' | 'aide', shift: string, inRatio: boolean) => {
+    if (!drillShifts.has(m)) drillShifts.set(m, { mineur: { metrage: new Set(), df: new Set() }, aide: { metrage: new Set(), df: new Set() } });
+    drillShifts.get(m)![role][inRatio ? 'metrage' : 'df'].add(shift);
+  };
 
   docs.forEach(doc => {
     const date = registerDateOf(doc);
@@ -307,6 +324,7 @@ export function computeRh(
         if (s1) {
           const mi = s1.mineur;
           mark(miner, 'mineur', shift);
+          markDrill(miner, 'mineur', shift, inRatio);
           mi.meters += meters; mi.rounds += rounds;
           if (vr) mi.vr++;
           addDrill(mi);
@@ -316,6 +334,7 @@ export function computeRh(
         const s2 = P(aide);
         if (s2) {
           mark(aide, 'aide', shift);
+          markDrill(aide, 'aide', shift, inRatio);
           s2.aide.meters += meters; s2.aide.rounds += rounds;
           if (vr) s2.aide.vr++;
           addDrill(s2.aide);
@@ -353,8 +372,9 @@ export function computeRh(
         }
         const bolts = num(r.realBolts);
         const planned = num(plan.plannedBolts);
-        const grill = r.hasGrillage ? num(r.grillageQuantity) : 0;
-        const detail = () => `${fmtNum(bolts, 0)} boulon${bolts > 1 ? 's' : ''}${planned > 0 ? ` (prévu ${fmtNum(planned, 0)})` : ''}${grill > 0 ? ` · grillage ${fmtNum(grill, 1)}` : ''}${r.done === false ? ' · non fait' : ''}`;
+        // Le grillage saisi compte toujours (Gemini : un drapeau hasGrillage absent ne doit pas le perdre)
+        const grill = num(r.grillageQuantity);
+        const detail = () => `${fmtNum(bolts, 0)} boulon${bolts > 1 ? 's' : ''}${planned > 0 ? ` (prévu ${fmtNum(planned, 0)})` : ''}${grill > 0 ? ` · grillage ${fmtGrillage(grill)}` : ''}${r.done === false ? ' · non fait' : ''}`;
         [r.minerMatricule, r.assistantMatricule].forEach((raw, i) => {
           const m = normMat(raw);
           const s = P(m);
@@ -407,8 +427,22 @@ export function computeRh(
           mark(m, 'extraction', shift);
           s.extraction.wagons += wagons; s.extraction.target += target;
           if (kind === 'treuilliste') s.extraction.asTreuilliste++; else s.extraction.asEquipier++;
+          if (r.interposte === true) s.extraction.interposte++; // a travaillé l'inter-poste (+2 h)
           if (m === jMat) jLines.push({ role: 'extraction', label: kind === 'treuilliste' ? 'Treuilliste' : 'Équipier', place, detail: `${fmtNum(wagons, 0)} wagon${wagons > 1 ? 's' : ''} sur ${fmtNum(target, 0)}` });
         });
+      });
+
+      // Chef resté pendant l'inter-poste de l'extraction (case facultative : vide, ce n'est pas grave).
+      // Décision de Yahya : il est compté présent CE poste et dans SON journal, seulement si son matricule y est.
+      (post.extraction || []).forEach((row: any) => {
+        const r = row?.reel || {};
+        if (r.interposte !== true) return;
+        const c = normMat(r.interposteChef);
+        const s = c ? P(c) : null;
+        if (!s) return;
+        s.interposteChef++;
+        mark(c, 'extraction', shift); // présence du poste (comme l'équipe)
+        if (c === jMat) jLines.push({ role: 'extraction', label: 'Chef (inter-poste)', place: 'Extraction', detail: "est resté pour l'inter-poste (+2 h)" });
       });
 
       // Maintenance (brigade technique)
@@ -448,12 +482,13 @@ export function computeRh(
           const b = bySec(secOf(row)); b.meters += m; b.metersCert += mc; secTouched.add(secOf(row));
         });
         (post.deblayage || []).forEach((row: any) => { if (inScope(row)) vol += num(row?.reel?.volumeEstimated); });
-        (planSheet?.postes?.[pk]?.minage || []).forEach((row: any) => {
-          const p = row?.plan || row;
-          if (!inScope(row)) return;
-          const pl = plannedMeterageOf(p, opts.advances);
+        // Prévu du chef : règles n°14, n°16 et porte du métrage (lib/plannedReassignment) — le registre scellé d'abord,
+        // ligne par ligne (le prévu suit le chantier réalisé et son secteur ; une ligne vidée ne compte pas) ; sinon la fiche
+        plannedLinesOfPoste(doc, planSheet, pk).forEach(line => {
+          if (!inScope(line.sectorRow)) return;
+          const pl = plannedMetersOfLine(line, opts.advances);
           planned += pl;
-          const b = bySec(secOf(row)); b.planned += pl; secTouched.add(secOf(row));
+          const b = bySec(secOf(line.sectorRow)); b.planned += pl; secTouched.add(secOf(line.sectorRow));
         });
         // Un poste compte pour chaque secteur où il a été saisi chef (même sans forage ce jour-là).
         (scope === 'all' ? ['Tout le poste'] : Array.from(scope)).forEach(sec => secTouched.add(sec));
@@ -485,6 +520,13 @@ export function computeRh(
     s.mineur.postes = rs.mineur.size; s.aide.postes = rs.aide.size; s.boulonnage.postes = rs.boulonnage.size;
     s.conducteur.postes = rs.conducteur.size; s.extraction.postes = rs.extraction.size; s.maintenance.postes = rs.maintenance.size;
     s.chef.postes = rs.chef.size; s.boutefeu.postes = rs.boutefeu.size;
+    const ds = drillShifts.get(m);
+    (['mineur', 'aide'] as const).forEach(role => {
+      const met = ds?.[role].metrage || new Set<string>(), df = ds?.[role].df || new Set<string>();
+      s[role].postesMetrage = met.size;
+      s[role].postesMixtes = Array.from(df).filter(x => met.has(x)).length;
+      s[role].postesDF = df.size - s[role].postesMixtes;
+    });
   });
 
   journal.sort((a, b) => b.date.localeCompare(a.date) || b.poste.localeCompare(a.poste));
@@ -560,6 +602,8 @@ export function teamOfRole(people: Map<string, RhPersonStats>, role: RhRole) {
     sondageMeters: sum(p => p.annexes.sondageMeters), anchorHoles: sum(p => p.annexes.anchorHoles),
     minerMeters: sum(p => p.mineur.meters), minerAnfo: sum(p => p.mineur.anfo), minerRatioAnfo: sum(p => p.mineur.ratioAnfo),
     aideMeters: sum(p => p.aide.meters),
+    // Base de « mètres par poste » de l'aide : postes avec au moins une ligne comptée au mètre (jamais un poste de DF seul)
+    aidePostesMetrage: sum(p => p.aide.postesMetrage),
     // Mêmes repères en certifié (mesures géométriques + consommation réelle).
     m18Cert: sum(p => p.mineur.m18Cert), m24Cert: sum(p => p.mineur.m24Cert),
     minerMetersCert: sum(p => p.mineur.metersCert), minerAnfoCert: sum(p => p.mineur.anfoCert), minerRatioAnfoCert: sum(p => p.mineur.ratioAnfoCert),

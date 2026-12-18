@@ -206,7 +206,9 @@ export const loadGlobalWorkbook = async (deps: LoadGlobalWorkbookDeps, force: bo
         const hasExtraction = !!(pd?.postes?.poste1?.extraction?.length || pd?.postes?.poste2?.extraction?.length || pd?.postes?.poste3?.extraction?.length);
         const hasMaintenance = !!(pd?.postes?.poste1?.maintenance?.length || pd?.postes?.poste2?.maintenance?.length || pd?.postes?.poste3?.maintenance?.length);
         
-        if (hasMinage || hasDeblayage || hasExtraction || hasMaintenance) {
+        // Une fiche avec seulement des travaux annexes est aussi un vrai planning (Gemini, audit 63e8768 ; décision de Yahya)
+        const hasAnnexes = !!(pd?.postes?.poste1?.boulonnage?.length || pd?.postes?.poste2?.boulonnage?.length || pd?.postes?.poste3?.boulonnage?.length);
+        if (hasMinage || hasDeblayage || hasExtraction || hasMaintenance || hasAnnexes) {
           exactPlanExistsAndExploitable = true;
         }
       }
@@ -214,6 +216,9 @@ export const loadGlobalWorkbook = async (deps: LoadGlobalWorkbookDeps, force: bo
       setForceFreeEntryApproved(false);
     } catch (e) {
       console.warn("Error checking exact plan existence: ", e);
+      // Gemini (audit b97ccf4) : sans réponse, on ne garde pas l'état de la date précédente — prudence : on suppose que
+      // le planning existe (pas de saisie à la main tant qu'on ne sait pas).
+      setExactPlanMissing(false);
     }
 
     const savedDraft = localStorage.getItem(`draft_production_${selectedDate}`);

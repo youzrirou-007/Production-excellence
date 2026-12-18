@@ -1,5 +1,5 @@
 import React from 'react';
-import { computeChantierRealMeterage } from '../../../lib/chantierProgress';
+import { computeSealedChantierMeterageMap } from '../../../lib/chantierProgress';
 import { isSealedRegister } from '../../../lib/registerStatus';
 import { buildAlignedDays } from '../../../lib/alignedDays';
 import { format } from 'date-fns';
@@ -120,11 +120,6 @@ export interface UseChantierRealMeterageMapDeps {
 /** Appel de hook déplacé tel quel depuis src/pages/Production.tsx (composant Production, ligne 173 à l'extraction) : texte identique mot pour mot ; appelé à la même place dans la page (ordre des hooks inchangé) ; les variables lues sont passées dans `deps`, sous le même nom. */
 export const useChantierRealMeterageMap = (deps: UseChantierRealMeterageMapDeps) => {
   const { allProductionDocs, chantiers } = deps;
-  return React.useMemo(() => {
-    const map: Record<string, number> = {};
-    chantiers.forEach(c => {
-      map[c.id] = computeChantierRealMeterage(allProductionDocs, c, chantiers);
-    });
-    return map;
-  }, [chantiers, allProductionDocs]);
+  // Règle n°12 (Yahya) : seuls les registres SCELLÉS comptent dans la barre d'avancement (comme la page Chantiers)
+  return React.useMemo(() => computeSealedChantierMeterageMap(allProductionDocs, chantiers), [chantiers, allProductionDocs]);
 };

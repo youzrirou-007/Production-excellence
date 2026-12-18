@@ -28,3 +28,6 @@ export const chartTooltipFormatter = (value: any): any => (typeof value === 'num
 
 /** Graduations des axes Recharts avec la virgule française (12.5 → « 12,5 »). */
 export const axisTickFr = (value: any): any => (typeof value === 'number' ? fmtNum(value, 1) : value);
+
+/** Grillage (m²) : entier si rond (saisie neuve), 1 décimale sinon (anciennes lignes du fichier SMI, ex. 1,3 m²). */
+export const fmtGrillage = (v: unknown): string => { const n = Number(v) || 0; return Number.isInteger(n) ? fmtNum(n, 0) : fmtNum(n, 1); };

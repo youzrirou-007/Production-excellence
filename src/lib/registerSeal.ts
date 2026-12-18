@@ -91,6 +91,9 @@ export function buildUnsealWrite(args: {
     unsealedBy: actor.email || actor.name,
     unsealedByName: actor.name,
     unsealReason: motif,
+    // Constat 3 : on garde la date du PREMIER scellement (relance 48 h). Ancien registre sans cette date : son
+    // horodatage de scellement, lu AVANT que le descellement ne l'écrase.
+    firstSealedAt: currentData?.firstSealedAt || currentData?.timestamp || nowIso,
     lastAuditId: auditRef.id,
   };
 

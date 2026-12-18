@@ -17,7 +17,7 @@ assert.deepEqual(allowedBars('Avancement', { Avancement: ['3m' as any, '1.8m', '
 assert.deepEqual(allowedBars('Avancement', null), ['1.8m', '2.4m']);
 assert.equal(parseBar('1,2'), '1.2m'); assert.equal(parseBar(2.4), '2.4m'); assert.equal(parseBar('1.6m'), '1.6m');
 assert.equal(parseBar('3'), null); assert.equal(parseBar(''), null); assert.equal(parseBar(0), null); assert.equal(parseBar(1.5), null); assert.equal(parseBar(null), null);
-assert.equal(parseSection('8m2'), 9); assert.equal(parseSection(8), 9); assert.equal(parseSection('4'), 4); assert.equal(parseSection('7'), null);
+assert.equal(parseSection('8m2'), 9); assert.equal(parseSection(8), 9); assert.equal(parseSection('4'), 4); assert.equal(parseSection('7'), 7); // décision de Yahya (18/12) : une section ajoutée dans le réglage est lue
 assert.equal(advanceOf('1.2m'), 1.1); assert.equal(advanceOf('2.4m'), 2.3); assert.equal(advanceOf('0.8m'), 0.7);
 assert.equal(advanceOf('1.2m', { '1.2m': 1.05 }), 1.05); assert.equal(advanceOf('1.8m', { '1.8m': 0 }), 1.7);
 assert.equal(readAdvanceType({}), 'Avancement'); assert.equal(readAdvanceType({ advanceType: 'Creusement divers' }), 'Creusement divers');

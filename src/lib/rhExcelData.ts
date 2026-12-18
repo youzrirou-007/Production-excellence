@@ -122,7 +122,7 @@ export function buildRhExcelData(team: Map<string, RhPersonStats>, employees: Rh
         cells: [
           a.postes, a.rounds, a.vr || 0,
           ...(hasCert ? [r1(a.meters), r1(a.metersCert)] : [r1(a.meters)]),
-          a.postes > 0 ? r1(met / a.postes) : null,
+          a.postesMetrage > 0 ? r1(met / a.postesMetrage) : null, // postes au mètre (jamais un poste de creusement divers seul)
           r1(hasCert ? a.anfoCert : a.anfo),
           met > 0 ? r2((hasCert ? a.ratioAnfoCert : a.ratioAnfo) / met) : null,
           r1(hasCert ? a.tovexCert : a.tovex),
@@ -147,6 +147,7 @@ export function buildRhExcelData(team: Map<string, RhPersonStats>, employees: Rh
       { header: 'Réalisation (%)', width: 12, kind: 'pct' },
       { header: 'Déblayage (m³)', width: 12, kind: 'num1' },
       { header: hasCert ? 'Rendement certifié par secteur' : 'Rendement par secteur', width: 36, kind: 'text' },
+      { header: "Inter-postes d'extraction", width: 13, kind: 'num' },
     ],
     barColumn: hasCert ? 2 : 1,
     rows: chefs.map(s => {
@@ -161,7 +162,7 @@ export function buildRhExcelData(team: Map<string, RhPersonStats>, employees: Rh
         cells: [
           c.postes, ...(hasCert ? [r1(c.meters), r1(c.metersCert)] : [r1(c.meters)]), r1(c.planned),
           pct(met, c.planned) === null ? null : Math.round(pct(met, c.planned)!),
-          r1(c.volume), secs || '—',
+          r1(c.volume), secs || '—', s.interposteChef || 0,
         ],
       };
     }),
@@ -229,6 +230,7 @@ export function buildRhExcelData(team: Map<string, RhPersonStats>, employees: Rh
       { header: "Wagons de l'équipe", width: 13, kind: 'num' },
       { header: 'Objectif', width: 10, kind: 'num' },
       { header: 'Taux (%)', width: 10, kind: 'pct' },
+      { header: 'Inter-postes', width: 11, kind: 'num' },
     ],
     barColumn: 3,
     rows: extr.map(s => {
@@ -236,7 +238,7 @@ export function buildRhExcelData(team: Map<string, RhPersonStats>, employees: Rh
       return {
         matricule: s.matricule, name: nameOf(s.matricule, employees),
         cells: [e.postes, e.asTreuilliste, e.asEquipier, Math.round(e.wagons), e.target > 0 ? Math.round(e.target) : null,
-          pct(e.wagons, e.target) === null ? null : Math.round(pct(e.wagons, e.target)!)],
+          pct(e.wagons, e.target) === null ? null : Math.round(pct(e.wagons, e.target)!), e.interposte || 0],
       };
     }),
   };

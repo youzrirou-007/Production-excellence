@@ -13,23 +13,18 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { DEFAULT_PLANNED_BOLTS } from '../../lib/annexPlanRow';
 import { db } from '../../lib/firebase';
 import {
   ADVANCE_TYPES, ALL_BARS, ANNEX_TYPES, DEFAULT_BARS_BY_TYPE, DEFAULT_FAILURE_CAUSES,
   allowedBars, annexTypesOf, defaultTheoreticalExplosives, explosivesKey, failureCausesOf,
   type AdvanceType, type BarType, type BarsByType, type SectionM2, type TheoreticalExplosives,
-  normalizeTypeKeys,
-} from '../../lib/operationTypes';
+  normalizeTypeKeys, DEFAULT_SECTIONS_BY_TYPE, allowedSections, parseSection, sectionLabel, NO_SECTION } from '../../lib/operationTypes';
 import { barLabelOf } from '../../lib/yieldClassification';
 import { notify } from '../ToastHost';
 
 const CHIMNEY_BARS: BarType[] = ['0.8m', '1.2m', '1.6m'];
-/** Sections proposées pour chaque type (le 4 m² est la section des cheminées). */
-const SECTIONS_OF: Record<AdvanceType, SectionM2[]> = {
-  Avancement: [9, 12],
-  'Cheminée': [4],
-  'Creusement divers': [9, 12],
-};
+/** Sections par type : réglables ci-dessous (décision de Yahya, 18/12) — défauts dans lib/operationTypes. */
 const FIELDS: Array<{ key: keyof TheoreticalExplosives; label: string; step: string }> = [
   { key: 'trous', label: 'Trous', step: '1' },
   { key: 'amorces', label: 'Amorces', step: '1' },
@@ -63,6 +58,13 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
   const [newCause, setNewCause] = useState('');
   const [extraAnnex, setExtraAnnex] = useState<string[]>([]);
   const [newAnnex, setNewAnnex] = useState('');
+  const [boltsNorm, setBoltsNorm] = useState('');
+  const [sectionsDraft, setSectionsDraft] = useState<Record<AdvanceType, SectionM2[]>>({
+    Avancement: [...DEFAULT_SECTIONS_BY_TYPE.Avancement],
+    'Cheminée': [...DEFAULT_SECTIONS_BY_TYPE['Cheminée']],
+    'Creusement divers': [...DEFAULT_SECTIONS_BY_TYPE['Creusement divers']],
+  });
+  const [newSection, setNewSection] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'settings', 'platform'), (snap) => {
@@ -70,6 +72,9 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
       const bt: any = {};
       ADVANCE_TYPES.forEach(t => { bt[t] = [...allowedBars(t, d.barsByType || null)]; });
       setBarsByTypeDraft(bt);
+      const sc: any = {};
+      ADVANCE_TYPES.forEach(t => { sc[t] = [...allowedSections(t, d.sectionsByType || null)]; });
+      setSectionsDraft(sc);
       const adv: any = {};
       CHIMNEY_BARS.forEach(b => { const v = Number(d.advances?.[b]); if (Number.isFinite(v) && v > 0) adv[b] = fr(v); });
       setAdvancesDraft(adv);
@@ -86,6 +91,7 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
       setExpl(ex);
       setCauses(failureCausesOf(d));
       setExtraAnnex(annexTypesOf(d).slice(ANNEX_TYPES.length));
+      setBoltsNorm(Number.isFinite(Number(d.plannedBoltsPerPost)) && d.plannedBoltsPerPost !== undefined && d.plannedBoltsPerPost !== null ? String(Math.floor(Number(d.plannedBoltsPerPost))) : '');
       setLoaded(true);
     }, () => setLoaded(true));
     return () => unsub();
@@ -94,11 +100,11 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
   /** Lignes du tableau des explosifs : type × section × barre proposée. */
   const combos = useMemo(() => {
     const out: Array<{ type: AdvanceType; section: SectionM2; bar: BarType; key: string }> = [];
-    ADVANCE_TYPES.forEach(type => SECTIONS_OF[type].forEach(section => barsByType[type].forEach(bar => {
+    ADVANCE_TYPES.forEach(type => sectionsDraft[type].forEach(section => barsByType[type].forEach(bar => {
       out.push({ type, section, bar, key: explosivesKey(type, section, bar) });
     })));
     return out;
-  }, [barsByType]);
+  }, [barsByType, sectionsDraft]);
 
   const toggleBar = (type: AdvanceType, bar: BarType) => {
     setBarsByTypeDraft(prev => {
@@ -134,7 +140,7 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
       const vals = FIELDS.map(f => numOrNull(valueOf(c.key, f.key, c.type, c.section, c.bar)));
       if (vals.every(v => v === null)) continue;
       if (vals.some(v => v === null || v < 0)) {
-        notify({ type: 'error', title: 'Explosifs incomplets', message: `${c.type} · ${c.section} m² · ${barLabelOf(c.bar)} : remplissez les 4 valeurs (ou videz-les toutes).` });
+        notify({ type: 'error', title: 'Explosifs incomplets', message: `${c.type} · ${sectionLabel(c.section)} · ${barLabelOf(c.bar)} : remplissez les 4 valeurs (ou videz-les toutes).` });
         return;
       }
       const def = defaultTheoreticalExplosives(c.type, c.section, c.bar);
@@ -153,9 +159,14 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
     const causesOut = causes.map(c => c.trim()).filter(Boolean);
     const barsOut: BarsByType = {};
     ADVANCE_TYPES.forEach(t => { barsOut[t] = barsByType[t]; });
+    const boltsTrim = boltsNorm.trim();
+    const boltsVal = boltsTrim === '' ? null : Number(boltsTrim);
+    if (boltsVal !== null && !(Number.isInteger(boltsVal) && boltsVal >= 0)) { notify({ type: 'error', title: 'Boulons invalides', message: 'La norme de boulons par poste doit être un nombre entier (0 ou plus).' }); return; }
     setSaving(true);
     try {
       await setDoc(doc(db, 'settings', 'platform'), {
+        sectionsByType: sectionsDraft,
+        plannedBoltsPerPost: boltsVal ?? DEFAULT_PLANNED_BOLTS,
         barsByType: barsOut,
         advances: advancesOut,
         yieldThresholdsByBar: yOut,
@@ -233,6 +244,41 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_0.92fr_1fr] gap-4 items-stretch">
+        {/* 0 · Sections par type (décision de Yahya, 18/12) */}
+        <Card n="0" title="Sections par type d'avancement" hint="la première est la section par défaut">
+          {ADVANCE_TYPES.map(type => (
+            <div key={type} className="mb-4">
+              <div className="text-[13px] font-bold text-slate-900 mb-2">{type}</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {sectionsDraft[type].map(sct => (
+                  <span key={sct} className="h-8 px-3 rounded-lg border text-[12px] font-semibold flex items-center gap-1.5" style={{ borderColor: GOLD, color: '#7A5A08', background: '#FFFCF5' }}>
+                    {sectionLabel(sct)}
+                    {canEdit && sectionsDraft[type].length > 1 && (
+                      <button type="button" aria-label={`Retirer ${sectionLabel(sct)}`} className="text-slate-400 hover:text-red-700 text-[14px] leading-none"
+                        onClick={() => setSectionsDraft(p => ({ ...p, [type]: p[type].filter(x => x !== sct) }))}>×</button>
+                    )}
+                  </span>
+                ))}
+                {canEdit && (<>
+                  <input className={`${txt} w-24 flex-none`} inputMode="decimal" placeholder="m²" value={newSection[type] || ''}
+                    onChange={e => setNewSection(p => ({ ...p, [type]: e.target.value }))} />
+                  <button type="button" className={addBtn} onClick={() => {
+                    // « 8 » est lu 9 m² (fichier SMI) : on le refuse plutôt que d'ajouter 9 m² sans prévenir (Gemini)
+                    if (Number(String(newSection[type] || '').replace(/[^\d.,]/g, '').replace(',', '.')) === 8) { notify({ type: 'error', title: 'Section 8 m²', message: "8 m² est lu comme 9 m² (fichier SMI) : choisissez une autre valeur." }); return; }
+                    const v = parseSection(newSection[type]);
+                    if (v === null || v === NO_SECTION || sectionsDraft[type].includes(v)) return;
+                    setSectionsDraft(p => ({ ...p, [type]: [...p[type], v] })); setNewSection(p => ({ ...p, [type]: '' }));
+                  }}>Ajouter</button>
+                  {type === 'Creusement divers' && !sectionsDraft[type].includes(NO_SECTION) && (
+                    <button type="button" className={addBtn} onClick={() => setSectionsDraft(p => ({ ...p, [type]: [...p[type], NO_SECTION] }))}>Sans section (NS)</button>
+                  )}
+                </>)}
+              </div>
+            </div>
+          ))}
+          <p className="mt-auto pt-2 text-[11px] text-slate-400 leading-snug">« NS » = sans section, pour le creusement divers seulement. Chaque section ajoutée reçoit sa ligne d'explosifs théoriques plus bas.</p>
+        </Card>
+
         {/* 1 · Barres par type */}
         <Card n="1" title="Barres par type d'avancement">
           {ADVANCE_TYPES.map(type => (
@@ -337,6 +383,11 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
             )}
           </div>
           <p className="mt-3 text-[11px] text-slate-400">Un type ajouté a les champs communs : équipe, FAIT / NON FAIT, heures, remarque.</p>
+          <label className="mt-3 flex items-center gap-2 text-[12px] font-semibold text-slate-700">
+            Boulons prévus par poste de boulonnage (norme, proposée sur chaque nouvelle ligne)
+            <input className={`${num} w-20`} disabled={!canEdit} inputMode="numeric" placeholder={String(DEFAULT_PLANNED_BOLTS)}
+              value={boltsNorm} onChange={e => setBoltsNorm(e.target.value.replace(/[^0-9]/g, ''))} />
+          </label>
         </Card>
       </div>
 
@@ -362,7 +413,7 @@ export const OperationRulesPanel: React.FC<{ canEdit: boolean }> = ({ canEdit })
                         <span className="absolute left-0 top-0 bottom-0 w-[3px]" style={{ background: first ? railOf[c.type] : 'transparent' }} />
                         {first ? c.type : ''}
                       </td>
-                      <td className="py-[7px] text-[12.5px] text-slate-500 tabular-nums whitespace-nowrap">{c.section} m²</td>
+                      <td className="py-[7px] text-[12.5px] text-slate-500 tabular-nums whitespace-nowrap">{sectionLabel(c.section)}</td>
                       <td className="py-[7px] text-[12.5px] text-slate-500 tabular-nums whitespace-nowrap">{barLabelOf(c.bar)}</td>
                       {FIELDS.map(f => (
                         <td key={f.key} className="py-[7px] px-1">

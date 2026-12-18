@@ -29,6 +29,9 @@ const ImportSMI = lazy(() =>
 const Chantiers = lazy(() =>
   import('./pages/Chantiers').then(m => ({ default: m.Chantiers })));
 
+const CreusementsDivers = lazy(() =>
+  import('./pages/CreusementsDivers').then(m => ({ default: m.CreusementsDivers })));
+
 const RotationPoste = lazy(() =>
   import('./pages/RotationPoste').then(m => ({ default: m.RotationPoste })));
 
@@ -157,6 +160,7 @@ const AppContent: React.FC = () => {
         () => import('./pages/DailyReport'),
         () => import('./pages/Admin'),
         () => import('./pages/Chantiers'),
+        () => import('./pages/CreusementsDivers'),
         () => import('./pages/RotationPoste'),
         () => import('./pages/AnalyseDashboard'),
         () => import('./pages/ExplicationNonRealise'),
@@ -191,6 +195,7 @@ const AppContent: React.FC = () => {
       case 'production': return <Production />;
       case 'daily_report': return <DailyReport />;
       case 'chantiers': return <Chantiers />;
+      case 'creusements_divers': return <CreusementsDivers />;
       case 'planning': return <Planning />;
       case 'rotation': return <RotationPoste />;
       case 'analyse_strategie': return <AnalyseDashboard pillar="strategie" />;

@@ -56,13 +56,15 @@ export interface JournalDayData {
   wagonsPlan: number;
   wagRate: number | null;
   anfo: number;
+  /** ANFO des seules lignes comptées au mètre (jamais un creusement divers) : base du « kg/m ». */
+  ratioAnfo: number;
   tovex: number;
   amorces: number;
   ecartsTotal: number;
   ecartsExpliques: number;
   postes: JournalPoste[];
   /** Cumul de la période de clôture jusqu'au jour affiché inclus ; null sans registre scellé. */
-  month: { label: string; meters: number; wagons: number; anfo: number; days: number } | null;
+  month: { label: string; meters: number; wagons: number; anfo: number; ratioAnfo: number; days: number } | null;
 }
 
 const MONO = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' } as const;
@@ -243,7 +245,7 @@ export const JournalDay: React.FC<{
               ) : <>
               <p className="text-[22px] font-extrabold leading-none text-[#0E2A38]" style={MONO}>{toFixedFr(d.anfo, 0)}<span className="text-[11px] font-bold text-slate-400"> kg ANFO</span></p>
               <p className="text-[11px] font-semibold text-slate-500 mt-1.5" style={MONO}>Tovex {toFixedFr(d.tovex, 1)} kg · {toFixedFr(d.amorces, 0)} amorces</p>
-              <p className="text-[10px] font-semibold text-slate-400">{d.totalReel > 0 ? `${toFixedFr(d.anfo / d.totalReel, 1)} kg d'ANFO par mètre` : 'Aucun mètre foré'}</p>
+              <p className="text-[10px] font-semibold text-slate-400">{d.totalReel > 0 ? `${toFixedFr(d.ratioAnfo / d.totalReel, 1)} kg d'ANFO par mètre` : 'Aucun mètre foré'}</p>
               </>}
             </Tile>
             <Tile label="Écarts de minage">
@@ -253,7 +255,7 @@ export const JournalDay: React.FC<{
               <p className={`text-[22px] font-extrabold leading-none ${ecartsAExpliquer > 0 ? 'text-amber-700' : d.ecartsTotal > 0 ? 'text-emerald-700' : 'text-[#0E2A38]'}`} style={MONO}>
                 {d.ecartsExpliques}<span className="text-[11px] font-bold text-slate-400"> / {d.ecartsTotal} expliqués</span>
               </p>
-              <p className="text-[10px] font-semibold text-slate-400 mt-1.5">Volées ratées et rendements faibles</p>
+              <p className="text-[10px] font-semibold text-slate-400 mt-1.5">Volées ratées, rendements faibles, changements de galerie, prévus non réalisés</p>
               {d.ecartsTotal > 0 && (
                 <button type="button" onClick={() => onOpenExplications(d.date)} className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#7C6A3E] hover:underline cursor-pointer">
                   {ecartsAExpliquer > 0 ? `${ecartsAExpliquer} à expliquer` : 'Voir les explications'}<ArrowUpRight className="w-3 h-3" />
@@ -374,7 +376,7 @@ export const JournalDay: React.FC<{
                 <span className="font-black text-[#0E2A38] capitalize">{d.month.label}</span>, cumul au soir du {dayFr(d.date)} ({d.month.days} registre{d.month.days > 1 ? 's' : ''} scellé{d.month.days > 1 ? 's' : ''}) :
                 <span className="font-black text-[#0E2A38]" style={MONO}> {toFixedFr(d.month.meters, 1)} m</span> ·
                 <span className="font-black text-[#0E2A38]" style={MONO}> {d.month.wagons} wagons</span> ·
-                <span className="font-black text-[#0E2A38]" style={MONO}> {d.month.meters > 0 ? toFixedFr(d.month.anfo / d.month.meters, 1) : '—'} kg d'ANFO/m</span>
+                <span className="font-black text-[#0E2A38]" style={MONO}> {d.month.meters > 0 ? toFixedFr(d.month.ratioAnfo / d.month.meters, 1) : '—'} kg d'ANFO/m</span>
               </span>
               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#7C6A3E]">Vue d'ensemble<ArrowUpRight className="w-3.5 h-3.5" /></span>
             </button>

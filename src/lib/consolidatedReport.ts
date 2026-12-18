@@ -1,3 +1,4 @@
+import { plannedTargetOfRegisterRow, plannedMetersOfRegisterRow } from './plannedReassignment';
 import { recordSectorOf } from './sectorAggregates';
 import { countsInYieldAverage } from './yieldClassification';
 import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, barOfRow, type BarTotalsMap, type TypeTotals } from './operationTypes';
@@ -86,8 +87,11 @@ export function buildPostBlocks(
     const p = doc?.postes?.[key] || {};
     const sectors: SectorBlock[] = [];
     REPORT_SECTORS.forEach(sector => {
+      // Règle n°16 (Yahya) : une ligne de minage prévue puis vidée au registre sort du rapport (ni réalisé, ni prévu, ni
+      // ligne comptée) ; sa cause est dans « Explications » (Prévu non réalisé).
       const pick = (sheet: 'minage' | 'deblayage' | 'extraction') =>
-        sortByChantier((Array.isArray(p[sheet]) ? p[sheet] : []).filter((r: any) => r && reportSectorOf(r, chantiers) === sector));
+        sortByChantier((Array.isArray(p[sheet]) ? p[sheet] : []).filter((r: any) =>
+          r && !(sheet === 'minage' && plannedTargetOfRegisterRow(r) === null) && reportSectorOf(r, chantiers) === sector));
       const block: SectorBlock = { sector, minage: pick('minage'), deblayage: pick('deblayage'), extraction: pick('extraction') };
       if (block.minage.length + block.deblayage.length + block.extraction.length > 0) sectors.push(block);
     });
@@ -158,7 +162,8 @@ export function totalsOfMinage(rows: any[], advances?: AdvanceSettings | null): 
     const rd = num(reel.realRounds);
     t.rows += 1;
     t.meterage += m;
-    t.planMeterage += plannedMeterageOf(rowPlan(r), advances);
+    // porte du métrage : une ligne réalisée (ou prévue) en creusement divers n'a jamais de mètres prévus
+    t.planMeterage += plannedMetersOfRegisterRow(r, advances);
     t.rounds += rd;
     t.holes += num(reel.realHoles);
     if (isFailedRound(r)) t.failedRounds += 1;
@@ -183,7 +188,10 @@ export function totalsOfDeblayage(rows: any[]): DeblayageTotals {
     t.rows += 1;
     t.godets += num(rowReel(r).godets);
     t.volume += num(rowReel(r).volumeEstimated);
-    t.planVolume += num(rowPlan(r).volumeEstimated);
+    // Une ligne prévue vidée (réel sans chantier) ne compte plus son volume prévu (décision de Yahya)
+    const videe = !!String(rowPlan(r).chantierId || '').trim() && !String(rowReel(r).chantierId || '').trim()
+      && !(num(rowReel(r).godets) > 0 || num(rowReel(r).volumeEstimated) > 0 || String(rowReel(r).driverMatricule || '').trim());
+    if (!videe) t.planVolume += num(rowPlan(r).volumeEstimated);
   });
   return t;
 }

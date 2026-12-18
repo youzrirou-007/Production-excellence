@@ -1,6 +1,6 @@
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
-import { toFixedFr, fmtNum } from '../../lib/formatNumber';
+import { toFixedFr, fmtNum, fmtGrillage } from '../../lib/formatNumber';
 import { rateTone, type RateTone } from '../../lib/sectorAggregates';
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -385,7 +385,7 @@ export const SectorDials: React.FC<{
               {/* Travaux annexes et consommations : seulement ce qui existe */}
               <span className="dt-act-chips">
                 {s.annex.bolts > 0 && <span className="dt-chip"><b>{fmtNum(s.annex.bolts, 0)}</b> boulons</span>}
-                {s.annex.grillage > 0 && <span className="dt-chip"><b>{toFixedFr(s.annex.grillage, 1)}</b> m² grillage</span>}
+                {s.annex.grillage > 0 && <span className="dt-chip"><b>{fmtGrillage(s.annex.grillage)}</b> m² grillage</span>}
                 {s.annex.anchorHoles > 0 && <span className="dt-chip"><b>{fmtNum(s.annex.anchorHoles, 0)}</b> trous d'ancrage</span>}
                 {s.annex.petards > 0 && <span className="dt-chip"><b>{fmtNum(s.annex.petards, 0)}</b> pétards</span>}
                 {s.annex.madHours > 0 && <span className="dt-chip"><b>{toFixedFr(s.annex.madHours, 1)}</b> h mise à disposition</span>}

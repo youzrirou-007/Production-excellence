@@ -1,3 +1,4 @@
+import { extractionMinutes, maxWagonsOf } from '../../../lib/extractionInterposte';
 import { Layers, Sun, CloudSun, Moon, AlertTriangle, Lock, Pencil, Gauge, TrendingUp } from 'lucide-react';
 import type { ExcelExtraction } from '../types';
 import { toFixedFr } from '../../../lib/formatNumber';
@@ -94,7 +95,10 @@ export const renderExtractionTab = (deps: RenderExtractionTabDeps) => {
                           const plan = rowWrapper.plan || {} as ExcelExtraction;
                           const idx = 0;
                           
-                          const freqMin = row.wagonsActual > 0 ? toFixedFr((360 / row.wagonsActual), 1) + ' min' : '—';
+                          // 6 h effectives (360 min), ou 8 h avec l'inter-poste (+2 h, décision de Yahya)
+                          const workMin = extractionMinutes(row);
+                          const maxWagons = maxWagonsOf(row);
+                          const freqMin = row.wagonsActual > 0 ? toFixedFr((workMin / row.wagonsActual), 1) + ' min' : '—';
 
                           const pTreuillisteName = getEmployeeName(plan.treuilliste);
                           const rTreuillisteName = getEmployeeName(row.treuilliste);
@@ -141,8 +145,9 @@ export const renderExtractionTab = (deps: RenderExtractionTabDeps) => {
                             speedColor = 'bg-sky-50 text-sky-800 border-sky-200';
                           }
 
-                          // Cadence et Fréquence sur la même base de 6 h effectives (360 min), donc cadence = 60 / fréquence
-                          const cadence = realWagons / 6;
+                          // Cadence et Fréquence sur la même base (6 h, ou 8 h avec l'inter-poste), donc cadence = 60 / fréquence
+                          const cadence = realWagons / (workMin / 60);
+                          const overMax = realWagons > maxWagons; // plus vite que 8 min par wagon : impossible (avertissement, pas un blocage)
 
                           return (
                             <div 
@@ -294,6 +299,27 @@ export const renderExtractionTab = (deps: RenderExtractionTabDeps) => {
                                           />
                                         </div>
                                       </div>
+                                      {/* Inter-poste : l'équipe reste 2 h de plus après son poste (décision de Yahya) */}
+                                      <div className="mt-2 rounded border border-amber-200 bg-amber-50/60 p-2">
+                                        <label className="flex items-center gap-2 text-[10px] font-black uppercase text-amber-900 cursor-pointer">
+                                          <input type="checkbox" checked={row.interposte === true}
+                                            onChange={e => updateExtractionCell(shiftName, idx, 'interposte' as any, e.target.checked)} />
+                                          Poste avec inter-poste (+2 h)
+                                        </label>
+                                        {row.interposte === true && (
+                                          <div className="mt-1.5">
+                                            <EmployeeCell
+                                              matricule={(row as any).interposteChef || ''}
+                                              name={getEmployeeName((row as any).interposteChef)}
+                                              onChange={(mat) => updateExtractionCell(shiftName, idx, 'interposteChef' as any, mat)}
+                                              onKeyDown={handleKeyDown}
+                                              employees={employees}
+                                              placeholder="Chef resté pour l'inter-poste (facultatif)..."
+                                              plannedMatricule=""
+                                            />
+                                          </div>
+                                        )}
+                                      </div>
                                     </div>
 
                                     {/* Wagons réels (une seule valeur : plus de champ « stérile » séparé) */}
@@ -357,6 +383,11 @@ export const renderExtractionTab = (deps: RenderExtractionTabDeps) => {
                                         </div>
                                       </div>
 
+                                      {overMax && (
+                                        <div className="rounded border border-red-300 bg-red-50 p-2 text-[10.5px] font-bold text-red-800">
+                                          {realWagons} wagons : plus rapide que 8 min par wagon. Un poste ne peut pas dépasser {maxWagons} wagons{row.interposte === true ? ' (inter-poste compris)' : ''} — vérifiez la saisie.
+                                        </div>
+                                      )}
                                       {/* Cadence / Fréquence metrics */}
                                       <div className="grid grid-cols-2 gap-3 pt-2 font-bold">
                                         <div className="bg-slate-50 p-2 rounded border border-slate-200">

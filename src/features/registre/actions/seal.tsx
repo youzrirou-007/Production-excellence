@@ -1,5 +1,7 @@
 import { rendementOverBar, advanceTypeOfRow, sectionOfRow as sectionOfMinageRow, barOfRow, theoreticalExplosives } from '../../../lib/operationTypes';
 import { toFixedFr } from '../../../lib/formatNumber';
+import { barLabelOf } from '../../../lib/yieldClassification';
+import { rawRealMeters } from '../../../lib/meterageGate';
 import { annexRowsMissingDone, sondageRowsWithoutSondage, finalizeAnnexRowAtSeal } from '../../../lib/annexRegisterRow';
 import type { SectorPerson } from '../types';
 import { actorFromAuth, buildAuditEntry } from '../../../lib/auditTrail';
@@ -8,10 +10,13 @@ import { deleteField, doc, getDocs, query, collection, where, runTransaction, se
 import { getDocId } from '../../../lib/siteHelpers';
 import { db } from '../../../lib/firebase';
 import { sealDocRef, isDateInClosedMonth } from '../../../lib/registerSeal';
-import { isSealedRegister } from '../../../lib/registerStatus';
+import { isSealedRegister, isExportTemplate } from '../../../lib/registerStatus';
 import { cleanForStore, diffPostes, summarizeChanges } from '../../../lib/changeTrace';
 import { notify } from '../../../components/ToastHost';
 import { isCreusementDivers } from '../../../lib/meterageGate';
+import { duplicateMinageLines, isMinageLineWithoutChantier } from '../../../lib/minageDuplicates';
+import { deblayageRowsWithoutChantier, annexRowsWithoutChantier, rendementAbovePlanned, manualRowsWhilePlanExists } from '../../../lib/sealChecks';
+import { firstSealedIsoOf } from '../../../lib/nonRealisation';
 
 export interface SaveWorkbookDeps {
   loadError: any;
@@ -21,12 +26,14 @@ export interface SaveWorkbookDeps {
   isMonthClosed: any;
   readOnlyRef: any;
   safeAlert: any;
+  safeConfirm?: any;
+  planOfDayExists?: boolean;
   validateEnteredMatricules: any;
 }
 
 /** Déplacé tel quel depuis src/pages/Production.tsx (composant Production, découpage étape 4) : corps identique mot pour mot ; les variables du composant qu'il lit sont passées dans `deps`, sous le même nom. */
 export const saveWorkbook = async (deps: SaveWorkbookDeps) => {
-  const { chantiers, commitSealAndSave, getPostState, isMonthClosed, loadError, readOnlyRef, safeAlert, validateEnteredMatricules } = deps;
+  const { chantiers, commitSealAndSave, getPostState, isMonthClosed, loadError, planOfDayExists, readOnlyRef, safeAlert, safeConfirm, validateEnteredMatricules } = deps;
   
     if (loadError) {
       safeAlert("Le registre n'a pas pu être chargé : cliquez sur « Réessayer » avant de graver. Rien n'a été enregistré.", "Chargement impossible", "error");
@@ -47,17 +54,46 @@ export const saveWorkbook = async (deps: SaveWorkbookDeps) => {
 
     // Minage : type d'avancement ; travaux annexes : Fait ou Non fait, et le sondage
     const annexIssues: string[] = [];
+    const aboveFlags: string[] = []; // rendement > prévu : confirmation, pas un blocage (décision de Yahya, 18/12)
     ['Poste 1', 'Poste 2', 'Poste 3'].forEach(pName => {
-      const { boulonnageRows, minageRows } = getPostState(pName);
+      const { boulonnageRows, minageRows, deblayageRows } = getPostState(pName);
+      // Décision de Yahya (18/12) : le planning d'hier existe → aucune ligne ajoutée à la main
+      if (planOfDayExists) {
+        manualRowsWhilePlanExists(minageRows || []).forEach(i => annexIssues.push(`${pName}, minage ligne ${i + 1} : ligne ajoutée à la main alors que le planning d'hier existe — supprimez-la et changez plutôt le chantier de la ligne prévue`));
+        manualRowsWhilePlanExists(deblayageRows || []).forEach(i => annexIssues.push(`${pName}, déblayage ligne ${i + 1} : ligne ajoutée à la main alors que le planning d'hier existe — supprimez-la`));
+        manualRowsWhilePlanExists(boulonnageRows || []).forEach(i => annexIssues.push(`${pName}, travaux annexes ligne ${i + 1} : ligne ajoutée à la main alors que le planning d'hier existe — supprimez-la`));
+      }
+      // Décision de Yahya (18/12) : aucune ligne remplie sans chantier, aussi en déblayage et en travaux annexes
+      deblayageRowsWithoutChantier(deblayageRows || []).forEach(i => annexIssues.push(`${pName}, déblayage ligne ${i + 1} : pas de chantier, mais un conducteur, un engin ou des godets sont saisis — choisissez le chantier ou videz la ligne`));
+      annexRowsWithoutChantier(boulonnageRows || []).forEach(i => annexIssues.push(`${pName}, travaux annexes ligne ${i + 1} (${boulonnageRows[i]?.reel?.type || 'travaux annexes'}) : pas de chantier, mais une équipe ou un réalisé sont saisis — choisissez le chantier ou videz la ligne`));
       // Minage : type d'avancement obligatoire sur chaque ligne avec un chantier (comme à la Planification)
       (minageRows || []).forEach((r, i) => {
         if ((r.reel?.chantierId) && !r.reel?.advanceType) {
           annexIssues.push(`${pName}, minage ligne ${i + 1} (${chantiers.find(c => c.id === r.reel.chantierId)?.name || 'chantier'}) : choisissez le type d'avancement`);
         }
-        // Un rendement ne peut pas dépasser la longueur de la barre (physiquement impossible)
-        if (r.reel?.chantierId && !r.reel?.volee_ratee && rendementOverBar(r.reel?.realMeterage, r.reel?.barType)) {
-          annexIssues.push(`${pName}, minage ligne ${i + 1} (${chantiers.find(c => c.id === r.reel.chantierId)?.name || 'chantier'}) : le rendement ${toFixedFr(Number(r.reel.realMeterage), 2)} m dépasse la barre de ${r.reel.barType} — corrigez le rendement ou la barre`);
+        // Gemini (audit de ddb6d71) : sans barre reconnue, le prévu (1 volée × barre) serait 0 face au réalisé
+        if (r.reel?.chantierId && !isCreusementDivers(r) && !barOfRow(r)) {
+          annexIssues.push(`${pName}, minage ligne ${i + 1} (${chantiers.find(c => c.id === r.reel.chantierId)?.name || 'chantier'}) : choisissez la barre utilisée`);
         }
+        // Une galerie = une seule volée par poste (décision de Yahya) : plus d'une volée sur une ligne est impossible
+        if (r.reel?.chantierId && Number(r.reel?.realRounds) > 1) {
+          annexIssues.push(`${pName}, minage ligne ${i + 1} (${chantiers.find(c => c.id === r.reel.chantierId)?.name || 'chantier'}) : ${Number(r.reel.realRounds)} volées saisies — une galerie n'a qu'une seule volée par poste, remettez 1`);
+        }
+        // Une volée ne peut pas avancer plus que la longueur de la barre (physiquement impossible) ; chaque volée toute seule
+        if (rendementAbovePlanned(r)) {
+          // Message lu sur la barre EFFECTIVE et les mètres comptés (Gemini : jamais « barre undefined »)
+          aboveFlags.push(`${pName}, minage ligne ${i + 1} (${chantiers.find(c => c.id === r.reel.chantierId)?.name || 'chantier'}) : rendement ${toFixedFr(rawRealMeters(r) / (Number(r.reel.realRounds) > 1 ? Number(r.reel.realRounds) : 1), 2)} m pour une barre de ${barOfRow(r) ? barLabelOf(barOfRow(r)!) : '—'}`);
+        }
+      });
+      // Règle n°11 (Yahya) : une ligne de minage sans chantier mais avec des chiffres ou une équipe est refusée
+      (minageRows || []).forEach((r, i) => {
+        if (isMinageLineWithoutChantier(r)) {
+          annexIssues.push(`${pName}, minage ligne ${i + 1} : pas de chantier, mais des volées, des explosifs ou une équipe sont saisis — choisissez le chantier ou videz la ligne`);
+        }
+      });
+      // Un chantier = une seule ligne de minage par poste (décision de Yahya) : la 2e ligne est refusée
+      duplicateMinageLines(minageRows || []).forEach(d => {
+        annexIssues.push(`${pName}, minage ligne ${d.index + 1} (${chantiers.find(c => c.id === d.chantierId)?.name || 'chantier'}) : ce chantier a déjà la ligne ${d.firstIndex + 1} — une galerie n'a qu'une seule ligne de minage par poste, supprimez ou changez cette ligne`);
       });
       const chName = (i: number) => chantiers.find(c => c.id === (boulonnageRows[i]?.reel?.chantierId || boulonnageRows[i]?.plan?.chantierId))?.name || 'chantier';
       annexRowsMissingDone(boulonnageRows).forEach(i => annexIssues.push(`${pName}, ligne ${i + 1} (${chName(i)}, ${boulonnageRows[i]?.reel?.type}) : indiquez Fait ou Non fait`));
@@ -65,6 +101,11 @@ export const saveWorkbook = async (deps: SaveWorkbookDeps) => {
     });
     if (annexIssues.length > 0) {
       safeAlert(`Registre incomplet :\n- ${annexIssues.join('\n- ')}`, 'Registre', 'error');
+      return;
+    }
+    // Rendement réel plus grand que le planifié (toutes les barres) : possible si la roche est très fragile → on demande
+    if (aboveFlags.length > 0 && safeConfirm) {
+      safeConfirm(`Est-ce que vous êtes sûr que le rendement réel dépasse le planifié ?\n\n- ${aboveFlags.join('\n- ')}`, async () => { await commitSealAndSave(); });
       return;
     }
 
@@ -149,6 +190,7 @@ export const validateEnteredMatricules = (deps: ValidateEnteredMatriculesDeps): 
           checkMat(r.reel?.equipier2);
           checkMat(r.reel?.equipier3);
           checkMat(r.reel?.equipier4);
+          if (r.reel?.interposte === true) checkMat(r.reel?.interposteChef); // chef resté pour l'inter-poste
         });
       }
 
@@ -233,7 +275,7 @@ export const commitSealAndSave = async (deps: CommitSealAndSaveDeps) => {
             const typeCheck = advanceTypeOfRow(row);
             const secCheck = sectionOfMinageRow(row);
             const barCheck = barOfRow(row);
-            const expectedCheck = secCheck && barCheck ? theoreticalExplosives(typeCheck, secCheck, barCheck) : null;
+            const expectedCheck = secCheck !== null && secCheck !== undefined && barCheck ? theoreticalExplosives(typeCheck, secCheck, barCheck) : null;
             const planHolesCheck = Number(row.plan?.plannedHoles) || expectedCheck?.trous || 0;
             const reelHoles = Number(row.reel?.realHoles) || 0;
             const reelChargedHoles = Number(row.reel?.chargedHoles) || 0;
@@ -393,10 +435,16 @@ export const commitSealAndSave = async (deps: CommitSealAndSaveDeps) => {
           }
           const sealSnap = await transaction.get(sealRef);
           const isFirstSeal = !sealSnap.exists();
+          // Décision de Yahya : la relance « justifications après 48 h » part du PREMIER scellement (comme le verrou de
+          // descellement) ; le registre garde cette date (heure serveur) à chaque rescellement.
+          // Un modèle du Pont SMI (jamais scellé) peut porter une date posée par une ancienne version : on l'ignore
+          const prevFirst = existingSnap.exists() && !isExportTemplate(existingSnap.data()) ? (existingSnap.data() as any)?.firstSealedAt : null;
+          const sealTs = sealSnap.exists() ? (sealSnap.data() as any)?.firstSealedAtTs : null;
+          const firstSealedAt = firstSealedIsoOf(isFirstSeal, nowIso, prevFirst, sealTs);
 
           // La trace du scellement est créée dans la même transaction ; le registre porte son identifiant (lastAuditId).
           const sealAuditRef = doc(collection(db, 'audit_logs'));
-          transaction.set(prodDocRef, { ...payload, lastAuditId: sealAuditRef.id }, { merge: true });
+          transaction.set(prodDocRef, { ...payload, firstSealedAt, lastAuditId: sealAuditRef.id }, { merge: true });
 
           // Premier scellement : date SERVEUR figée (création seule) = début de la fenêtre de descellement libre de 48 h.
           if (isFirstSeal) {

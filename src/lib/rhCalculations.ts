@@ -1,5 +1,6 @@
 import { countsInYieldAverage } from './yieldClassification';
 import { barOfRow } from './operationTypes';
+import { plannedLinesOfPoste, plannedMetersOfLine } from './plannedReassignment';
 import { plannedMeterageOf, planningIdForProductionDate, AdvanceSettings } from './plannedMeterage';
 import { chiefsOfPost, rowSectorOf, type RhChantierRef } from './rhDossier';
 import { countedRealMeters, countsInMeterRatios } from './meterageGate';
@@ -185,8 +186,9 @@ export function calculateChiefStats(
         (realPost.deblayage || []).forEach((row: any) => {
           if (inScope(row)) totalVolumeUnderManagement += Number((row.reel || row).volumeEstimated || 0);
         });
-        (planSheet?.postes?.[pKey]?.minage || []).forEach((row: any) => {
-          if (inScope(row)) totalPlannedMetersUnderManagement += plannedMeterageOf(row.plan || row, advances);
+        // Règles n°14, n°16 et porte du métrage : registre scellé d'abord, ligne par ligne ; sinon la fiche
+        plannedLinesOfPoste(pDoc, planSheet, pKey).forEach(line => {
+          if (inScope(line.sectorRow)) totalPlannedMetersUnderManagement += plannedMetersOfLine(line, advances);
         });
       });
     });

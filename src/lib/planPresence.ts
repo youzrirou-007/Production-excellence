@@ -157,7 +157,7 @@ export const realMatriculesOfPoste = (post: any): Set<string> => {
     rows.forEach(row => {
       const reel = row?.reel || {};
       ROW_FIELDS[act].fields.forEach(f => add(reel[f.mat]));
-      if (act === 'extraction') add(reel.treuilliste1);
+      if (act === 'extraction') { add(reel.treuilliste1); if (reel.interposte === true) add(reel.interposteChef); } // chef resté en inter-poste
     });
   });
   const chefs = post.sectorChefs || {};

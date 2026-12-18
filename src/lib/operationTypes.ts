@@ -14,7 +14,13 @@ export type AnnexType =
   | 'Mise à disposition'
   | 'Relevage et rectification';
 export type BarType = '0.8m' | '1.2m' | '1.6m' | '1.8m' | '2.4m';
-export type SectionM2 = 4 | 9 | 12;
+/**
+ * Section d'une galerie en m². Décision de Yahya (18/12) : les sections sont réglables par type dans l'Administration
+ * (Superadmin, ajout possible) ; 0 = « Sans section » (NS), possible pour le creusement divers.
+ */
+export type SectionM2 = number;
+/** « Sans section » (NS) : une ligne de creusement divers sans section. */
+export const NO_SECTION = 0;
 export type AdvanceSettingsMap = Partial<Record<BarType, number>>;
 
 export const ADVANCE_TYPES: readonly AdvanceType[] = [
@@ -74,11 +80,16 @@ export function barMeters(bar: BarType | string | null | undefined): number | nu
   return Number.isFinite(n) ? n : null;
 }
 
-/** true si le rendement saisi dépasse la longueur de la barre (physiquement impossible). Tolérance 1 mm pour les arrondis. */
-export function rendementOverBar(realMeterage: number | null | undefined, bar: BarType | string | null | undefined): boolean {
+/**
+ * true si le rendement d'une VOLÉE dépasse la longueur de la barre (physiquement impossible). Tolérance 1 mm.
+ * Chaque volée est contrôlée toute seule (décision de Yahya) : mètres de la ligne ÷ volées de la ligne (une ligne = une
+ * volée en principe ; sans volée renseignée, la ligne entière).
+ */
+export function rendementOverBar(realMeterage: number | null | undefined, bar: BarType | string | null | undefined, rounds?: number | null): boolean {
   const m = barMeters(bar);
   if (m === null || realMeterage === null || realMeterage === undefined) return false;
-  return realMeterage > m + 0.001;
+  const n = Number(rounds) > 1 ? Number(rounds) : 1;
+  return realMeterage / n > m + 0.001;
 }
 
 export function parseBar(raw: unknown): BarType | null {
@@ -104,7 +115,10 @@ export function parseBar(raw: unknown): BarType | null {
   return null;
 }
 
-/** Convertit une section brute en 4, 9 ou 12 m² (8 / '8m2' → 9) ; renvoie null pour toute autre valeur. */
+/**
+ * Convertit une section brute en m² : 8 / '8m2' → 9 (fichier SMI), 'NS' / 'sans section' / 0 → NS (0), tout autre
+ * nombre positif (section ajoutée dans le réglage) → ce nombre au dixième ; vide ou illisible → null.
+ */
 export function parseSection(raw: unknown): SectionM2 | null {
   if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return null;
   if (typeof raw === 'number' && !Number.isFinite(raw)) return null;
@@ -115,10 +129,63 @@ export function parseSection(raw: unknown): SectionM2 | null {
     .replace(/\s+/g, '')
     .replace(/(?:m2|m²)$/, '');
 
-  if (normalized === '4') return 4;
+  if (normalized === 'ns' || normalized === 'sanssection' || normalized === '0') return NO_SECTION;
   if (normalized === '8' || normalized === '9') return 9;
-  if (normalized === '12') return 12;
-  return null;
+  const n = Number(normalized.replace(',', '.'));
+  if (!Number.isFinite(n) || n <= 0 || n > 200) return null;
+  return Math.round(n * 10) / 10;
+}
+
+/** Sections proposées par défaut pour chaque type (la première est la section par défaut). */
+export const DEFAULT_SECTIONS_BY_TYPE: Record<AdvanceType, readonly SectionM2[]> = {
+  Avancement: [12, 9],
+  'Cheminée': [4, 1],
+  'Creusement divers': [12, 9],
+};
+export type SectionsByType = Partial<Record<AdvanceType, readonly SectionM2[]>>;
+let liveSectionsByType: SectionsByType | null = null;
+/** Remplace le réglage vivant des sections par type (null ou undefined le vide). */
+export function setSectionsByType(map: SectionsByType | null | undefined): void {
+  liveSectionsByType = map && typeof map === 'object' ? normalizeTypeKeys(map as Record<string, any>) as SectionsByType : null;
+}
+/** Sections autorisées d'un type : le réglage de l'Administration (NS seulement pour le creusement divers), sinon le défaut. */
+export function allowedSections(type: AdvanceType, sectionsByType?: SectionsByType | null): readonly SectionM2[] {
+  const source = sectionsByType === undefined ? liveSectionsByType : sectionsByType;
+  const configured = source ? (normalizeTypeKeys(source as Record<string, any>) as SectionsByType)[type] : undefined;
+  if (Array.isArray(configured)) {
+    const out: SectionM2[] = [];
+    for (const raw of configured) {
+      const s = parseSection(raw);
+      if (s === null || out.includes(s)) continue;
+      if (s === NO_SECTION && type !== 'Creusement divers') continue;
+      out.push(s);
+    }
+    if (out.length > 0) return out;
+  }
+  return DEFAULT_SECTIONS_BY_TYPE[type];
+}
+/** Sections à proposer sur une ligne de minage : celles de son type (Avancement si vide), plus la valeur déjà saisie
+ *  — jamais NS hors du creusement divers (décision de Yahya : NS = niches seulement). */
+export function sectionChoices(type: unknown, current: SectionM2 | null): SectionM2[] {
+  const t = normalizeAdvanceTypeName(typeof type === 'string' ? type : '') ?? 'Avancement';
+  const out = [...allowedSections(t)];
+  if (current !== null && !out.includes(current) && (current !== NO_SECTION || t === 'Creusement divers')) out.push(current);
+  return out;
+}
+
+/** Section d'une ligne quand son type change : NS ne reste jamais sur un avancement ou une cheminée (→ section par défaut du type). */
+export function sectionForType(type: unknown, current: SectionM2 | null): SectionM2 | null {
+  const t = normalizeAdvanceTypeName(typeof type === 'string' ? type : '');
+  if (current === NO_SECTION && t && t !== 'Creusement divers') return allowedSections(t)[0];
+  return current;
+}
+
+/** Toutes les sections connues (tous types), pour la section par défaut d'un chantier. */
+export function allSections(sectionsByType?: SectionsByType | null): SectionM2[] {
+  const out: SectionM2[] = [];
+  // NS n'est jamais la section par défaut d'un chantier (décision de Yahya : NS se choisit sur une ligne de niche)
+  ADVANCE_TYPES.forEach(t => allowedSections(t, sectionsByType).forEach(s => { if (s !== NO_SECTION && !out.includes(s)) out.push(s); }));
+  return out.sort((a, b) => b - a);
 }
 
 /** Calcule l'avancée théorique d'une barre : réglage positif s'il existe, sinon barre − 0,1 m sans bruit flottant. */
@@ -508,6 +575,15 @@ export function chantierAdvanceTypes(c: Partial<ChantierCore> | null | undefined
   return ADVANCE_TYPES.filter(t => named.includes(t));
 }
 
+/**
+ * Un chantier a-t-il un métrage à mesurer par le géomètre (Attachements) ? Oui s'il fait de l'avancement ou de la
+ * cheminée. Non pour un chantier de creusement divers seul (payé au devis) ou de travaux annexes seuls — décision de Yahya.
+ */
+export function chantierDoesMetrage(c: Partial<ChantierCore> | null | undefined): boolean {
+  const t = chantierAdvanceTypes(c);
+  return t.includes('Avancement') || t.includes('Cheminée');
+}
+
 /** Section par défaut d'un chantier (champ `section`, sinon l'ancien `galleryType`) ; `null` si aucune. */
 export function chantierSection(c: Partial<ChantierCore> | null | undefined): SectionM2 | null {
   if (!c) return null;
@@ -516,7 +592,8 @@ export function chantierSection(c: Partial<ChantierCore> | null | undefined): Se
 }
 
 /** Libellé d'une section : « 9 m² », ou « — ». */
-export const sectionLabel = (s: SectionM2 | null | undefined): string => (s ? `${s} m²` : '—');
+export const sectionLabel = (s: SectionM2 | null | undefined): string =>
+  (s === NO_SECTION ? 'NS (sans section)' : s ? `${String(s).replace('.', ',')} m²` : '—');
 
 /** Objectif total d'un chantier, ou `null` s'il n'est pas renseigné (jamais 0 % ni NaN). */
 export function chantierObjective(c: Partial<ChantierCore> | null | undefined): number | null {

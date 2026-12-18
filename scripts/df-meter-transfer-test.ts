@@ -66,5 +66,30 @@ const ab = (f: string) => { const b = readFileSync(DIR + f); return b.buffer.sli
     assert.equal(again.changedDocIds.length, 0);
     console.log(`  clôtures ${closures ? 'septembre clos le 20/09' : 'calendaires'} : ${plan.groups.length} groupes, ${changedRows} lignes, ${plan.changedDocIds.length} registres`);
   }
+  // Cas limites (registre fabriqué) : une ligne à 2 volées ne dépasse jamais la longueur d'UNE barre (contrôle du
+  // scellement) ; une ligne sans `realMeterage` compte 0 m pour la plateforme (règle de rowReal) : elle ne reçoit rien
+  // et garde ses valeurs ; une ancienne ligne « à plat » n'est jamais réécrite.
+  {
+    const ch = [{ id: 'df', name: '1123 DF', sector: 'Imiter 2' }, { id: 'av', name: 'Accès', sector: 'Imiter 2' }];
+    const reg = { id: '2026-09-16', date: '2026-09-16', postes: { poste1: { minage: [
+      { plan: { advanceType: 'Creusement divers' }, reel: { chantierId: 'df', advanceType: 'Creusement divers', barType: '2.4m', realMeterage: 0.5, realRounds: 1 } },
+      { plan: {}, reel: { chantierId: 'av', advanceType: 'Avancement', barType: '1.8m', realMeterage: 1.5, meterage: 1.5, realRounds: 2 } },
+      { plan: {}, reel: { chantierId: 'av', advanceType: 'Avancement', barType: '1.8m', realMeterage: 1.0, meterage: 1.0, realRounds: 1 } },
+      { plan: {}, reel: { chantierId: 'av', advanceType: 'Avancement', barType: '1.8m', meterage: 1.0, realRounds: 1 } },
+      { chantierId: 'av', advanceType: 'Avancement', barType: '1.8m', realMeterage: 1.0, realRounds: 1 },
+    ] } } };
+    const plan = planDfMeterTransfer([reg], ch, null);
+    assert.ok(plan.groups.every(g => !g.blocked), plan.groups.map(g => g.blocked).join(' / '));
+    const rec = plan.groups[0].receivers;
+    const two = rec.find(r => r.rounds === 2);
+    assert.ok(two && two.cap === 1.8 && two.after <= 1.8 + 1e-9, `ligne à 2 volées : plafond ${two?.cap}, ${two?.after} m`);
+    assert.ok(rec.every(r => r.index === 1 || r.index === 2), 'ni la ligne sans realMeterage ni la ligne à plat ne reçoivent');
+    const after = docsAfterTransfer([reg], plan)[0].postes.poste1.minage;
+    assert.deepEqual(after[3], reg.postes.poste1.minage[3], 'ligne sans realMeterage inchangée');
+    assert.deepEqual(after[4], reg.postes.poste1.minage[4], 'ligne à plat inchangée');
+    assert.equal(after[0].reel.realMeterage, 0);
+    const moved = after[1].reel.realMeterage + after[2].reel.realMeterage - 2.5;
+    assert.ok(Math.abs(moved - 0.5) < 1e-9, `0,5 m reportés (${moved})`);
+  }
   console.log('df-meter-transfer OK');
 })().catch(e => { console.error(e); process.exit(1); });

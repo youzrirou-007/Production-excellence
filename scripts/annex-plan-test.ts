@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { annexDetailText, annexFieldsOf, annexFieldsReset, annexPlanWarnings, normalizeAnnexPlanRow, tenth, whole } from '../src/lib/annexPlanRow';
 
 // Champs par type
-assert.deepEqual(annexFieldsOf('Boulonnage'), ['bolts', 'grillage']);
+assert.deepEqual(annexFieldsOf('Boulonnage'), ['bolts']); // décision de Yahya (18/12) : le grillage = Soutènement
 assert.deepEqual(annexPlanWarnings({ type: 'Boulonnage', plannedBolts: 12, grillageQuantity: 0 }), []);
 assert.equal(annexDetailText({ type: 'Boulonnage', plannedBolts: 12, grillageQuantity: 6 }), '12 boulons, 6 m² de grillage');
 assert.deepEqual(annexFieldsOf('Soutènement'), ['bolts', 'grillage']);

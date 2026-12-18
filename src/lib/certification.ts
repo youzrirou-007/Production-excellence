@@ -89,11 +89,10 @@ const dateOfDoc = (d: any): string => String(d?.date || d?.id || '').substring(0
 
 /** Chantier d'une ligne de forage : même recherche que l'onglet Attachements et la page Chantiers. */
 export function chantierIdOfMinageRow(row: any, dateStr: string, chantiers: CertChantierRef[]): string | null {
-  const r = row?.reel || row || {};
-  const plan = row?.plan || {};
+  // Règle n°13 (Yahya) : toujours le chantier des réalisations (une ligne vidée au registre n'appartient à aucun chantier)
   const rr = rowReal(row);
   const found = findChantierForRow(chantiers as any[], rr.chantierId, rr.chantierNames, dateStr);
-  return (found?.id || r.chantierId || row?.chantierId || plan.chantierId || null) as string | null;
+  return (found?.id || rr.chantierId || null) as string | null;
 }
 
 // ── Mémoire de calcul : le même mois n'est parcouru qu'une fois pour les mêmes registres, chantiers et clôtures ──

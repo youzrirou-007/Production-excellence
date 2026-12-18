@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { plannedMeterageOf } from '../src/lib/plannedMeterage';
 import { rowReal } from '../src/lib/chantierProgress';
-import { theoreticalAnfoOfRow } from '../src/lib/theoreticalAnfo';
+import { theoreticalAnfoOfRow, theoreticalRoundsOfRow } from '../src/lib/theoreticalAnfo';
 import { sectionOfMinageRow, gabaritOfMinageRow } from '../src/lib/explosifsDeviation';
 import { addToBarTotals, setAdvances, type BarTotalsMap } from '../src/lib/operationTypes';
 
@@ -40,4 +40,19 @@ assert.equal(theoreticalAnfoOfRow({ gallerySize: 9, barType: '1.8m', realRounds:
 assert.equal(theoreticalAnfoOfRow({ gallerySize: 4, barType: '1.8m', realRounds: 1 }, []), null);
 // Creusement divers 12 m² 2,4 m : 24 kg
 assert.equal(theoreticalAnfoOfRow({ advanceType: 'Creusement divers', gallerySize: 12, barType: '2.4m', realRounds: 1 }, []), 24);
+// Ma décision (Yahya) : une volée ratée SANS explosif saisi (0 kg) ne compte pas au théorique : 0 kg théorique,
+// jamais « sans théorique » (null) ; une V.R avec de l'ANFO saisi garde 1 volée au théorique (l'explosif a été chargé).
+assert.equal(theoreticalAnfoOfRow({ advanceType: 'Creusement divers', gallerySize: 12, barType: '2.4m', realRounds: 0, anfo: 0, volee_ratee: true }, []), 0);
+assert.equal(theoreticalAnfoOfRow({ advanceType: 'Creusement divers', gallerySize: 12, barType: '2.4m', realRounds: 0, volee_ratee: true }, []), 0);
+assert.equal(theoreticalAnfoOfRow({ advanceType: 'Creusement divers', gallerySize: 12, barType: '2.4m', realRounds: 0, anfo: 25, volee_ratee: true }, []), 24);
+// combinaison inconnue : toujours null, même pour une V.R
+assert.equal(theoreticalAnfoOfRow({ gallerySize: 4, barType: '1.8m', realRounds: 0, anfo: 0, volee_ratee: true }, []), null);
+// Volées comptées au théorique (même règle partout, Analytique compris) : volées tirées ; une V.R avec ANFO = 1 ; une V.R sans ANFO = 0
+assert.equal(theoreticalRoundsOfRow({ realRounds: 1, anfo: 25 }), 1);
+assert.equal(theoreticalRoundsOfRow({ realRounds: 0, anfo: 25, volee_ratee: true }), 1);
+assert.equal(theoreticalRoundsOfRow({ reel: { realRounds: 0, anfo: 25, volee_ratee: true } }), 1);
+assert.equal(theoreticalRoundsOfRow({ realRounds: 0, anfo: 0, volee_ratee: true }), 0);
+assert.equal(theoreticalRoundsOfRow({ realRounds: 0, anfo: 0 }), 0);
+// exemple de Gemini : V.R 9 m² / 1,8 m avec 25 kg chargés → 19,4 kg théoriques
+assert.equal(theoreticalAnfoOfRow({ gallerySize: 9, barType: '1.8m', realRounds: 0, anfo: 25, volee_ratee: true }, []), 19.4);
 console.log('meterage OK');

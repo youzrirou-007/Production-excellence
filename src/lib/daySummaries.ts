@@ -1,3 +1,4 @@
+import { plannedLinesOfPoste, plannedMetersOfLine, plannedDeblayageLinesOfPoste } from './plannedReassignment';
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
 import { countedRealMeters, countsInMeterRatios } from './meterageGate';
 import type { AlignedDay } from './alignedDays';
@@ -102,11 +103,14 @@ export function summarizeDay(day: AlignedDay, opts: DaySummaryOptions = {}): Day
   if (planSource?.postes) {
     const wagonsDefault = opts.wagonsTargetOf ? num(opts.wagonsTargetOf(prodDate)) : 0;
     POSTES.forEach(pKey => {
-      (planSource.postes[pKey]?.minage || []).forEach((row: any) => {
-        s.totalMeteragePlanned += plannedMeterageOf(fromSheet ? row : (row?.plan || {}), opts.advances);
+      // Prévu du forage : règles n°14, n°16 et porte du métrage (lib/plannedReassignment) — registre scellé d'abord,
+      // ligne par ligne (une ligne vidée ne compte dans aucun prévu, le total du site non plus) ; sinon la fiche
+      plannedLinesOfPoste(prodDoc, planDoc, pKey).forEach(line => {
+        s.totalMeteragePlanned += plannedMetersOfLine(line, opts.advances);
       });
-      (planSource.postes[pKey]?.deblayage || []).forEach((row: any) => {
-        s.totalDeblayagePlanned += num((fromSheet ? row : (row?.plan || {})).volumeEstimated);
+      // Déblayage prévu : registre scellé d'abord, ligne vidée retirée (comme le minage, décision de Yahya)
+      plannedDeblayageLinesOfPoste(prodDoc, planDoc, pKey).forEach((p: any) => {
+        s.totalDeblayagePlanned += num(p.volumeEstimated);
       });
       // Wagons prévus : seulement pour une VRAIE équipe d'extraction (voir plannedWagonsOfRow)
       (planSource.postes[pKey]?.extraction || []).forEach((row: any) => {

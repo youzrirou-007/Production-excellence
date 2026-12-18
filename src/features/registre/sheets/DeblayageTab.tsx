@@ -119,9 +119,12 @@ export const renderDeblayageTab = (deps: RenderDeblayageTabDeps) => {
 
                           const stats = shiftsList.map(s => {
                             const godets = s.rows.reduce((sum, r) => sum + (Number(r.reel?.godets ?? 0)), 0);
-                            const godetsPlan = s.rows.reduce((sum, r) => sum + (Number(r.plan?.godets ?? 0)), 0);
+                            // Une ligne prévue vidée (réel sans chantier) ne compte plus son prévu (décision de Yahya)
+                            const isVided = (r: any) => !!String(r.plan?.chantierId || '').trim() && !String(r.reel?.chantierId || '').trim()
+                              && !(Number(r.reel?.godets) > 0 || Number(r.reel?.volumeEstimated) > 0 || String(r.reel?.driverMatricule || '').trim() || String(r.reel?.engineId || '').trim());
+                            const godetsPlan = s.rows.reduce((sum, r) => sum + (isVided(r) ? 0 : Number(r.plan?.godets ?? 0)), 0);
                             const volume = s.rows.reduce((sum, r) => sum + (Number(r.reel?.volumeEstimated ?? 0)), 0);
-                            const planVols = s.rows.map(r => plannedDeblayageVolume(r.plan));
+                            const planVols = s.rows.map(r => isVided(r) ? 0 : plannedDeblayageVolume(r.plan));
                             const volumePlanUnknown = planVols.some(v => v === null);
                             const volumePlan = planVols.reduce((sum: number, v) => sum + (v ?? 0), 0);
                             const rawFillFactor = godets > 0 ? (volume / godets) : 0;

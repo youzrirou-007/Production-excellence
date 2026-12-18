@@ -6,6 +6,7 @@ import { addToBarTotals, barOfRow, type BarTotalsMap } from '../lib/operationTyp
 import type { AdvanceSettings } from '../lib/plannedMeterage';
 import { findChantierForRow } from '../lib/chantierProgress';
 import { countedRealMeters, countsInMeterRatios } from '../lib/meterageGate';
+import { minageChantierOf } from '../lib/minageDuplicates';
 import { calculateChiefStats } from '../lib/rhCalculations';
 import { chiefsOfPost } from '../lib/rhDossier';
 import { computeSectorAggregates, recordSectorOf } from '../lib/sectorAggregates';
@@ -141,7 +142,9 @@ export function useLeaderboards({
             }
           }
 
-          const entry = chantierEntry(r.chantierId || plan.chantierId || row.chantierId, [row.chantierName, r.chantierName], date, secName);
+          // Règle n°13 (Yahya) : toujours le chantier des réalisations (une ligne vidée ne crée pas de fiche à 0 m)
+          const cIdMinage = minageChantierOf(row);
+          const entry = cIdMinage ? chantierEntry(cIdMinage, [row.chantierName, r.chantierName], date, secName) : null;
           if (entry) { entry.meters += meters; entry.rounds += rounds; }
         });
 

@@ -20,6 +20,7 @@ import { SectorDonut } from './Chantiers/SectorDonut';
 import { PhotoBannerBg } from '../components/PhotoBanner';
 import { chantierStartDate, chantierEndDate, findChantierForRow, rowReal } from '../lib/chantierProgress';
 import { countsInMeterRatios } from '../lib/meterageGate';
+import { plannedLinesOfPoste, plannedMetersOfLine, plannedLineNames, plannedDaysOf } from '../lib/plannedReassignment';
 import { plannedMeterageOf, productionDateForPlanningId } from '../lib/plannedMeterage';
 import { RED_BELOW_PCT } from '../lib/operationalAlerts';
 import { buildFailedBlastRegistry } from '../lib/failedBlasts';
@@ -927,18 +928,18 @@ export const Chantiers: React.FC = () => {
     const siteByMonth = new Map<string, number>();
     const siteByDate = new Map<string, number>();
     const today = serverTodayStr();
-    const sealedDates = new Set(activeProductionDocs.map(d => String(d.date || d.id?.split('_')?.[1] || '').substring(0, 10)));
-    allPlanningSheets.forEach(sheet => {
-      if (!sheet?.id) return;
-      const prodDate = productionDateForPlanningId(sheet.id);
+    const docByDate = new Map<string, any>(activeProductionDocs.map(d => [String(d.date || d.id?.split('_')?.[1] || '').substring(0, 10), d]));
+    const sealedDates = new Set(docByDate.keys());
+    // Constat 2 : jours des fiches + registres scellés sans fiche (même source que toutes les pages)
+    plannedDaysOf(allPlanningSheets, docByDate, productionDateForPlanningId).forEach(({ prodDate, sheet }) => {
       if (!sealedDates.has(prodDate) && prodDate >= today) return;
       const mk = monthKeyOfDate(prodDate);
       POSTE_KEYS.forEach(pk => {
-        (sheet.postes?.[pk]?.minage || []).forEach((row: any) => {
-          const p = row.plan || row;
-          const c = findChantierForRow(activeChantiers, p.chantierId, [p.chantierName], prodDate);
+        // Règles n°14, n°16 et porte du métrage (lib/plannedReassignment) : registre scellé d'abord, ligne par ligne
+        plannedLinesOfPoste(docByDate.get(prodDate), sheet, pk).forEach(line => {
+          const c = findChantierForRow(activeChantiers, line.chantierId, plannedLineNames(line), prodDate);
           if (!c) return;
-          const m = plannedMeterageOf(p, platformSettings);
+          const m = plannedMetersOfLine(line, platformSettings);
           if (m <= 0) return;
           const key = `${c.id}|${mk}`;
           out.set(key, (out.get(key) || 0) + m);
@@ -1937,7 +1938,7 @@ ${shifts.map(r => `<tr><td>${escHtml(r.label)}</td><td class="n">${fmtNum(r.mete
 ${miners.slice(0, 12).map(r => `<tr><td>${escHtml(minerLabel(r))}${r.key !== '__none__' && personnelNames.has(r.key) ? ` <span style="color:#9C8552">(${escHtml(r.key)})</span>` : ''}</td><td class="n">${fmtNum(r.meters, 1)} m</td><td class="n">${r.rounds}</td></tr>`).join('') || '<tr><td colspan="3">—</td></tr>'}
 ${miners.length > 12 ? `<tr><td colspan="3">… et ${miners.length - 12} autre(s)</td></tr>` : ''}</table></div>
 <div class="box"><div class="bt">6 derniers mois clôturés</div><table><tr><th>Mois</th><th class="n">Métrage</th><th class="n">Rendement</th><th class="n">ANFO au mètre</th></tr>
-${months.map(p => `<tr><td>${escHtml(formatMonthLabel(p.month))}</td><td class="n">${fmtNum(p.meters, 1)} m</td><td class="n">${yieldTxt(p.meters18, p.rounds18, p.meters24, p.rounds24, p.byBar)}</td><td class="n">${p.meters > 0 ? `${toFixedFr(p.anfo / p.meters, 1)} kg/m` : '—'}</td></tr>`).join('')}</table></div>
+${months.map(p => `<tr><td>${escHtml(formatMonthLabel(p.month))}</td><td class="n">${fmtNum(p.meters, 1)} m</td><td class="n">${yieldTxt(p.meters18, p.rounds18, p.meters24, p.rounds24, p.byBar)}</td><td class="n">${p.meters > 0 ? `${toFixedFr(p.ratioAnfo / p.meters, 1)} kg/m` : '—'}</td></tr>`).join('')}</table></div>
 ${cycles.length > 1 ? `<div class="box"><div class="bt">Cycles du chantier « ${escHtml(c.name)} »</div><table><tr><th>Cycle</th><th>Période</th><th class="n">Métrage</th><th class="n">Rendement</th></tr>
 ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' : ''}</td><td>${fmtDayFr(cy.start)} → ${cy.end ? fmtDayFr(cy.end) : 'en cours'}</td><td class="n">${fmtNum(cy.meters, 1)} m</td><td class="n">${yieldTxt(cy.m18, cy.rounds18, cy.m24, cy.rounds24, cy.byBar)}</td></tr>`).join('')}</table></div>` : ''}
 <div class="f">Hydromines — sous-traitant SMI Imiter • Registres journaliers scellés uniquement • Fiche générée par la plateforme le ${escHtml(issued)}</div>
@@ -2302,7 +2303,7 @@ ${cycles.map((cy, i) => `<tr><td>${i + 1}${cy.c.id === c.id ? ' (cette fiche)' :
                               {fmtNum(m.meters, 1)} m
                               <span className="text-[#7A6A48]">
                                 {a18 !== null ? ` • 1,8 : ${toFixedFr(a18, 2)}` : ''}{a24 !== null ? ` • 2,4 : ${toFixedFr(a24, 2)}` : ''}
-                                {m.meters > 0 ? ` • ${toFixedFr(m.anfo / m.meters, 1)} kg/m` : ''}
+                                {m.meters > 0 ? ` • ${toFixedFr(m.ratioAnfo / m.meters, 1)} kg/m` : ''}
                               </span>
                             </span>
                           </button>

@@ -1,7 +1,9 @@
 import { recalculateExplosivesIfNeeded, meterageOfPlanRow } from '../lib/explosives';
 import { isCreusementDivers } from '../../../lib/meterageGate';
+import { isChantierTakenInPoste } from '../../../lib/minageDuplicates';
+import { notify } from '../../../components/ToastHost';
 import type { ExcelMinage, ExcelDeblayage, ExcelExtraction, ExcelMaintenance, ExcelBoulonnage } from '../types';
-import { chantierSection, chantierAdvanceTypes, allowedBars, defaultBar, parseBar, parseSection, type AdvanceType, type BarType, type ChantierSondage } from '../../../lib/operationTypes';
+import { chantierSection, chantierAdvanceTypes, allowedBars, defaultBar, parseBar, parseSection, sectionForType, type AdvanceType, type BarType, type ChantierSondage } from '../../../lib/operationTypes';
 import { getBucketCapacity } from '../../shared/workbook/buckets';
 import { whole, tenth, annexFieldsReset } from '../../../lib/annexPlanRow';
 
@@ -41,6 +43,12 @@ export const updateMinageCell = (deps: UpdateMinageCellDeps, post: 'Poste 1' | '
   
     const originalRows = minageRowsByPost[post] || [];
 
+    // Décision de Yahya : un chantier = une seule ligne de minage par poste. Le choix est refusé, la ligne garde son chantier.
+    if (field === 'chantierId' && value && isChantierTakenInPoste(originalRows, String(value), index)) {
+      const name = chantiers.find((c: any) => c.id === value)?.name || 'ce chantier';
+      notify({ type: 'error', title: 'Chantier en double', message: `Impossible : ${name} a déjà une ligne de minage au ${post}. Une galerie n'a qu'une seule ligne de minage par poste.` });
+      return;
+    }
     const clone = [...originalRows];
     if (!clone[index]) return;
     // Saisie manuelle : jamais de valeur négative ; trous et amorces sont des nombres entiers.
@@ -73,6 +81,7 @@ export const updateMinageCell = (deps: UpdateMinageCellDeps, post: 'Poste 1' | '
     if (field === 'advanceType') {
       const t = value as AdvanceType | '';
       clone[index].advanceType = t;
+      clone[index].gallerySize = sectionForType(t, parseSection(clone[index].gallerySize)); // NS = niches seulement
       // La barre par défaut du type (cheminée : 1,2 m) remplace une barre qu'il ne propose pas.
       if (t && !allowedBars(t).includes(clone[index].barType as BarType)) clone[index].barType = defaultBar(t);
       clone[index].meterage = meterageOfPlanRow(clone[index].barType, clone[index].plannedRounds);
@@ -164,7 +173,9 @@ export const updateExtractionCell = (deps: UpdateExtractionCellDeps, post: 'Post
       if (!clone[index]) return prev;
       clone[index] = field === 'wagonsTarget'
         ? { ...clone[index], wagonsTarget: value, sterileBureImiterEst: Number(value) || 0 }
-        : { ...clone[index], [field]: value };
+        : field === 'interposte' && value !== true
+          ? { ...clone[index], interposte: false, interposteChef: '' } // décocher efface le chef resté
+          : { ...clone[index], [field]: value };
       return { ...prev, [post]: clone };
     });
   };
@@ -213,7 +224,7 @@ export const updateBoulonnageCell = (deps: UpdateBoulonnageCellDeps, post: 'Post
 
     let safeValue = value;
     if (field === 'plannedBolts') safeValue = whole(value) ?? 0;
-    else if (field === 'grillageQuantity') safeValue = tenth(value) ?? 0; // m², au dixième
+    else if (field === 'grillageQuantity') safeValue = whole(value) ?? 0; // m², nombre entier (décision de Yahya)
     else if (field === 'anchorHoles' || field === 'petards') safeValue = whole(value);
     else if (field === 'plannedMeters' || field === 'anchorLengthM' || field === 'hours') safeValue = tenth(value);
     else if (field === 'anchorBar') safeValue = parseBar(value) || '1.2m';

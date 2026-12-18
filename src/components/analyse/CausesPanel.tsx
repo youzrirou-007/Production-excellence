@@ -7,7 +7,7 @@ import { KpiCard } from '../KpiCard';
 import { SummaryPill, CollapsibleSection } from '../dt/VueEnsembleKit';
 import { GoldSegment } from './AnalyseHeader';
 import { getMonthPeriod, monthKeyForDate, previousMonthKey, type ClosuresMap } from '../../lib/closurePeriods';
-import { detectMinageGapsForDoc, isResolvedStatus, MINAGE_ACTIVITY, type MinageGapKind } from '../../lib/nonRealisation';
+import { detectMinageGapsForDoc, isResolvedStatus, MINAGE_ACTIVITY, GAP_KIND_LABELS, type MinageGapKind } from '../../lib/nonRealisation';
 import { detectPresenceGapsForDoc, isPresenceTracked, presenceCauseById, PRESENCE_ACTIVITY } from '../../lib/planPresence';
 import { toFixedFr } from '../../lib/formatNumber';
 
@@ -138,10 +138,13 @@ export const CausesPanel: React.FC<{
     };
     const vr = byKind('volee_ratee');
     const rf = byKind('rendement_faible');
+    // Règle n°15 (Yahya) : changements de galerie et lignes prévues non réalisées, comptés comme les autres écarts
+    const cg = byKind('changement_galerie');
+    const pn = byKind('prevu_non_realise');
     // Explications de forage qui ne correspondent à aucun écart détecté (ancien format ou registre modifié)
     const untyped = Object.values(explanations).filter((e: any) =>
       (!e.activity || e.activity === MINAGE_ACTIVITY) && e.status === 'explained' && e.cause && !gapIds.has(e.id));
-    return { vr, rf, untyped, untypedSlices: groupSlices(untyped) };
+    return { vr, rf, cg, pn, untyped, untypedSlices: groupSlices(untyped) };
   }, [docs, explanations, chantierName]);
 
   // ---- Absences du réalisé ----
@@ -162,17 +165,25 @@ export const CausesPanel: React.FC<{
   // Une couleur stable par cause (même couleur dans tous les camemberts)
   const colorOf = useMemo(() => {
     const ids: string[] = [];
-    [...forage.vr.slices, ...forage.rf.slices, ...forage.untypedSlices, ...absences.slices].forEach(s => { if (!ids.includes(s.id)) ids.push(s.id); });
+    [...forage.vr.slices, ...forage.rf.slices, ...forage.cg.slices, ...forage.pn.slices, ...forage.untypedSlices, ...absences.slices].forEach(s => { if (!ids.includes(s.id)) ids.push(s.id); });
     return (id: string) => PALETTE[Math.max(0, ids.indexOf(id)) % PALETTE.length];
   }, [forage, absences]);
 
   const goExplanations = () => window.dispatchEvent(new CustomEvent('navigate-to-tab', { detail: { tab: 'explications' } }));
 
-  const totalDetected = forage.vr.detected + forage.rf.detected;
-  const totalResolved = forage.vr.explained + forage.vr.unjustified + forage.rf.explained + forage.rf.unjustified;
-  const totalPending = forage.vr.pending + forage.rf.pending;
-  const shownKinds: MinageGapKind[] = kind === 'all' ? ['volee_ratee', 'rendement_faible'] : [kind];
-  const kindData = (k: MinageGapKind) => (k === 'volee_ratee' ? forage.vr : forage.rf);
+  const allKinds = [forage.vr, forage.rf, forage.cg, forage.pn];
+  const totalDetected = allKinds.reduce((t, k) => t + k.detected, 0);
+  const totalResolved = allKinds.reduce((t, k) => t + k.explained + k.unjustified, 0);
+  const totalPending = allKinds.reduce((t, k) => t + k.pending, 0);
+  const galerieDetected = forage.cg.detected + forage.pn.detected;
+  // « Tous » : les types sans aucun écart ce mois (changement de galerie, prévu non réalisé) ne prennent pas de place
+  const shownKinds: MinageGapKind[] = kind === 'all'
+    ? (['volee_ratee', 'rendement_faible', 'changement_galerie', 'prevu_non_realise'] as MinageGapKind[]).filter(k => k === 'volee_ratee' || k === 'rendement_faible' || kindDataOf(k).detected > 0)
+    : [kind];
+  function kindDataOf(k: MinageGapKind) {
+    return k === 'volee_ratee' ? forage.vr : k === 'rendement_faible' ? forage.rf : k === 'changement_galerie' ? forage.cg : forage.pn;
+  }
+  const kindData = kindDataOf;
 
   return (
     <div className="space-y-6">
@@ -186,16 +197,16 @@ export const CausesPanel: React.FC<{
           </select>
           <span className="text-[10.5px] font-semibold text-slate-500 normal-case">du {dateFr(period.start)} au {dateFr(period.end)}</span>
         </label>
-        <div className="w-full lg:w-[26rem]">
+        <div className="w-full lg:w-auto lg:min-w-[26rem]">
           <GoldSegment value={kind} onChange={setKind} ariaLabel="Type d'écart"
-            options={[['all', 'Tous les écarts'], ['volee_ratee', 'Volées ratées'], ['rendement_faible', 'Rendement faible']] as const} />
+            options={[['all', 'Tous les écarts'], ['volee_ratee', 'Volées ratées'], ['rendement_faible', 'Rendement faible'], ['changement_galerie', 'Changement de galerie'], ['prevu_non_realise', 'Prévu non réalisé']] as const} />
         </div>
       </div>
 
       {/* Chiffres du mois */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard layout="stack" label="Écarts de forage détectés" icon={<AlertTriangle />} value={String(totalDetected)} unit={totalDetected > 1 ? 'écarts' : 'écart'}
-          note={`${forage.vr.detected} volée${forage.vr.detected > 1 ? 's' : ''} ratée${forage.vr.detected > 1 ? 's' : ''} · ${forage.rf.detected} rendement${forage.rf.detected > 1 ? 's' : ''} faible${forage.rf.detected > 1 ? 's' : ''}`} />
+          note={`${forage.vr.detected} volée${forage.vr.detected > 1 ? 's' : ''} ratée${forage.vr.detected > 1 ? 's' : ''} · ${forage.rf.detected} rendement${forage.rf.detected > 1 ? 's' : ''} faible${forage.rf.detected > 1 ? 's' : ''}${galerieDetected > 0 ? ` · ${galerieDetected} changement${galerieDetected > 1 ? 's' : ''} de galerie ou prévu${galerieDetected > 1 ? 's' : ''} non réalisé${galerieDetected > 1 ? 's' : ''}` : ''}`} />
         <KpiCard layout="stack" label="Traités" icon={<Gauge />} value={pctTxt(totalResolved, totalDetected)} unit=""
           tone={totalDetected === 0 ? 'neutral' : totalResolved === totalDetected ? 'ok' : totalResolved / totalDetected >= 0.8 ? 'warn' : 'bad'}
           note={`${totalResolved} sur ${totalDetected} (expliqués ou non justifiés)`} />
@@ -226,7 +237,7 @@ export const CausesPanel: React.FC<{
               const d = kindData(k);
               return (
                 <div key={k} className="space-y-3">
-                  <Donut title={k === 'volee_ratee' ? 'Volées ratées' : 'Rendements faibles'} slices={d.slices} colorOf={colorOf}
+                  <Donut title={k === 'volee_ratee' ? 'Volées ratées' : k === 'rendement_faible' ? 'Rendements faibles' : GAP_KIND_LABELS[k]} slices={d.slices} colorOf={colorOf}
                     empty={d.detected === 0 ? `Aucun écart de ce type sur ${monthLabel(month)}.` : 'Aucune cause enregistrée pour ces écarts.'}
                     note={`${d.detected} détecté${d.detected > 1 ? 's' : ''} · ${d.explained} expliqué${d.explained > 1 ? 's' : ''} · ${d.unjustified} non justifié${d.unjustified > 1 ? 's' : ''} · ${d.pending} en attente`} />
                   {d.pendingList.length > 0 && (
@@ -237,8 +248,8 @@ export const CausesPanel: React.FC<{
                           <li key={g.id} className="flex flex-wrap gap-x-3 px-4 py-2">
                             <span className="font-mono font-bold text-slate-600">{dateFr(g.date)}</span>
                             <span className="font-bold text-slate-500">{g.posteLabel}</span>
-                            <span className="font-semibold text-slate-700">{g.chantierName}</span>
-                            <span className="ml-auto font-mono text-slate-600">{g.kind === 'volee_ratee' ? 'volée ratée' : `${toFixedFr(g.yieldPerRound ?? 0, 2)} m/volée`}</span>
+                            <span className="font-semibold text-slate-700">{g.kind === 'changement_galerie' ? `${g.plannedChantierName} → ${g.chantierName}` : g.chantierName}</span>
+                            <span className="ml-auto font-mono text-slate-600">{g.kind === 'volee_ratee' ? 'volée ratée' : g.kind === 'rendement_faible' ? `${toFixedFr(g.yieldPerRound ?? 0, 2)} m/volée` : GAP_KIND_LABELS[g.kind].toLowerCase()}</span>
                           </li>
                         ))}
                         {d.pendingList.length > 8 && <li className="px-4 py-2 font-bold text-slate-500">… et {d.pendingList.length - 8} autre{d.pendingList.length - 8 > 1 ? 's' : ''}.</li>}

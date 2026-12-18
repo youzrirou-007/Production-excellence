@@ -96,7 +96,8 @@ function minageRow(r: SmiRow, chantierId: string, rowId: string) {
   // comprises ; métrage prévu = 1 × avancée de SA barre (réglage de l'Administration, barre − 0,1 m par défaut).
   // Le réalisé reste le rendement du fichier. Équipe, type, section, barre et explosifs du plan = ceux de la ligne.
   const { volee_ratee: _vr, realMeterage: _rm, smiLine: _sl, ...planBase } = reel;
-  const plan = { ...planBase, smiLine: r.line, plannedRounds: 1, realRounds: 1, meterage: advanceOf(r.barre as BarType) };
+  // Un creusement divers n'a jamais de métrage prévu (porte du métrage : payé au devis), comme à la Planification.
+  const plan = { ...planBase, smiLine: r.line, plannedRounds: 1, realRounds: 1, meterage: r.operation === 'Creusement divers' ? 0 : advanceOf(r.barre as BarType) };
   return { rowId, plan, reel };
 }
 
@@ -343,9 +344,13 @@ export function buildSmiDocs(parsed: ParsedSmi, actor: ImportActor, nowIso: stri
         if (!src.cause) { backlog[date.slice(0, 7)] = (backlog[date.slice(0, 7)] || 0) + 1; continue; }
         const cause = causeIdFromLabel(src.cause);
         explanations.push({ id: g.id, data: { ...common, cause, causeLabel: src.cause, remarks: null, otherDetails: null } });
-      } else {
+      } else if (g.kind === 'rendement_faible') {
         if (!src.explicationRendement) { problems.push(`Ligne ${src.line} : rendement faible détecté sans explication dans le classeur.`); continue; }
         explanations.push({ id: g.id, data: { ...common, cause: CAUSE_AUTRE, causeLabel: 'Autre', remarks: src.explicationRendement, otherDetails: src.explicationRendement } });
+      } else {
+        // Changement de galerie / prévu non réalisé (règle n°15) : le classeur SMI n'a pas cette information (plan = réalisé).
+        // Si un tel écart apparaît quand même, il reste à justifier dans « Explications » (compté dans l'arriéré).
+        backlog[date.slice(0, 7)] = (backlog[date.slice(0, 7)] || 0) + 1;
       }
     }
     for (const g of detectAnnexGapsForDoc(reg.data)) {

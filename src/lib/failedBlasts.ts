@@ -25,6 +25,8 @@ import { normalizeSectorName, recordSectorOf } from './sectorAggregates';
 import { findChantierForRow } from './chantierProgress';
 import { monthKeyForDate, type ClosuresMap } from './closurePeriods';
 import { isCreusementDivers } from './meterageGate';
+import { minageChantierOf } from './minageDuplicates';
+import { plannedMetersOfRegisterRow } from './plannedReassignment';
 
 export type FailedBlastStatus = 'pending' | 'explained' | 'unjustified';
 export type FailedBlastSource = 'production' | 'declaration';
@@ -151,11 +153,12 @@ export function buildFailedBlastRegistry(input: BuildRegistryInput): FailedBlast
         const row = docData.postes?.[g.poste]?.minage?.[g.rowIndex] || {};
         const plan = row.plan || {};
         const reel = row.reel || {};
-        const rawChantierId: string = plan.chantierId || reel.chantierId || '';
+        // Règle n°13 (Yahya) : la volée ratée a eu lieu sur le chantier RÉALISÉ (prévu A, réalisé B → B)
+        const rawChantierId: string = minageChantierOf(row);
         const chantier = findChantierForRow(
           chantiers || [],
           rawChantierId,
-          [row.chantierName, reel.chantierName, plan.chantierName],
+          row.reel ? [row.chantierName, reel.chantierName] : [row.chantierName, plan.chantierName],
           g.date
         );
         const resolvedChantierId = chantier?.id || rawChantierId;
@@ -163,7 +166,9 @@ export function buildFailedBlastRegistry(input: BuildRegistryInput): FailedBlast
         const status: FailedBlastStatus = exp && isResolvedStatus(exp.status) ? asStatus(exp.status) : 'pending';
         // Porte du métrage : une V.R de creusement divers reste une V.R, mais sans mètres prévus ni perdus (payé au devis)
         const isDF = isCreusementDivers(row);
-        let planned = plannedMeterageOf(plan, advances);
+        // Porte du métrage (même calcul que toutes les pages) : réalisée en creusement divers → 0 m prévu et perdu ;
+        // prévue DF mais réalisée au mètre → prévu théorique (option B, décision de Yahya)
+        let planned = plannedMetersOfRegisterRow(row, advances);
         if (!(planned > 0) && !isDF) {
           // Pas de planning la veille (saisie libre, chantier ajouté en Production) : on estime la perte avec
           // l'avancée standard de la barre réellement utilisée, seulement si la barre est connue.
@@ -181,7 +186,7 @@ export function buildFailedBlastRegistry(input: BuildRegistryInput): FailedBlast
           poste: g.poste,
           post: posteDisplay(g.poste),
           chantierId: resolvedChantierId,
-          chantierName: chantier?.name || plan.chantierName || reel.chantierName || row.chantierName || 'Chantier inconnu',
+          chantierName: chantier?.name || reel.chantierName || (row.reel ? '' : plan.chantierName) || row.chantierName || 'Chantier inconnu',
           sector: sectorForFailedBlast(chantier?.sector || recordSectorOf(row, chantiers || [])),
           plannedMeterage: planned,
           realMeterage: 0,

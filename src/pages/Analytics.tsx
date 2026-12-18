@@ -8,7 +8,8 @@ import { AnalyseBanner, GoldSegment } from '../components/analyse/AnalyseHeader'
 import { CollapsibleSection, SummaryPill } from '../components/dt/VueEnsembleKit';
 import { usePresentationMode, PresentationButton, PresentationBar, PRESENTATION_WRAPPER } from '../components/dt/PresentationMode';
 import { advanceOf, barOfRow } from '../lib/operationTypes';
-import { theoreticalAnfoOfRow } from '../lib/theoreticalAnfo';
+import { theoreticalAnfoOfRow, theoreticalRoundsOfRow } from '../lib/theoreticalAnfo';
+import { minageChantierOf } from '../lib/minageDuplicates';
 import { getExplosifsData } from './TechniqueMiniere/explosifsCalc';
 import { ResponsiveContainer, ComposedChart, BarChart, Bar, Line, XAxis, YAxis, Tooltip, Legend, RadialBarChart, RadialBar } from 'recharts';
 import { chartTooltipFormatter, toFixedFr, fmtNum } from '../lib/formatNumber';
@@ -284,7 +285,8 @@ export const Analytics: React.FC = () => {
         const minage = postes[pKey]?.minage || [];
         minage.forEach((r: any) => {
           const row = reelOf(r);
-          const cId = row.chantierId || r.plan?.chantierId;
+          // Règle n°13 (Yahya) : toujours le chantier des réalisations (une ligne vidée au registre n'appartient à aucun chantier)
+          const cId = minageChantierOf(r);
           if (!cId) return;
           if (isCreusementDivers(r)) return; // porte du métrage : un creusement divers (payé au devis) n'est pas classé en mètres
 
@@ -593,7 +595,6 @@ export const Analytics: React.FC = () => {
               rounds: number;
               ratioAnfo: number;
               ratioAnfoPerMeter: number;
-              ratioAnfoPerRound: number;
               knownRounds: number;
               knownAnfo: number;
               theoAnfo: number;
@@ -642,7 +643,6 @@ export const Analytics: React.FC = () => {
                     rounds: 0,
                     ratioAnfo: 0,
                     ratioAnfoPerMeter: 0,
-                    ratioAnfoPerRound: 0,
                     knownRounds: 0,
                     knownAnfo: 0,
                     theoAnfo: 0
@@ -657,10 +657,12 @@ export const Analytics: React.FC = () => {
                 miner.rounds += vRounds;
                 if (inRatio) miner.ratioAnfo += itemAnfo;
 
-                // Théorique par type d'avancement, section et barre (réglages de l'Administration) ; null = ligne exclue
-                const theo = vRounds > 0 ? theoreticalAnfoOfRow(r, chantiers) : null;
+                // Théorique par type d'avancement, section et barre (réglages de l'Administration) ; null = ligne exclue.
+                // Règle unique (lib/theoreticalAnfo) : une volée ratée avec ANFO compte 1 volée, sans ANFO 0.
+                const theoRounds = theoreticalRoundsOfRow(r);
+                const theo = theoRounds > 0 ? theoreticalAnfoOfRow(r, chantiers) : null;
                 if (theo !== null) {
-                  miner.knownRounds += vRounds;
+                  miner.knownRounds += theoRounds;
                   miner.knownAnfo += itemAnfo;
                   miner.theoAnfo += theo;
                 }
@@ -670,7 +672,6 @@ export const Analytics: React.FC = () => {
 
           Object.values(explosifStats.byMiner).forEach(miner => {
             miner.ratioAnfoPerMeter = miner.meterage > 0 ? (miner.ratioAnfo / miner.meterage) : 0;
-            miner.ratioAnfoPerRound = miner.rounds > 0 ? (miner.anfo / miner.rounds) : 0;
           });
 
           const globalRatioAnfoPerMeter = explosifStats.totalMeterage > 0

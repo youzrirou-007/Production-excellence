@@ -1,4 +1,5 @@
 import { parseSection, type SectionM2 } from './operationTypes';
+import { minageChantierOf } from './minageDuplicates';
 /**
  * Écart entre l'ANFO réellement consommé et l'ANFO théorique du calcul technique (même règle pour toutes les pages).
  * Au-delà de ± TOLERANCE, l'écart n'est plus « normal » : en excès = surconsommation, en défaut = sous-consommation.
@@ -57,7 +58,8 @@ export function sectionOfMinageRow(rec: any, chantiers: any[]): SectionM2 | null
   const plan = rec?.plan || {};
   const raw = row.gallerySize !== undefined ? row.gallerySize : plan.gallerySize;
   if (raw !== undefined) return parseSection(raw);
-  const cId = row.chantierId || plan.chantierId;
+  // Règle n°13 (Yahya) : toujours le chantier des réalisations
+  const cId = minageChantierOf(rec);
   const c = cId ? (chantiers || []).find((x: any) => x.id === cId) : null;
   if (!c) return null;
   return parseSection(c.section) ?? parseSection(c.galleryType);

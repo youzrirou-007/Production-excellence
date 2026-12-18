@@ -139,6 +139,35 @@ for (const file of files) {
   assert.ok(READ.test('total += Number(reel.realMeterage || 0);') && READ.test("x?.meterage") && READ.test("row['realMeterage']"));
   assert.ok(!READ.test('let realMeterage18 = 0;') && !READ.test('metrics.realMeterage24') && !READ.test('realMeterage: r.meters,'));
 }
+// Ratios « par mètre » : un numérateur d'explosifs divisé par des mètres doit être l'explosif FILTRÉ par la porte
+// (nom en `ratio…`, `rAnfo…`, `rTov…`, `rAmorces…`, ou ANFO comparé au théorique `known…`/`theo…`). Sinon la ligne
+// doit dire pourquoi (« métrage déjà filtré »). Évite qu'un ANFO de creusement divers gonfle un kg/m.
+const RATIO = /([\w.?!]*(?:anfo|tovex|amorces|ammorces|explosive)s?\w*)\s*\)?\s*\/\s*\(?\s*([\w.?!]*(?:met|meter|meters|meterage|reel)\w*)/gi;
+// Mêmes ratios écrits autrement : par une fonction `perM(x.anfo, x.meters)` ou par un nom court `kg / met`
+const RATIO_CALL = /\w+\(\s*([\w.?!]*(?:anfo|tovex|amorces|ammorces|explosive)s?\w*)\s*,\s*([\w.?!]*(?:met|meter|meters|meterage|reel)\w*)/gi;
+const RATIO_ALIAS = /\b(\w*kgs?)\s*\)?\s*\/\s*\(?\s*([\w.?!]*(?:met|meter|meters|meterage|reel)\w*)/gi;
+const ratioOffenders: string[] = [];
+for (const file of files) {
+  const rel = relative(root, file).split('\\').join('/');
+  readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+    if (/\/\/.*métrage déjà filtré/.test(line)) return;
+    for (const P of [RATIO, RATIO_CALL, RATIO_ALIAS]) for (const m of line.matchAll(P)) {
+      const num = m[1].split('.').pop() || '';
+      if (/ratio|^r(anfo|tov|amorces)|known|theo/i.test(num)) continue;
+      ratioOffenders.push(`${rel}:${i + 1}: ${m[0]}`);
+    }
+  });
+}
+{
+  const probe = (txt: string) => [RATIO, RATIO_CALL, RATIO_ALIAS].flatMap(P => Array.from(txt.matchAll(P))).filter(m => !/ratio|^r(anfo|tov|amorces)|known|theo/i.test(m[1].split('.').pop() || '')).length;
+  assert.equal(probe('const x = s.anfo / s.meters;'), 1, 'le gardien voit un ANFO total ÷ mètres');
+  assert.equal(probe('const x = s.ratioAnfo / s.meters;'), 0, 'le gardien accepte l\'ANFO filtré');
+  assert.equal(probe('<td>${perM(t.anfo, t.meters, 1)}</td>'), 1, 'le gardien voit perM(ANFO total, mètres)');
+  assert.equal(probe('explosives: met > 0 ? kg / met : null'), 1, 'le gardien voit kg / met');
+  assert.equal(probe('explosives: met > 0 ? ratioKg / met : null'), 0, 'le gardien accepte un kg filtré');
+}
+assert.deepEqual(ratioOffenders, [], 'Ratio « par mètre » avec un explosif non filtré par la porte :\n' + ratioOffenders.join('\n'));
+
 assert.deepEqual(offenders, [], 'Lecture de mètres qui contourne la porte (src/lib/meterageGate.ts) :\n' + offenders.join('\n'));
 
 console.log(`meterage-gate OK (${files.length} fichiers lus, 0 contournement)`);

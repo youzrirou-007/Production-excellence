@@ -13,14 +13,14 @@ export type AttState = 'attente' | 'conforme' | 'surveiller' | 'gonflage' | 'sou
 
 /** Libellé de la section d'un chantier d'attachement (jamais « 12 m² » par défaut). */
 const sectionText = (s: string | undefined | null): string =>
-  s === '9' ? 'Traçage 9 m²' : s === '12' ? 'Galerie 12 m²' : s === '4' ? 'Section 4 m²' : 'Sans section';
+  s === '9' ? 'Traçage 9 m²' : s === '12' ? 'Galerie 12 m²' : s === '4' ? 'Section 4 m²' : s ? `Section ${String(s).replace('.', ',')} m²` : 'Sans section';
 
 export interface AttRow {
   id: string;
   name: string;
   secteur: string;
   /** Section du chantier : '4', '9', '12' ou '' (sans section). */
-  section: '4' | '9' | '12' | '';
+  section: string;
   declare: number;
   /** Métrage signé par le géomètre ; null tant qu'il n'est pas saisi. */
   geo: number | null;

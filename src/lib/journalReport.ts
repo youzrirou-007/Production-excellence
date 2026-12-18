@@ -116,7 +116,7 @@ export function buildJournalReportHtml(d: JournalDayData, opts: { libSrc: string
     <h2>Forage par secteur</h2>
     <table><thead><tr><th>Secteur</th>${d.postes.map((p) => `<th class="n">${esc(p.label)}</th>`).join('')}</tr></thead><tbody>${sectorRows}</tbody></table>
     ${expl ? `<h2>Explications saisies</h2><table><thead><tr><th>Poste</th><th>Chantier</th><th>Cause</th><th>Saisie par</th></tr></thead><tbody>${expl}</tbody></table>` : ''}
-    ${d.month ? `<div class="mo"><strong>${esc(d.month.label)}</strong>, cumul au soir du ${esc(d.date.slice(8, 10))}/${esc(d.date.slice(5, 7))} (${d.month.days} registres scellés) : <strong>${toFixedFr(d.month.meters, 1)} m</strong> · <strong>${d.month.wagons} wagons</strong> · <strong>${d.month.meters > 0 ? toFixedFr(d.month.anfo / d.month.meters, 1) : '—'} kg d'ANFO/m</strong></div>` : ''}
+    ${d.month ? `<div class="mo"><strong>${esc(d.month.label)}</strong>, cumul au soir du ${esc(d.date.slice(8, 10))}/${esc(d.date.slice(5, 7))} (${d.month.days} registres scellés) : <strong>${toFixedFr(d.month.meters, 1)} m</strong> · <strong>${d.month.wagons} wagons</strong> · <strong>${d.month.meters > 0 ? toFixedFr(d.month.ratioAnfo / d.month.meters, 1) : '—'} kg d'ANFO/m</strong></div>` : ''}
     <div class="ft"><span>Généré le ${esc(opts.generatedAt)} · registres scellés uniquement · Bure Imiter Est compté dans Imiter Est</span><span class="sg">Visa du Directeur technique</span></div>
   </div>
 </body></html>`;

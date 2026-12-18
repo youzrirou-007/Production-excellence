@@ -10,6 +10,7 @@
 import { normalizeSectorName, recordSectorOf, type SectorName } from './sectorAggregates';
 import { explosifsEcartState, type ExplosifsEcartState } from './explosifsDeviation';
 import { isVolee } from './operationTypes';
+import { minageChantierOf } from './minageDuplicates';
 import { countedRealMeters, countsInMeterRatios, rawRealMeters } from './meterageGate';
 
 export const BLAST_SECTORS: SectorName[] = ['Imiter 1', 'Imiter 2', 'Imiter Est'];
@@ -67,7 +68,8 @@ export function collectBlastRows(days: Array<{ date: string; doc: any }>, opts: 
         if (!ratee && !volee && !anyQty) continue; // ligne non réalisée : rien à compter
         const norm = normalizeSectorName(recordSectorOf(r, opts.chantiers));
         const sector: SectorName | null = norm === 'Bure' ? 'Imiter Est' : norm;
-        const chantierId = row.chantierId || r?.plan?.chantierId;
+        // Règle n°13 (Yahya) : toujours le chantier des réalisations
+        const chantierId = minageChantierOf(r);
         const chantier = (opts.chantiers || []).find((c: any) => c.id === chantierId);
         // Chef du tir : celui de la ligne, sinon le chef du secteur sur ce poste, sinon le chef de poste.
         const sectorChef = sector ? post?.sectorChefs?.[sector] : null;

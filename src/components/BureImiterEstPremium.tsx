@@ -13,6 +13,7 @@ import {
   Train
 } from 'lucide-react';
 import { toFixedFr } from '../lib/formatNumber';
+import { plannedLinesOfPoste, plannedMetersOfLine, plannedDeblayageLinesOfPoste } from '../lib/plannedReassignment';
 import { plannedMeterageOf, type AdvanceSettings } from '../lib/plannedMeterage';
 import { countedRealMeters } from '../lib/meterageGate';
 import { recordSectorOf, normalizeSectorName } from '../lib/sectorAggregates';
@@ -130,13 +131,14 @@ export const BureImiterEstPremium: React.FC<BureImiterEstPremiumProps> = ({
         // Prévu : fiche de planning de la veille ; à défaut, plan recopié dans le registre
         const planned = planSource?.postes?.[poste] || {};
         const fromSheet = !!planDoc?.postes;
-        (planned.minage || []).forEach((row: any) => {
-          if (!isBureRow(row)) return;
-          d.foragePlan += plannedMeterageOf(fromSheet ? row : (row.plan || {}), advances);
+        // Prévu du forage : règles n°14, n°16 et porte du métrage — registre scellé d'abord, ligne par ligne ; sinon la fiche
+        plannedLinesOfPoste(prodDoc, planDoc, poste).forEach(line => {
+          if (!isBureRow(line.sectorRow)) return;
+          d.foragePlan += plannedMetersOfLine(line, advances);
         });
-        (planned.deblayage || []).forEach((row: any) => {
-          if (!isBureRow(row)) return;
-          const p = fromSheet ? row : (row.plan || {});
+        // Déblayage prévu : registre scellé d'abord, ligne vidée retirée (décision de Yahya)
+        plannedDeblayageLinesOfPoste(prodDoc, planDoc, poste).forEach((p: any) => {
+          if (!isBureRow({ plan: p, reel: p })) return;
           d.deblayagePlan += Number(p.volumeEstimated || 0);
         });
         // Wagons prévus : seulement pour une vraie équipe d'extraction (même règle que le tableau de bord)

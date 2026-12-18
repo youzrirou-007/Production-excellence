@@ -25,6 +25,9 @@ import { calculateAnomalies as calculateAnomaliesImpl } from '../features/regist
 import { standardizeHours as standardizeHoursImpl } from '../features/registre/lib/hours';
 import { restoreDraft as restoreDraftImpl, discardDraft as discardDraftImpl, loadGlobalWorkbook as loadGlobalWorkbookImpl } from '../features/registre/actions/load';
 import { saveWorkbook as saveWorkbookImpl, validateEnteredMatricules as validateEnteredMatriculesImpl, commitSealAndSave as commitSealAndSaveImpl } from '../features/registre/actions/seal';
+import { isFreeEntryDraft, planSheetArrived } from '../lib/sealChecks';
+import { planningIdForProductionDate } from '../lib/plannedMeterage';
+import { notify } from '../components/ToastHost';
 import { openUnsealDialog as openUnsealDialogImpl, submitUnsealDialog as submitUnsealDialogImpl } from '../features/registre/actions/unseal';
 import { exportPlanningToProduction as exportPlanningToProductionImpl, savePresenceCause as savePresenceCauseImpl } from '../features/registre/actions/bridge';
 import { focusCell as focusCellImpl, handleKeyDown as handleKeyDownImpl } from '../features/registre/editing/keyboard';
@@ -324,7 +327,17 @@ export const Production: React.FC = () => {
   // Prevent closing the tab with unsaved modifications
   useBeforeUnloadEffect({ draftBaselineRef, liveDraftJsonRef, readOnlyRef, selectedDate });
 
-  const restoreDraft = () => restoreDraftImpl({ safeAlert, selectedDate, setDraftAvailable, setP1BoulonnageRows, setP1ChiefMatricule, setP1ChiefName, setP1DeblayageRows, setP1ExtractionRows, setP1MaintenanceRows, setP1MinageRows, setP1SecondChiefMatricule, setP1SecondChiefName, setP1SectorChefs, setP2BoulonnageRows, setP2ChiefMatricule, setP2ChiefName, setP2DeblayageRows, setP2ExtractionRows, setP2MaintenanceRows, setP2MinageRows, setP2SecondChiefMatricule, setP2SecondChiefName, setP2SectorChefs, setP3BoulonnageRows, setP3ChiefMatricule, setP3ChiefName, setP3DeblayageRows, setP3ExtractionRows, setP3MaintenanceRows, setP3MinageRows, setP3SecondChiefMatricule, setP3SecondChiefName, setP3SectorChefs, setPlanEncadrementByPost, setSectorBoutefeusByPost });
+  const restoreDraft = () => {
+    // Un vieux brouillon saisi à la main n'écrase jamais le planning d'hier (Gemini, audit 63e8768)
+    try {
+      const d = JSON.parse(localStorage.getItem(`draft_production_${selectedDate}`) || 'null');
+      if (planOfDayExists && isFreeEntryDraft(d)) {
+        safeAlert("Ce brouillon a été saisi à la main avant l'arrivée du planning d'hier. Il ne peut pas remplacer le planning : supprimez-le et remplissez le registre depuis le planning.", 'Brouillon', 'error');
+        return;
+      }
+    } catch { /* brouillon illisible : la restauration le signale */ }
+    restoreDraftImpl({ safeAlert, selectedDate, setDraftAvailable, setP1BoulonnageRows, setP1ChiefMatricule, setP1ChiefName, setP1DeblayageRows, setP1ExtractionRows, setP1MaintenanceRows, setP1MinageRows, setP1SecondChiefMatricule, setP1SecondChiefName, setP1SectorChefs, setP2BoulonnageRows, setP2ChiefMatricule, setP2ChiefName, setP2DeblayageRows, setP2ExtractionRows, setP2MaintenanceRows, setP2MinageRows, setP2SecondChiefMatricule, setP2SecondChiefName, setP2SectorChefs, setP3BoulonnageRows, setP3ChiefMatricule, setP3ChiefName, setP3DeblayageRows, setP3ExtractionRows, setP3MaintenanceRows, setP3MinageRows, setP3SecondChiefMatricule, setP3SecondChiefName, setP3SectorChefs, setPlanEncadrementByPost, setSectorBoutefeusByPost });
+  };
 
   const discardDraft = () => discardDraftImpl({ loadGlobalWorkbook, safeConfirm, selectedDate, setDraftAvailable });
 
@@ -396,7 +409,15 @@ export const Production: React.FC = () => {
 
 
   // Row Manipulation Tools (Add/Delete/Modify)
-  const addMinageRowForSector = (postName: string, sector: string) => addMinageRowForSectorImpl({ getPostState }, postName, sector);
+  // Décision de Yahya (18/12) : quand le planning de J−1 existe, on l'importe et on ne saisit rien à la main
+  // … et aussi quand la fiche d'hier arrive APRÈS l'ouverture du registre (liste des fiches en temps réel, Gemini)
+  const planOfDayExists = (!exactPlanMissing || planSheetArrived(allPlanningSheets, planningIdForProductionDate(selectedDate))) && !loadError;
+  const refuseManualLine = () => {
+    if (!planOfDayExists) return false;
+    notify({ type: 'error', title: 'Saisie à la main impossible', message: "Le planning d'hier existe : le registre se remplit depuis ce planning. Si l'équipe a travaillé sur une autre galerie, changez le chantier de sa ligne." });
+    return true;
+  };
+  const addMinageRowForSector = (postName: string, sector: string) => { if (refuseManualLine()) return; addMinageRowForSectorImpl({ getPostState }, postName, sector); };
 
   const updateSectorChief = (postName: string, sectorName: string, type: 'chief' | 'second', matricule: string, name: string) => updateSectorChiefImpl({ getPostState }, postName, sectorName, type, matricule, name);
 
@@ -407,7 +428,7 @@ export const Production: React.FC = () => {
 
   const handleToggleVoleeRatee = (postName: string, rowIndex: number) => handleToggleVoleeRateeImpl({ getPostState, selectedDate, voleeRateeBackupRef }, postName, rowIndex);
 
-  const addDeblayageRow = (postName: string) => addDeblayageRowImpl({ getPostState }, postName);
+  const addDeblayageRow = (postName: string) => { if (refuseManualLine()) return; addDeblayageRowImpl({ getPostState }, postName); };
 
   const deleteDeblayageRow = (postName: string, index: number) => deleteDeblayageRowImpl({ getPostState }, postName, index);
 
@@ -417,13 +438,13 @@ export const Production: React.FC = () => {
 
   const updateExtractionCell = (postName: string, index: number, field: keyof ExcelExtraction, value: any) => updateExtractionCellImpl({ getPostState }, postName, index, field, value);
 
-  const addMaintenanceRow = (postName: string) => addMaintenanceRowImpl({ getPostState }, postName);
+  const addMaintenanceRow = (postName: string) => { if (refuseManualLine()) return; addMaintenanceRowImpl({ getPostState }, postName); };
 
   const deleteMaintenanceRow = (postName: string, index: number) => deleteMaintenanceRowImpl({ getPostState }, postName, index);
 
   const updateMaintenanceCell = (postName: string, index: number, field: keyof ExcelMaintenance, value: any) => updateMaintenanceCellImpl({ activeEmployees, getPostState }, postName, index, field, value);
 
-  const addBoulonnageRow = (postName: string) => addBoulonnageRowImpl({ getPostState }, postName);
+  const addBoulonnageRow = (postName: string) => { if (refuseManualLine()) return; addBoulonnageRowImpl({ getPostState }, postName); };
 
   const deleteBoulonnageRow = (postName: string, index: number) => deleteBoulonnageRowImpl({ getPostState }, postName, index);
 
@@ -432,7 +453,7 @@ export const Production: React.FC = () => {
   const validateEnteredMatricules = (): boolean => validateEnteredMatriculesImpl({ employees, getPostState, safeAlert, sectorBoutefeusByPost });
 
   // Save Workbook : contrôles, puis scellement
-  const saveWorkbook = () => saveWorkbookImpl({ chantiers, commitSealAndSave, getPostState, isMonthClosed, loadError, readOnlyRef, safeAlert, validateEnteredMatricules });
+  const saveWorkbook = () => saveWorkbookImpl({ chantiers, commitSealAndSave, getPostState, isMonthClosed, loadError, planOfDayExists, readOnlyRef, safeAlert, safeConfirm, validateEnteredMatricules });
 
   // Final Sealing and Database Commit
   const commitSealAndSave = () => commitSealAndSaveImpl({ EMPTY_ENCADREMENT_PLAN, activeSiteId, draftBaselineRef, formatFrenchDate, getEmployeeName, getPostState, planEncadrementByPost, profile, safeAlert, safeConfirm, sectorBoutefeusByPost, sectorOfRow, selectedDate, setDraftAvailable, setIsTemplateLoaded, setSaveStatus, setTemplateDateHint, user });
@@ -469,7 +490,7 @@ export const Production: React.FC = () => {
    */
   const plannedDeblayageVolume = (plan: any): number | null => plannedDeblayageVolumeImpl({ platformSettings }, plan);
 
-  const addDeblayageRowForSector = (postName: string, sector: string) => addDeblayageRowForSectorImpl({ getPostState }, postName, sector);
+  const addDeblayageRowForSector = (postName: string, sector: string) => { if (refuseManualLine()) return; addDeblayageRowForSectorImpl({ getPostState }, postName, sector); };
 
   const renderDeblayageSectorCards = (postName: string, sectorName: string, borderColorAccent: string, textColorAccent: string, stripBgAccent: string) => renderDeblayageSectorCardsImpl({ addDeblayageRowForSector, chantierRealMeterageMap, chantiers, deleteDeblayageRow, employees, getPostState, handleKeyDown, nameOfMatricule, plannedDeblayageVolume, platformSettings, sectorOfRow, structureEditMode, updateDeblayageCell }, postName, sectorName, borderColorAccent, textColorAccent, stripBgAccent);
 

@@ -1,11 +1,13 @@
 import { AlertTriangle, Plus, Trash2, Lock, Pencil } from 'lucide-react';
+import { notify } from '../../../components/ToastHost';
 import React from 'react';
 import { EmployeeCell } from '../components/EmployeeCell';
 import type { ExcelMinage } from '../types';
-import { parseBar, parseSection, chantierAdvanceTypes, allowedBars, ALL_BARS, type AdvanceType, type BarType } from '../../../lib/operationTypes';
+import { parseBar, parseSection, sectionChoices, NO_SECTION, sectionLabel, chantierAdvanceTypes, allowedBars, ALL_BARS, type AdvanceType, type BarType } from '../../../lib/operationTypes';
 import { classifyYieldOrNull, barLabelOf } from '../../../lib/yieldClassification';
 import { toFixedFr, fmtKg, fmtTovexKg } from '../../../lib/formatNumber';
 import { isCreusementDivers } from '../../../lib/meterageGate';
+import { plannedMetersOfRegisterRow, plannedRoundsOfRegisterRow } from '../../../lib/plannedReassignment';
 
 export interface RenderMinageUnifiedTableDeps {
   addMinageRowForSector: any;
@@ -257,7 +259,7 @@ export const renderMinageUnifiedTable = (deps: RenderMinageUnifiedTableDeps, pos
                                       ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-700 ring-2 ring-rose-300'
                                       : 'bg-white hover:bg-rose-50 text-rose-700 border-2 border-rose-300 hover:border-rose-500'
                                   }`}
-                                  title={isVoleeRatee ? "Volée ratée : cliquer pour annuler (les valeurs saisies reviennent)" : "Déclarer une volée ratée (métrage, volées, trous et explosifs à 0)"}
+                                  title={isVoleeRatee ? "Volée ratée : cliquer pour annuler (les valeurs saisies reviennent)" : "Déclarer une volée ratée (métrage, volées, trous chargés et explosifs à 0 ; les trous forés restent)"}
                                   aria-label="Volée Ratée"
                                 >
                                   V.R
@@ -266,9 +268,16 @@ export const renderMinageUnifiedTable = (deps: RenderMinageUnifiedTableDeps, pos
                               {structureEditMode && (
                                 <button
                                   type="button"
-                                  onClick={() => deleteMinageRow(postName, idx)}
+                                  onClick={() => {
+                                    deleteMinageRow(postName, idx);
+                                    // Règle n°17 (Yahya) : une ligne PRÉVUE n'est pas supprimée, elle est vidée (« Prévu non réalisé »)
+                                    if (String(plan.chantierId || '').trim()) notify({
+                                      type: 'info', title: 'Ligne prévue vidée',
+                                      message: 'Une ligne prévue ne se supprime pas : elle reste affichée comme « prévue, non réalisée ». Son prévu ne compte pas, et une explication « Prévu non réalisé » sera demandée après le scellement.',
+                                    });
+                                  }}
                                   className="p-1 text-slate-400 hover:text-red-600 transition-colors cursor-pointer select-none"
-                                  title="Supprimer ce chantier"
+                                  title={String(plan.chantierId || '').trim() ? 'Vider cette ligne prévue (elle restera « prévue, non réalisée »)' : 'Supprimer ce chantier'}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -349,7 +358,7 @@ export const renderMinageUnifiedTable = (deps: RenderMinageUnifiedTableDeps, pos
                           {/* Plan : type d'avancement, section, barre */}
                           <td className={`p-1 text-center border-r border-slate-200 font-mono text-slate-600 select-none ${dataFadeClass}`}>
                             <div className="text-[8.5px] font-sans font-black leading-tight">{plan.advanceType || '—'}</div>
-                            <div>{parseSection(plan.gallerySize) ? `${parseSection(plan.gallerySize)} m²` : '—'}</div>
+                            <div>{sectionLabel(parseSection(plan.gallerySize)) === 'NS (sans section)' ? 'NS' : sectionLabel(parseSection(plan.gallerySize))}</div>
                             <div className="text-[9px]">{parseBar(plan.barType) ? barLabelOf(parseBar(plan.barType)!) : '—'}</div>
                           </td>
 
@@ -370,12 +379,12 @@ export const renderMinageUnifiedTable = (deps: RenderMinageUnifiedTableDeps, pos
 
                           {/* Plan Volées */}
                           <td className={`p-1 text-center border-r border-slate-200 font-mono text-slate-600 select-none ${dataFadeClass}`}>
-                            {plan.plannedRounds || 1}
+                            {plannedRoundsOfRegisterRow(rowWrapper, Number(plan.plannedRounds) || 1)}
                           </td>
 
                           {/* Plan Métrage */}
                           <td className={`p-1 text-center border-r border-slate-200 font-mono text-slate-600 font-bold select-none text-[10px] ${dataFadeClass}`}>
-                            {isDF ? 'Au devis' : `${toFixedFr(plan.meterage, 1)} m`}
+                            {isDF ? 'Au devis' : `${toFixedFr(plannedMetersOfRegisterRow(rowWrapper), 1)} m`}
                           </td>
 
                           {/* Plan ANFO */}
@@ -459,9 +468,7 @@ export const renderMinageUnifiedTable = (deps: RenderMinageUnifiedTableDeps, pos
                                   className="mt-0.5 border border-slate-200 p-1 text-center font-bold font-mono bg-transparent rounded focus:ring-1 focus:ring-[#8B0000] focus:border-[#8B0000] text-[10px]"
                                 >
                                   <option value="">—</option>
-                                  <option value="4">4</option>
-                                  <option value="9">9</option>
-                                  <option value="12">12</option>
+                                  {sectionChoices(row.advanceType, sec).map(s => <option key={s} value={String(s)}>{s === NO_SECTION ? 'NS' : String(s).replace('.', ',')}</option>)}
                                 </select>
                                 {/* barre réellement utilisée (le planning peut dire 1,8 m et le poste forer en 2,4 m) */}
                                 <select disabled={isVoleeRatee}
@@ -478,9 +485,9 @@ export const renderMinageUnifiedTable = (deps: RenderMinageUnifiedTableDeps, pos
                             })()}
                           </td>
 
-                          {/* Real Trous input */}
-                          <td className={`p-1 border-r border-slate-200 text-center w-14 ${dataFadeClass}`}>
-                            <input disabled={isVoleeRatee}
+                          {/* Real Trous input — reste saisissable sur une volée ratée : trous forés avant le raté (décision de Yahya) */}
+                          <td className="p-1 border-r border-slate-200 text-center w-14" title={isVoleeRatee ? 'Volée ratée : nombre de trous forés avant le raté' : undefined}>
+                            <input
                               type="number"
                               min={0}
                               value={row.realHoles}
@@ -532,6 +539,8 @@ export const renderMinageUnifiedTable = (deps: RenderMinageUnifiedTableDeps, pos
                             <input disabled={isVoleeRatee}
                               type="number"
                               min={0}
+                              max={1}
+                              title="Une seule volée par galerie et par poste"
                               value={row.realRounds}
                               onChange={e => updateMinageCell(postName, idx, 'realRounds', Number(e.target.value))}
                               onKeyDown={handleKeyDown}

@@ -35,7 +35,7 @@ interface MonthFigures {
   yield18: number | null; rounds18: number;
   yield24: number | null; rounds24: number;
   /** kg d'ANFO par mètre foré (Tovex et amorces ne sont jamais additionnés) ; `null` = aucun mètre foré. */
-  explosives: number | null; explosivesKg: number;
+  explosives: number | null; explosivesKg: number; /** ANFO sans creusement divers (base du kg/m). */ explosivesRatioKg: number;
   /** Agents présents par jour de registre scellé (moyenne) ; `null` = aucun registre. Et agents distincts sur le mois. */
   presence: number | null; presenceDistinct: number;
 }
@@ -120,6 +120,8 @@ export const MonthlyCompare: React.FC<{
     const add = (f: (s: (typeof sums)[number]) => number) => sums.reduce((acc, s) => acc + f(s), 0);
     const met = add((s) => s.totalMeterageRealised);
     const kg = add((s) => s.totalAnfo);
+    // ANFO au mètre : ANFO des seules lignes comptées au mètre (porte du métrage : jamais un creusement divers)
+    const ratioKg = add((s) => s.ratioAnfo);
     const m18 = sectors.reduce((a, s) => a + s.m18, 0), r18 = sectors.reduce((a, s) => a + s.r18, 0);
     const m24 = sectors.reduce((a, s) => a + s.m24, 0), r24 = sectors.reduce((a, s) => a + s.r24, 0);
     const sealedDays = sums.filter((s) => s.sealed).length;
@@ -144,7 +146,7 @@ export const MonthlyCompare: React.FC<{
       wag: add((s) => s.totalWagonsRealised), wagPlan: add((s) => s.totalWagonsPlanned),
       yield18: r18 > 0 ? m18 / r18 : null, rounds18: r18,
       yield24: r24 > 0 ? m24 / r24 : null, rounds24: r24,
-      explosives: met > 0 ? kg / met : null, explosivesKg: kg,
+      explosives: met > 0 ? ratioKg / met : null, explosivesKg: kg, explosivesRatioKg: ratioKg,
       presence: sealedDays > 0 ? presenceSum / sealedDays : null, presenceDistinct: distinct.size,
     };
   }, [allProductionDocs, allPlanningSheets, chantiers, advances, closures, todayStr, wagonsTargetOf]);
@@ -329,7 +331,7 @@ export const MonthlyCompare: React.FC<{
                         {mt.id === 'rendement18' ? `${current.rounds18} volée${current.rounds18 > 1 ? 's' : ''} comptée${current.rounds18 > 1 ? 's' : ''}`
                           : mt.id === 'rendement24' ? `${current.rounds24} volée${current.rounds24 > 1 ? 's' : ''} comptée${current.rounds24 > 1 ? 's' : ''}`
                           : mt.id === 'presences' ? `${current.presenceDistinct} agent${current.presenceDistinct > 1 ? 's' : ''} distinct${current.presenceDistinct > 1 ? 's' : ''} sur le mois`
-                          : `${fmtNum(current.explosivesKg, 0)} kg d'ANFO pour ${toFixedFr(current.met, 1)} m`}
+                          : `${fmtNum(current.explosivesRatioKg, 0)} kg d'ANFO pour ${toFixedFr(current.met, 1)} m${current.explosivesKg > current.explosivesRatioKg + 0.5 ? ` (hors creusements divers)` : ''}`}
                       </span>
                       <span className="flex items-baseline justify-between mt-auto pt-2 border-t border-[#F3EDDB] text-[10px]">
                         <span className="font-bold uppercase tracking-wider text-slate-400">{previous ? previous.label : compareLabel}</span>

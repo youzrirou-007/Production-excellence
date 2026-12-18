@@ -160,7 +160,7 @@ export const ExplicationNonRealise: React.FC = () => {
   const { settings: platformRaw } = usePlatformSettings();
   const failureCauses = React.useMemo(() => failureCausesOf(platformRaw), [platformRaw]);
   const annexTypes = React.useMemo(() => annexTypesOf(platformRaw), [platformRaw]);
-  const causesOf = (kind: GapKind) => getCausesForKind(kind, failureCauses);
+  const causesOf = (kind: GapKind, annexType?: string | null) => getCausesForKind(kind, failureCauses, annexType);
   // Écarts restés à justifier dans les mois anciens (repris du fichier SMI ou laissés en retard) : settings/explanation_backlog
   const [backlog, setBacklog] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -264,8 +264,10 @@ export const ExplicationNonRealise: React.FC = () => {
         poste: filterPost,
         // Même rattachement que le reste de la plateforme : identifiant, puis nom (jamais le nom du secteur)
         chantierName: (chantierId, plan, reel) => {
-          const chantierObj = findChantierForRow(chantiers as any, chantierId, [plan.chantierName, reel.chantierName], date);
-          return chantierObj?.name || plan.chantierName || reel.chantierName || 'Chantier inconnu';
+          // Prévu A / réalisé B : le nom de repli vient du même côté que l'identifiant demandé
+          const side = chantierId && chantierId === plan.chantierId && chantierId !== reel.chantierId ? plan.chantierName : reel.chantierName;
+          const chantierObj = findChantierForRow(chantiers as any, chantierId, [side], date);
+          return chantierObj?.name || side || 'Chantier inconnu';
         },
       });
 
@@ -317,6 +319,7 @@ export const ExplicationNonRealise: React.FC = () => {
     let ratees = 0;
     let faibles = 0;
     let annexes = 0;
+    let galeries = 0; // changements de galerie et lignes prévues non réalisées (décision de Yahya)
 
     filteredGaps.forEach((g) => {
       if (g.status === 'explained') explained++;
@@ -324,10 +327,11 @@ export const ExplicationNonRealise: React.FC = () => {
       else pending++;
       if (g.kind === 'volee_ratee') ratees++;
       else if (g.kind === 'rendement_faible') faibles++;
+      else if (g.kind === 'changement_galerie' || g.kind === 'prevu_non_realise' || g.kind === 'annexe_videe') galeries++;
       else annexes++;
     });
 
-    return { pending, explained, unjustified, ratees, faibles, annexes };
+    return { pending, explained, unjustified, ratees, faibles, annexes, galeries };
   }, [filteredGaps]);
 
   // Un mois clôturé fige les explications DÉJÀ données ; un écart encore à justifier reste ouvert (sinon il ne
@@ -336,7 +340,7 @@ export const ExplicationNonRealise: React.FC = () => {
 
   // --- Brouillons -------------------------------------------------------------
   const baseDraft = (gap: ViewGap): Draft => ({
-    cause: causesOf(gap.kind).some(o => o.id === gap.cause) ? gap.cause : '',
+    cause: causesOf(gap.kind, (gap as any).annexType).some(o => o.id === gap.cause) ? gap.cause : '',
     remarks: gap.remarks || '',
   });
 
@@ -397,7 +401,7 @@ export const ExplicationNonRealise: React.FC = () => {
       }
     }
 
-    const matchedOption = causesOf(gap.kind).find(o => o.id === draft.cause);
+    const matchedOption = causesOf(gap.kind, (gap as any).annexType).find(o => o.id === draft.cause);
     const finalCause = forceStatus === 'unjustified' ? CAUSE_NON_JUSTIFIE : draft.cause;
     const causeLabel = forceStatus === 'unjustified'
       ? 'Pas de cause identifiée'
@@ -421,6 +425,9 @@ export const ExplicationNonRealise: React.FC = () => {
       poste: gap.poste,
       chantierId: gap.chantierId,
       chantierName: gap.chantierName,
+      // Changement de galerie : le chantier PRÉVU reste écrit dans l'explication (A → B)
+      plannedChantierId: gap.plannedChantierId ?? null,
+      plannedChantierName: gap.plannedChantierName ?? null,
       activity: gap.annexType ? ANNEX_ACTIVITY : MINAGE_ACTIVITY,
       activityLabel: gap.annexType ? ANNEX_ACTIVITY_LABEL : MINAGE_ACTIVITY_LABEL,
       gapType: gap.kind,
@@ -519,7 +526,7 @@ export const ExplicationNonRealise: React.FC = () => {
       if (next.has(g.id)) { next.delete(g.id); return next; }
       const first = pendingQueue.find(x => next.has(x.id));
       if (first && first.kind !== g.kind) {
-        showToast("Saisie groupée : choisissez des lignes du même type (volées ratées, rendements faibles ou travaux annexes).", "error");
+        showToast("Saisie groupée : choisissez des lignes du même type (volées ratées, rendements faibles, changements de galerie, prévus non réalisés ou travaux annexes).", "error");
         return prev;
       }
       next.add(g.id);
@@ -685,7 +692,7 @@ export const ExplicationNonRealise: React.FC = () => {
             </h1>
             <div className="subtle-glow-line w-full opacity-80 my-1.5 md:w-[230px] md:my-3" />
             <p className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
-              Volées ratées, volées à faible rendement, travaux annexes non faits et personnel planifié absent
+              Volées ratées, volées à faible rendement, changements de galerie, lignes prévues non réalisées, travaux annexes non faits et personnel planifié absent
             </p>
           </div>
 
@@ -744,6 +751,9 @@ export const ExplicationNonRealise: React.FC = () => {
         <KpiCard label="Volées ratées" tone="bad" value={stats.ratees} icon={<AlertTriangle className="w-5 h-5" />} />
         <KpiCard label="Rendement faible" tone="warn" value={stats.faibles} icon={<TrendingDown className="w-5 h-5" />} />
       </div>
+      {stats.galeries > 0 && (
+        <p className="text-[11px] font-bold text-sky-800 -mt-3">Dont {stats.galeries} changement{stats.galeries > 1 ? 's' : ''} de galerie ou ligne{stats.galeries > 1 ? 's' : ''} prévue{stats.galeries > 1 ? 's' : ''} non réalisée{stats.galeries > 1 ? 's' : ''}.</p>
+      )}
       {stats.annexes > 0 && (
         <p className="text-[11px] font-bold text-violet-800 -mt-3">Dont {stats.annexes} écart{stats.annexes > 1 ? 's' : ''} de travaux annexes (travail non fait ou sondage raté).</p>
       )}
@@ -769,6 +779,9 @@ export const ExplicationNonRealise: React.FC = () => {
           <span className="text-[#8C6A1F]">Une explication est demandée pour :</span>
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800">
             <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" /> Volée ratée (V.R dans Production)
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800">
+            Changement de galerie (prévu A, réalisé B) ou ligne prévue vidée
           </span>
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-800">
             Travail annexe non fait ou sondage raté
@@ -810,7 +823,7 @@ export const ExplicationNonRealise: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Type :</span>
               <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
-                {(['all', 'rendement_faible', 'volee_ratee', 'annexe_non_faite', 'sondage_rate'] as const).map((typeOpt) => (
+                {(['all', 'rendement_faible', 'volee_ratee', 'changement_galerie', 'prevu_non_realise', 'annexe_non_faite', 'sondage_rate'] as const).map((typeOpt) => (
                   <button
                     key={typeOpt}
                     onClick={() => {
@@ -948,8 +961,10 @@ export const ExplicationNonRealise: React.FC = () => {
                           ? <span className="px-2.5 py-1 bg-rose-50 text-rose-800 border border-rose-200 text-[10px] font-black uppercase rounded-lg">Volée ratée</span>
                           : g.kind === 'rendement_faible'
                             ? <span className="px-2.5 py-1 bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-black uppercase rounded-lg">Rendement faible</span>
-                            : <span className="px-2.5 py-1 bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-black uppercase rounded-lg">{GAP_KIND_LABELS[g.kind]}</span>}
-                        <span className="text-sm font-black text-[#1B2A44]">{g.chantierName}</span>
+                            : g.kind === 'changement_galerie' || g.kind === 'prevu_non_realise'
+                              ? <span className="px-2.5 py-1 bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-black uppercase rounded-lg">{GAP_KIND_LABELS[g.kind]}</span>
+                              : <span className="px-2.5 py-1 bg-violet-50 text-violet-800 border border-violet-200 text-[10px] font-black uppercase rounded-lg">{GAP_KIND_LABELS[g.kind]}</span>}
+                        <span className="text-sm font-black text-[#1B2A44]">{g.kind === 'changement_galerie' ? `Prévu ${g.plannedChantierName} → réalisé ${g.chantierName}` : g.chantierName}</span>
                         <span className="text-xs font-bold text-[#7C6A3E]">{frDate(g.date)} • {g.posteLabel} • {g.annexType ? g.annexType : `barre ${g.barType ? barLabelOf(g.barType) : 'non renseignée'}`}</span>
                         {g.kind === 'rendement_faible' && <span className="text-xs font-black text-rose-700">{fmtNum(g.yieldPerRound, 2)} m/volée (seuil ≤ {fmtNum(g.threshold, 2)} m)</span>}
                         <span className={`ml-auto text-[10px] font-black px-2 py-0.5 rounded-full border ${age >= 7 ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-slate-50 text-slate-500 border-slate-200'}`}>
@@ -1020,9 +1035,9 @@ export const ExplicationNonRealise: React.FC = () => {
                           <button type="button" onClick={() => setCurrentId(g.id)} className="flex-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-left cursor-pointer">
                             <span className="font-mono font-bold text-[#5B4A2A] w-20">{frDate(g.date)}</span>
                             <span className="font-bold text-slate-500 w-14">{g.posteLabel}</span>
-                            <span className="font-black text-[#1B2A44]">{g.chantierName}</span>
-                            <span className={g.kind === 'volee_ratee' ? 'text-rose-700 font-bold' : 'text-amber-800 font-bold'}>
-                              {g.kind === 'volee_ratee' ? 'Volée ratée' : `Rendement ${fmtNum(g.yieldPerRound, 2)} m`}
+                            <span className="font-black text-[#1B2A44]">{g.kind === 'changement_galerie' ? `${g.plannedChantierName} → ${g.chantierName}` : g.chantierName}</span>
+                            <span className={g.kind === 'volee_ratee' ? 'text-rose-700 font-bold' : g.kind === 'changement_galerie' || g.kind === 'prevu_non_realise' ? 'text-sky-800 font-bold' : 'text-amber-800 font-bold'}>
+                              {g.kind === 'volee_ratee' ? 'Volée ratée' : g.kind === 'rendement_faible' ? `Rendement ${fmtNum(g.yieldPerRound, 2)} m` : GAP_KIND_LABELS[g.kind]}
                             </span>
                           </button>
                           <span className={`text-[10px] font-black whitespace-nowrap ${age >= 7 ? 'text-rose-600' : 'text-slate-400'}`}>{age} j</span>
@@ -1091,7 +1106,7 @@ export const ExplicationNonRealise: React.FC = () => {
                   const isOpen = canWrite && !locked && (gap.status === 'pending' || !!editingIds[gap.id]);
                   const isEditingSaved = !!editingIds[gap.id];
                   const draft = getDraft(gap);
-                  const causeOptions = causesOf(gap.kind);
+                  const causeOptions = causesOf(gap.kind, (gap as any).annexType);
                   const needsRemark = draft.cause === CAUSE_AUTRE && !draft.remarks.trim();
                   const canSave = !!draft.cause && !needsRemark && savingId !== gap.id;
 
@@ -1120,7 +1135,7 @@ export const ExplicationNonRealise: React.FC = () => {
 
                       {/* Chantier */}
                       <td className="p-3 font-semibold text-slate-950 uppercase tracking-tight text-[11px]">
-                        {gap.chantierName}
+                        {gap.kind === 'changement_galerie' ? `${gap.plannedChantierName} → ${gap.chantierName}` : gap.chantierName}
                       </td>
 
                       {/* Type */}
@@ -1128,6 +1143,10 @@ export const ExplicationNonRealise: React.FC = () => {
                         {gap.kind === 'volee_ratee' ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-50 text-rose-800 border border-rose-200 text-[9px] font-black uppercase tracking-wider rounded-lg">
                             <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" /> Volée ratée
+                          </span>
+                        ) : gap.kind === 'changement_galerie' || gap.kind === 'prevu_non_realise' ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-50 text-sky-800 border border-sky-200 text-[9px] font-black uppercase tracking-wider rounded-lg">
+                            {GAP_KIND_LABELS[gap.kind]}
                           </span>
                         ) : gap.annexType ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-violet-50 text-violet-800 border border-violet-200 text-[9px] font-black uppercase tracking-wider rounded-lg">
@@ -1147,7 +1166,7 @@ export const ExplicationNonRealise: React.FC = () => {
 
                       {/* Rendement */}
                       <td className="p-3 text-center font-mono">
-                        {gap.annexType ? (
+                        {gap.annexType || gap.kind === 'changement_galerie' || gap.kind === 'prevu_non_realise' ? (
                           <span className="text-slate-400">—</span>
                         ) : gap.kind === 'volee_ratee' ? (
                           <span className="text-rose-600 font-black">0 m</span>

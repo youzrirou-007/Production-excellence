@@ -1,3 +1,5 @@
+import { sectionLabel, parseSection } from '../../../lib/operationTypes';
+import { readWagonsTarget } from '../../../lib/wagonsTarget';
 import { isFilledBoulonnage } from './rows';
 
 export interface GetPlanningDifferencesDeps {
@@ -42,7 +44,11 @@ export const getPlanningDifferences = (deps: GetPlanningDifferencesDeps): { type
     /** Champs supplémentaires comparés sur une ligne appariée (section, barre, explosifs, heures, grillage…). */
     const diffFields = (type: string, post: string, who: string, o: any, n: any, fields: Array<[string, string, string?]>) => {
       fields.forEach(([f, label, unit]) => {
-        if (norm(o?.[f]) !== norm(n?.[f])) diffs.push({ type, post, desc: `${who} : ${label} | ${o?.[f] ?? '—'}${unit || ''} ➔ ${n?.[f] ?? '—'}${unit || ''}` });
+        if (norm(o?.[f]) !== norm(n?.[f])) {
+          // Section : « NS (sans section) » ou « — », jamais « 0 m² » ni « — m² » (Gemini)
+          const show = (v: any) => (f === 'gallerySize' ? sectionLabel(parseSection(v)) : `${v ?? '—'}${v === undefined || v === null || v === '' ? '' : unit || ''}`);
+          diffs.push({ type, post, desc: `${who} : ${label} | ${show(o?.[f])} ➔ ${show(n?.[f])}` });
+        }
       });
     };
     posts.forEach(p => {
@@ -205,7 +211,8 @@ export const getPlanningDifferences = (deps: GetPlanningDifferencesDeps): { type
           desc: `Treuilliste : ${getEmployeeName(fOldExt.treuilliste) || 'Aucun'} ➔ ${getEmployeeName(fCurExt.treuilliste) || 'Aucun'}`
         });
       }
-      if (oldHadExt && norm(fOldExt.wagonsTarget) !== norm(fCurExt.wagonsTarget)) {
+      // Une cible vide = la cible du jour : pas un faux écart « — ➔ 45 » (Gemini)
+      if (oldHadExt && readWagonsTarget(fOldExt.wagonsTarget) !== undefined && norm(fOldExt.wagonsTarget) !== norm(fCurExt.wagonsTarget)) {
         diffs.push({
           type: 'Extraction',
           post: p,

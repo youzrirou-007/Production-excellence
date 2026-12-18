@@ -44,10 +44,12 @@ import { buildDaySummaries, summarizeDay } from '../lib/daySummaries';
 import { computeSectorAggregates, recordSectorOf, normalizeSectorName, rateOf, rateTone } from '../lib/sectorAggregates';
 import { annexTotals, sondageMonthTable } from '../lib/annexReport';
 import { typeBreakdown, typeBreakdownHtml } from '../lib/typeBreakdown';
-import { annexTypesOf, chantierSection, parseSection, type SectionM2 } from '../lib/operationTypes';
+import { annexTypesOf, chantierSection, chantierDoesMetrage, parseSection, type SectionM2 } from '../lib/operationTypes';
 
 /** Section enregistrée dans l'attachement : '4', '9', '12' ou '' (sans section, jamais forcée). */
-const sectionKeyOf = (sec: SectionM2 | null): '4' | '9' | '12' | '' => (sec ? (String(sec) as '4' | '9' | '12') : '');
+// Section d'un chantier d'attachement : toute section réelle (4, 9, 12 ou ajoutée dans l'Administration) ; jamais NS
+// (le métrage des attachements est celui des avancements, cheminées et T28 — décision de Yahya).
+const sectionKeyOf = (sec: SectionM2 | null): string => (sec !== null && sec > 0 ? String(sec) : '');
 import { planningIdForProductionDate } from '../lib/plannedMeterage';
 import { isSealedRegister } from '../lib/registerStatus';
 import { collectBlastRows, totalsOf as blastTotalsOf, BLAST_SECTORS } from '../lib/blastReview';
@@ -83,8 +85,8 @@ interface AttachementChantier {
   chantierId: string;
   chantierName: string;
   secteur: string;
-  /** Section du chantier : '4', '9', '12' ou '' (sans section). Jamais forcée à 9 ou 12. */
-  galleryType: '4' | '9' | '12' | '';
+  /** Section du chantier : '4', '9', '12', une section ajoutée (ex. '6') ou '' (sans section). Jamais forcée à 9 ou 12. */
+  galleryType: string;
   /** `null` = pas encore mesuré par le géomètre ; `0` (nouveaux enregistrements) = mesuré à 0 m. */
   metrageGeometre: number | null;
   /** Calculé au chargement : le géomètre a-t-il réellement mesuré ce chantier ? */
@@ -760,6 +762,7 @@ export const EspaceDT: React.FC = () => {
       totalWagonsPlan: s.totalWagonsPlanned,
       totalWagonsReel: s.totalWagonsRealised,
       totalAnfo: s.totalAnfo,
+      ratioAnfo: s.ratioAnfo,
       ecartsTotal: gaps.length,
       ecartsExpliques,
       ecartsAExpliquer: gaps.length - ecartsExpliques,
@@ -1040,8 +1043,9 @@ export const EspaceDT: React.FC = () => {
       month: string;
       totalReel: number;
       totalAnfo: number;
-      /** ANFO des seules lignes comptées au mètre (jamais un creusement divers) : pour l'ANFO au mètre. */
+      /** ANFO et volées des seules lignes comptées au mètre (jamais un creusement divers) : pour kg/m et m/volée. */
       ratioAnfo: number;
+      ratioRounds: number;
       totalWagonsReel: number;
       daysCount: number;
       knownAnfo: number;
@@ -1056,7 +1060,7 @@ export const EspaceDT: React.FC = () => {
       const month = resolveClosureMonth(dateStr); // mois de clôture (Règle B), pas mois calendaire
 
       if (!statsMap[month]) {
-        statsMap[month] = { month, totalReel: 0, totalAnfo: 0, ratioAnfo: 0, totalWagonsReel: 0, daysCount: 0, knownAnfo: 0, theorAnfo: 0, unknownRounds: 0, totalRounds: 0 };
+        statsMap[month] = { month, totalReel: 0, totalAnfo: 0, ratioAnfo: 0, ratioRounds: 0, totalWagonsReel: 0, daysCount: 0, knownAnfo: 0, theorAnfo: 0, unknownRounds: 0, totalRounds: 0 };
       }
 
       const current = statsMap[month];
@@ -1072,8 +1076,8 @@ export const EspaceDT: React.FC = () => {
           // Porte du métrage : un creusement divers vaut 0 m et son ANFO reste hors de l'ANFO au mètre
           current.totalReel += countedRealMeters(r);
           current.totalAnfo += anfo;
-          if (countsInMeterRatios(r)) current.ratioAnfo += anfo;
           current.totalRounds += Number(row.realRounds || row.rounds || 0);
+          if (countsInMeterRatios(r)) { current.ratioAnfo += anfo; current.ratioRounds += Number(row.realRounds || row.rounds || 0); }
           const theo = theoreticalAnfoOfRow(r);
           if (theo === null) current.unknownRounds += Number(row.realRounds || row.rounds || 0) || (row.volee_ratee === true ? 1 : 0);
           else { current.theorAnfo += theo; current.knownAnfo += anfo; }
@@ -1126,6 +1130,9 @@ export const EspaceDT: React.FC = () => {
         wagons: stats ? stats.totalWagonsReel : 0,
         specificCharge: declaredMeters > 0 ? ratioAnfo / declaredMeters : null,
         rounds: stats ? stats.totalRounds : 0,
+        // Base du simulateur : volées et ANFO des seules lignes comptées au mètre (jamais un creusement divers)
+        ratioRounds: stats ? stats.ratioRounds : 0,
+        ratioAnfo,
         daysCount: stats ? stats.daysCount : 0,
         isCurrent: month === currentClosureMonth,
       };
@@ -1248,9 +1255,11 @@ export const EspaceDT: React.FC = () => {
     const cr = currentAttachement?.consoReelle;
     setSaisieConso({ anfoKg: cr?.anfoKg ?? null, tovexKg: cr?.tovexKg ?? null, amorces: cr?.amorces ?? null });
     setSaisieMode(true);
-    const liveIds = new Set(allChantiers.map(c => c.id));
+    // Attachements : seulement les chantiers mesurés (avancement, cheminée). Jamais les creusements divers ni les annexes (décision de Yahya).
+    const attChantiers = allChantiers.filter(c => chantierDoesMetrage(c));
+    const liveIds = new Set(attChantiers.map(c => c.id));
     setSaisieData([
-      ...allChantiers.map(c => ({
+      ...attChantiers.map(c => ({
         chantierId: c.id,
         chantierName: c.name,
         secteur: c.sector || c.secteur || '',
@@ -1265,7 +1274,7 @@ export const EspaceDT: React.FC = () => {
           chantierId: c.chantierId,
           chantierName: c.chantierName,
           secteur: c.secteur || '',
-          galleryType: (['4', '9', '12', ''] as const).includes(c.galleryType) ? c.galleryType : sectionKeyOf(parseSection(c.galleryType)),
+          galleryType: c.galleryType === '' ? '' : sectionKeyOf(parseSection(c.galleryType)),
           metrageGeometre: saved.get(c.chantierId) ?? null,
           ...flagsOf(c.chantierId),
         })),
@@ -1293,6 +1302,9 @@ export const EspaceDT: React.FC = () => {
       const totalSansSection = saisieData
         .filter(c => !c.galleryType)
         .reduce((s, c) => s + (Number(c.metrageGeometre) || 0), 0);
+      // Une section ajoutée dans l'Administration (ex. 6 m²) a son propre total, jamais rangée dans « Sans section »
+      const totalParSection: Record<string, number> = {};
+      saisieData.forEach(c => { if (c.galleryType) totalParSection[c.galleryType] = (totalParSection[c.galleryType] || 0) + (Number(c.metrageGeometre) || 0); });
 
       const secteurs: Record<string, any> = {};
       saisieData.forEach(c => {
@@ -1328,6 +1340,7 @@ export const EspaceDT: React.FC = () => {
         totalMetrage12m2: total12m2,
         totalMetrage4m2: total4m2,
         totalMetrageSansSection: totalSansSection,
+        totalMetrageParSection: totalParSection,
         zeroMeasured: true,
         // Saisie « certification » : ses cases vides sont des chantiers provisoires (repris en mesure cumulée le mois suivant).
         certVersion: CERT_VERSION,
@@ -1530,6 +1543,7 @@ export const EspaceDT: React.FC = () => {
       meters: days.reduce((t, x) => t + x.totalMeterageRealised, 0),
       wagons: days.reduce((t, x) => t + x.totalWagonsRealised, 0),
       anfo: days.reduce((t, x) => t + x.totalAnfo, 0),
+      ratioAnfo: days.reduce((t, x) => t + x.ratioAnfo, 0),
       days: days.length,
     };
   }, [journalMonthKey, journalDate, closures, allProductionDocs, allPlanningSheets, todayStr, advances, wagonsTargetOf]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1677,7 +1691,8 @@ export const EspaceDT: React.FC = () => {
     const geoSumPdf = geoMeasuredRows.reduce((t: number, a: any) => t + (a.geo as number), 0);
     const pendingAttM = attRowsPdf.filter((a: any) => a.geo === null).reduce((t: number, a: any) => t + a.declare, 0);
     const pctTxt = (v: number | null) => v === null ? '—' : `${v > 0 ? '+' : ''}${toFixedFr(v, 1)} %`;
-    const perM = (v: number, m: number, d: number) => m > 0 ? toFixedFr(v / m, d) : '—';
+    // Ratios « par mètre » déjà calculés par la revue des tirs, sans les explosifs des creusements divers (porte du métrage)
+    const perMeter = (v: number | null, d: number) => v === null ? '—' : toFixedFr(v, d);
 
     const [year, month] = rapportMonth.split('-');
     const monthNames = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
@@ -1850,7 +1865,7 @@ export const EspaceDT: React.FC = () => {
         Attachements géomètres disponibles — Métrage officiel :
         <strong>${toFixedFr(Number(rapportAttachement.totalMetrageGeometre) || 0, 1)} m</strong>
         (dont 9 m² : ${toFixedFr(Number(rapportAttachement.totalMetrage9m2) || 0, 1)} m |
-        12 m² : ${toFixedFr(Number(rapportAttachement.totalMetrage12m2) || 0, 1)} m${Number(rapportAttachement.totalMetrage4m2) > 0 ? ` | 4 m² : ${toFixedFr(Number(rapportAttachement.totalMetrage4m2), 1)} m` : ''}${Number(rapportAttachement.totalMetrageSansSection) > 0 ? ` | sans section : ${toFixedFr(Number(rapportAttachement.totalMetrageSansSection), 1)} m` : ''})
+        12 m² : ${toFixedFr(Number(rapportAttachement.totalMetrage12m2) || 0, 1)} m${Number(rapportAttachement.totalMetrage4m2) > 0 ? ` | 4 m² : ${toFixedFr(Number(rapportAttachement.totalMetrage4m2), 1)} m` : ''}${Object.entries((rapportAttachement.totalMetrageParSection || {}) as Record<string, number>).filter(([k, v]) => !['9', '12', '4'].includes(k) && Number(v) > 0).map(([k, v]) => ` | ${k} m² : ${toFixedFr(Number(v), 1)} m`).join('')})
       </div>` : `
       <div class="no-attachement">
         Attachements géomètres non encore saisis pour ${monthLabel}.
@@ -1915,7 +1930,7 @@ export const EspaceDT: React.FC = () => {
       </p>
 
       <div class="section-title">Minage par type d'avancement et sondages T28</div>
-      ${typeBreakdownHtml(typeBreakdown(rapportRegs))}
+      ${typeBreakdownHtml(typeBreakdown(rapportRegs, rapportDays.filter(d => !d.prodDoc && d.planDoc).map(d => d.planDoc)))}
 
       <div class="section-title">Réalisation par secteur</div>
       <table>
@@ -1961,27 +1976,27 @@ export const EspaceDT: React.FC = () => {
             <td>${t.tirs}</td>
             <td>${toFixedFr(t.meters, 1)}</td>
             <td>${toFixedFr(t.anfo, 0)}</td>
-            <td>${perM(t.anfo, t.meters, 1)}</td>
+            <td>${perMeter(t.anfoPerMeter, 1)}</td>
             <td>${toFixedFr(t.tovex, 1)}</td>
-            <td>${perM(t.tovex, t.meters, 2)}</td>
+            <td>${perMeter(t.tovexPerMeter, 2)}</td>
             <td>${toFixedFr(t.amorces, 0)}</td>
-            <td>${perM(t.amorces, t.meters, 2)}</td>
+            <td>${perMeter(t.amorcesPerMeter, 2)}</td>
           </tr>`; }).join('')}
           ${otherBlast.tirs > 0 ? `
           <tr>
             <td><strong>Secteur non renseigné</strong></td>
             <td>${otherBlast.tirs}</td><td>${toFixedFr(otherBlast.meters, 1)}</td>
-            <td>${toFixedFr(otherBlast.anfo, 0)}</td><td>${perM(otherBlast.anfo, otherBlast.meters, 1)}</td>
-            <td>${toFixedFr(otherBlast.tovex, 1)}</td><td>${perM(otherBlast.tovex, otherBlast.meters, 2)}</td>
-            <td>${toFixedFr(otherBlast.amorces, 0)}</td><td>${perM(otherBlast.amorces, otherBlast.meters, 2)}</td>
+            <td>${toFixedFr(otherBlast.anfo, 0)}</td><td>${perMeter(otherBlast.anfoPerMeter, 1)}</td>
+            <td>${toFixedFr(otherBlast.tovex, 1)}</td><td>${perMeter(otherBlast.tovexPerMeter, 2)}</td>
+            <td>${toFixedFr(otherBlast.amorces, 0)}</td><td>${perMeter(otherBlast.amorcesPerMeter, 2)}</td>
           </tr>` : ''}
         </tbody>
         <tfoot>
           <tr style="background:#f1f5f9; font-weight:900;">
             <td>TOTAL MOIS</td><td>${bt.tirs}</td><td>${toFixedFr(bt.meters, 1)}</td>
-            <td>${toFixedFr(bt.anfo, 0)}</td><td>${perM(bt.anfo, bt.meters, 1)}</td>
-            <td>${toFixedFr(bt.tovex, 1)}</td><td>${perM(bt.tovex, bt.meters, 2)}</td>
-            <td>${toFixedFr(bt.amorces, 0)}</td><td>${perM(bt.amorces, bt.meters, 2)}</td>
+            <td>${toFixedFr(bt.anfo, 0)}</td><td>${perMeter(bt.anfoPerMeter, 1)}</td>
+            <td>${toFixedFr(bt.tovex, 1)}</td><td>${perMeter(bt.tovexPerMeter, 2)}</td>
+            <td>${toFixedFr(bt.amorces, 0)}</td><td>${perMeter(bt.amorcesPerMeter, 2)}</td>
           </tr>
         </tfoot>
       </table>
@@ -2148,18 +2163,19 @@ export const EspaceDT: React.FC = () => {
   const comparisonData = useMemo(() => getComparisonData(), [allProductionDocs, closures, historiqueAttachements, todayStr, allChantiers]); // eslint-disable-line react-hooks/exhaustive-deps
   // Référence réelle du simulateur : dernier mois de clôture COMPLET ayant des volées (à défaut, le mois en cours).
   const simRef = (() => {
-    const withData = comparisonData.filter(d => d.rounds > 0 && d.declaredMeters > 0);
+    const withData = comparisonData.filter(d => d.ratioRounds > 0 && d.declaredMeters > 0);
     const complete = withData.filter(d => !d.isCurrent);
     const ref = complete.length > 0 ? complete[complete.length - 1] : withData[withData.length - 1];
     if (!ref) return null;
     return {
       month: ref.month,
       partial: ref.isCurrent,
-      rounds: ref.rounds,
+      // Porte du métrage : volées, ANFO et mètres des seules lignes comptées au mètre (jamais un creusement divers)
+      rounds: ref.ratioRounds,
       meters: ref.declaredMeters,
-      anfo: ref.anfo,
-      advancePerRound: ref.declaredMeters / ref.rounds,
-      kgPerMeter: ref.anfo / ref.declaredMeters,
+      anfo: ref.ratioAnfo,
+      advancePerRound: ref.declaredMeters / ref.ratioRounds,
+      kgPerMeter: ref.ratioAnfo / ref.declaredMeters,
     };
   })();
   const simVolees = simVoleesIn ?? (simRef ? simRef.rounds : 100);
@@ -2400,6 +2416,7 @@ export const EspaceDT: React.FC = () => {
     wagonsPlan: bilan.totalWagonsPlan,
     wagRate: journalWagRate,
     anfo: bilan.totalAnfo,
+    ratioAnfo: bilan.ratioAnfo,
     tovex: journalPostes.reduce((t, p) => t + p.tovex, 0),
     amorces: journalPostes.reduce((t, p) => t + p.amorces, 0),
     ecartsTotal: bilan.ecartsTotal,

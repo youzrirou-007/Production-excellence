@@ -1,7 +1,8 @@
 import { getBucketCapacity } from '../../shared/workbook/buckets';
 import { Plus, Package, AlertTriangle, Trash2, Lock, Pencil, TrendingUp } from 'lucide-react';
 import type { ExcelDeblayage } from '../types';
-import { chantierSection } from '../../../lib/operationTypes';
+import { chantierSection, NO_SECTION } from '../../../lib/operationTypes';
+import { notify } from '../../../components/ToastHost';
 import { toFixedFr } from '../../../lib/formatNumber';
 import { EmployeeCell } from '../components/EmployeeCell';
 import { renderTimeSelect } from '../components/TimeSelect';
@@ -199,7 +200,7 @@ export const renderDeblayageSectorCards = (deps: RenderDeblayageSectorCardsDeps,
                           <span className="inline-block text-[8px] font-black uppercase tracking-wider text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
                             {sectorName}
                           </span>
-                          {chantierSection(chantierObj) && (
+                          {chantierSection(chantierObj) !== null && chantierSection(chantierObj) !== NO_SECTION && (
                             <span className="inline-block text-[8px] font-black uppercase tracking-wider text-teal-800 bg-teal-50 border border-teal-200/50 px-1.5 py-0.5 rounded">
                               Section : {chantierSection(chantierObj)} m²
                             </span>
@@ -217,9 +218,9 @@ export const renderDeblayageSectorCards = (deps: RenderDeblayageSectorCardsDeps,
                         {structureEditMode && (
                           <button
                             type="button"
-                            onClick={() => deleteDeblayageRow(postName, idx)}
+                            onClick={() => { const vide = !!rowWrapper?.plan?.chantierId; deleteDeblayageRow(postName, idx); if (vide) notify({ type: 'info', title: 'Ligne prévue vidée', message: 'Cette ligne vient du planning : elle reste « prévue, non réalisée » et une explication sera demandée.' }); }}
                             className="p-1 text-slate-400 hover:text-red-600 transition-colors cursor-pointer select-none"
-                            title="Supprimer ce chantier"
+                            title="Vider / supprimer la ligne"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

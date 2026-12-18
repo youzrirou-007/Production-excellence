@@ -9,7 +9,8 @@ import {
   retargetWagonsOnCopy as retargetOnCopy,
 } from '../lib/wagonsTarget';
 import { setYieldThresholds, setYieldThresholdsByBar } from '../lib/yieldClassification';
-import { setAdvances, setBarsByType, setTheoreticalExplosives, toAdvanceSettingsMap } from '../lib/operationTypes';
+import { setAdvances, setBarsByType, setSectionsByType, setTheoreticalExplosives, toAdvanceSettingsMap } from '../lib/operationTypes';
+import { setPlannedBoltsDefault } from '../lib/annexPlanRow';
 import { setExplosifsTolerancePct } from '../lib/explosifsDeviation';
 import { setFreeWindowHours } from '../lib/operationalDelays';
 import { setReportSiteName } from '../lib/reportBranding';
@@ -68,8 +69,10 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
         setReportSiteName((data as any)?.reportSiteName);
         // Types d'avancement, barres, seuils des barres de cheminée et explosifs théoriques (Administration)
         setBarsByType((data as any)?.barsByType || null);
+        setSectionsByType((data as any)?.sectionsByType || null); // sections par type (Administration)
         setYieldThresholdsByBar((data as any)?.yieldThresholdsByBar || null);
         setTheoreticalExplosives((data as any)?.theoreticalExplosives || null);
+        setPlannedBoltsDefault((data as any)?.plannedBoltsPerPost); // norme de boulons par poste (Administration)
         setLoaded(true);
       },
       (err) => {

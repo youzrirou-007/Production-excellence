@@ -1,5 +1,5 @@
 import React from 'react';
-import { ANNEX_TYPES, readAnnexType } from '../lib/operationTypes';
+import { ANNEX_TYPES, readAnnexType, sectionLabel, parseSection } from '../lib/operationTypes';
 import { countedStoredMeterage, isCreusementDivers } from '../lib/meterageGate';
 import { annexDetailText } from '../lib/annexPlanRow';
 import { FileSpreadsheet } from 'lucide-react';
@@ -482,7 +482,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
                 r.advanceType || '—',
                 getEmployeeName(r.minerMatricule, r.minerName),
                 getEmployeeName(r.assistantMatricule, r.assistantName),
-                r.gallerySize ? `${r.gallerySize} m²` : '—',
+                sectionLabel(parseSection(r.gallerySize)),
                 r.barType ? `${String(r.barType).replace('m', '').replace('.', ',')} m` : '—',
                 rounds,
                 isCreusementDivers(r) ? 'Au devis' : Number(countedStoredMeterage(r).toFixed(1)),
@@ -566,7 +566,8 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
               // Boulons et grillage : seulement Boulonnage et Soutènement (les autres types n'en ont pas)
               const type = readAnnexType(r, [...ANNEX_TYPES, String(r.type || '')]);
               const withBolts = type === 'Boulonnage' || type === 'Soutènement';
-              const grill = type === 'Soutènement' ? num(r.grillageQuantity) : 0;
+              // Soutènement ; une ancienne ligne de boulonnage du fichier SMI garde son grillage (données sources inchangées)
+              const grill = type === 'Soutènement' || (type === 'Boulonnage' && num(r.grillageQuantity) > 0) ? num(r.grillageQuantity) : 0;
               if (withBolts) tB += num(r.plannedBolts);
               tG += grill;
               dataRow(ws, [
@@ -575,7 +576,7 @@ export const ExcelExportButton: React.FC<ExcelExportButtonProps> = ({
                 getEmployeeName(r.assistantMatricule, r.assistantName),
                 type,
                 withBolts ? num(r.plannedBolts) : '—',
-                type === 'Soutènement' ? Math.round(grill * 10) / 10 : '—',
+                type === 'Soutènement' || grill > 0 ? Math.round(grill * 10) / 10 : '—',
                 withBolts ? '' : annexDetailText(r),
               ], cols);
             });

@@ -127,7 +127,7 @@ export const generateFromPlan = <T,>(deps: GenerateFromPlanDeps, plannedList: T[
         // Pré-remplissage automatique du réel avec les valeurs planifiées (trous + explosifs) —
         // le secrétaire ajuste ensuite ce qui diffère vraiment du terrain. Théorique : réglage de
         // l'Administration (type × section × barre), le même que la Planification.
-        const tPrefill = planType && gSize ? theoreticalExplosives(planType, gSize, reelValue.barType) : null;
+        const tPrefill = planType && gSize !== null ? theoreticalExplosives(planType, gSize, reelValue.barType) : null;
         reelValue.realHoles = plannedItem?.plannedHoles || tPrefill?.trous || 0;
         reelValue.chargedHoles = tPrefill ? tPrefill.amorces : 0; // un trou chargé = une amorce
         reelValue.anfo = planValue.anfo ?? 0;
@@ -156,6 +156,9 @@ export const generateFromPlan = <T,>(deps: GenerateFromPlanDeps, plannedList: T[
         reelValue.wagonsActual = plannedItem?.wagonsActual !== undefined && plannedItem?.wagonsActual !== null ? Number(plannedItem.wagonsActual) : 0;
         reelValue.sterileBureImiterEst = 0; // plus de saisie « stérile » séparée : une seule valeur, « Wagons Réels »
         reelValue.installationName = plannedItem?.installationName || plannedItem?.chantierName || 'Bure';
+        // Inter-poste prévu dans la planification → repris dans le réalisé (décision de Yahya)
+        reelValue.interposte = plannedItem?.interposte === true;
+        reelValue.interposteChef = plannedItem?.interposteChef || '';
       } else if (typeName === 'boulonnage') {
         reelValue.minerMatricule = plannedItem?.minerMatricule || '';
         reelValue.minerName = plannedItem?.minerName || '';

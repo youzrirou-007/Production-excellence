@@ -1,8 +1,10 @@
 import type { ExcelMinage, ExcelDeblayage, ExcelExtraction, ExcelMaintenance, ExcelBoulonnage } from '../types';
 import { whole, tenth, annexFieldsReset } from '../../../lib/annexPlanRow';
-import { allowedBars, defaultBar, parseSection, parseBar, advanceOf, chantierAdvanceTypes, chantierSection, type AdvanceType, type BarType, type ChantierSondage } from '../../../lib/operationTypes';
+import { allowedBars, defaultBar, parseSection, sectionForType, parseBar, advanceOf, chantierAdvanceTypes, chantierSection, type AdvanceType, type BarType, type ChantierSondage } from '../../../lib/operationTypes';
 import { getBucketCapacity } from '../../shared/workbook/buckets';
 import { isCreusementDivers } from '../../../lib/meterageGate';
+import { notify } from '../../../components/ToastHost';
+import { isChantierTakenInPoste } from '../../../lib/minageDuplicates';
 
 
 export interface UpdateSectorChiefDeps {
@@ -88,15 +90,31 @@ export const updateMinageCell = (deps: UpdateMinageCellDeps, postName: string, i
   
     value = noNegative(value);
     const { setMinageRows, minageRows } = getPostState(postName);
+    // Décision de Yahya : un chantier = une seule ligne de minage par poste (deux lignes de minage sur une même galerie
+    // dans un poste, c'est impossible). Le choix est refusé, la ligne garde son chantier.
+    if (field === 'chantierId' && value && isChantierTakenInPoste(minageRows, String(value), index)) {
+      const name = chantiers.find((c: any) => c.id === value)?.name || 'ce chantier';
+      notify({ type: 'error', title: 'Chantier en double', message: `Impossible : ${name} a déjà une ligne de minage dans ce poste. Une galerie n'a qu'une seule ligne de minage par poste.` });
+      return;
+    }
     const clone = [...minageRows];
     const rowWrapper = clone[index];
     // Entiers ≥ 0 : un demi-trou, un demi-trou chargé ou une demi-amorce n'existent pas sur le terrain.
     // Même garde-fou que le tableau des travaux annexes (updateBoulonnageCell).
     if (['realHoles', 'chargedHoles', 'amorces'].includes(field as string)) value = whole(value) ?? 0;
+    // Décision de Yahya : une galerie = UNE seule volée par poste. Plus d'une volée est impossible : refusé, remis à 1.
+    if (field === 'realRounds') {
+      value = whole(value) ?? 0;
+      if (value > 1) {
+        notify({ type: 'error', title: 'Volées', message: 'Impossible : une galerie ne peut avoir qu\'une seule volée par poste. Le nombre est remis à 1.' });
+        value = 1;
+      }
+    }
     const updatedReel = { ...rowWrapper.reel, [field]: value };
     
     // If volée is marked as failed/ratée, force quantities to zero for production metrics
-    const VR_ZERO = ['anfo', 'tovex', 'amorces', 'realHoles', 'chargedHoles', 'realRounds', 'realMeterage', 'meterage'];
+    // Décision de Yahya (18/12) : une V.R GARDE ses trous forés (forage non fini, etc.) ; le reste est à 0
+    const VR_ZERO = ['anfo', 'tovex', 'amorces', 'chargedHoles', 'realRounds', 'realMeterage', 'meterage'];
     if (updatedReel.volee_ratee && VR_ZERO.includes(field as string)) {
       (updatedReel as any)[field] = 0;
     }
@@ -113,6 +131,7 @@ export const updateMinageCell = (deps: UpdateMinageCellDeps, postName: string, i
       // La barre par défaut du type (cheminée : 1,2 m) remplace une barre que ce type ne propose pas.
       const t = value as AdvanceType | '';
       if (t && !allowedBars(t).includes(updatedReel.barType as BarType)) updatedReel.barType = defaultBar(t);
+      updatedReel.gallerySize = sectionForType(t, parseSection(updatedReel.gallerySize)); // NS = niches seulement
       field = 'barType';
     }
     if (field === 'gallerySize') {
@@ -194,7 +213,7 @@ export const handleToggleVoleeRatee = (deps: HandleToggleVoleeRateeDeps, postNam
       updatedReel.meterage = 0;
       updatedReel.realMeterage = 0;
       updatedReel.realRounds = 0;
-      updatedReel.realHoles = 0;
+      // trous forés gardés (décision de Yahya, 18/12) : on veut savoir combien de trous ont été forés avant le raté
       updatedReel.chargedHoles = 0;
       updatedReel.emptyHoles = 0;
       updatedReel.anfo = 0;
@@ -269,7 +288,9 @@ export const updateExtractionCell = (deps: UpdateExtractionCellDeps, postName: s
     const { setExtractionRows, extractionRows } = getPostState(postName);
     const clone = [...extractionRows];
     const rowWrapper = clone[index];
-    const updatedReel = { ...rowWrapper.reel, [field]: value };
+    const updatedReel: any = { ...rowWrapper.reel, [field]: value };
+    // Décocher l'inter-poste efface le chef resté (décision de Yahya : pas de matricule fantôme)
+    if (field === 'interposte' && value !== true) updatedReel.interposteChef = '';
     clone[index] = { ...rowWrapper, reel: updatedReel };
     setExtractionRows(clone);
   };
@@ -316,7 +337,8 @@ export const updateBoulonnageCell = (deps: UpdateBoulonnageCellDeps, postName: s
     // Entiers ≥ 0 : boulons, trous, pétards, amorces. Au dixième ≥ 0 : grillage (m²), mètres, longueur, heures, explosifs.
     let safeValue = value;
     if (['realBolts', 'realHoles', 'anchorHoles', 'petards', 'amorces'].includes(field as string)) safeValue = whole(value) ?? 0;
-    else if (['grillageQuantity', 'realMeters', 'anchorLengthM', 'hours', 'tovex', 'anfo'].includes(field as string)) safeValue = tenth(value) ?? 0;
+    else if (field === 'grillageQuantity') safeValue = whole(value) ?? 0; // m², nombre entier (décision de Yahya)
+    else if (['realMeters', 'anchorLengthM', 'hours', 'tovex', 'anfo'].includes(field as string)) safeValue = tenth(value) ?? 0;
     else if (field === 'anchorBar') safeValue = parseBar(value) || '1.2m';
     let updatedReel: any = { ...rowWrapper.reel, [field]: safeValue };
 

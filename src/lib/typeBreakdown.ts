@@ -12,6 +12,7 @@ import {
   type AdvanceType, type BarType,
 } from './operationTypes';
 import { plannedMeterageOf } from './plannedMeterage';
+import { plannedTargetOfRegisterRow, plannedMetersOfRegisterRow, plannedRoundsOfRegisterRow } from './plannedReassignment';
 import { liveRegisterMeters } from './meterageGate';
 
 const POSTES = ['poste1', 'poste2', 'poste3'] as const;
@@ -50,7 +51,11 @@ const add = (a: BreakdownCell, b: BreakdownCell) => {
   a.realRounds += b.realRounds; a.realMeters = r6(a.realMeters + b.realMeters); a.ratees += b.ratees;
 };
 
-export function typeBreakdown(registers: any[]): TypeBreakdown {
+/**
+ * `plannedOnlySheets` : fiches de planning des jours PASSÉS planifiés sans registre scellé (« prévu non réalisé ») — leur
+ * prévu compte dans « Planifié », comme dans la Synthèse mensuelle du même rapport (sinon les deux totaux divergent).
+ */
+export function typeBreakdown(registers: any[], plannedOnlySheets: any[] = []): TypeBreakdown {
   const cells = new Map<string, BreakdownCell>(); // `${type}|${bar}`
   const sondIds = new Set<string>();
   const sondage = { sondages: 0, lines: 0, meters: 0, ratees: 0 };
@@ -60,14 +65,18 @@ export function typeBreakdown(registers: any[]): TypeBreakdown {
       const reel = row?.reel || {};
       const plan = row?.plan || {};
       if (!(reel.chantierId || plan.chantierId)) return;
+      // Règle n°16 (Yahya) : ligne prévue puis vidée au registre → ni prévu, ni volée comptés
+      if (plannedTargetOfRegisterRow(row) === null) return;
       if (reel.smiLine !== undefined && reel.smiLine !== null) importedRows += 1;
       const type = advanceTypeOfRow(row);
       const bar = barOfRow(row);
       const key = `${type}|${bar ?? ''}`;
       const c = cells.get(key) || empty();
-      const planned = !!plan.chantierId;
-      c.plannedRounds += planned ? num(plan.plannedRounds ?? plan.realRounds) : 0;
-      c.plannedMeters = r6(c.plannedMeters + (planned ? plannedMeterageOf(plan) : 0));
+      const planned = !!(plan.chantierId || reel.chantierId); // saisie libre : prévu théorique (décision de Yahya)
+      // Volées prévues : option B et saisie libre → 1 (décisions de Yahya)
+      c.plannedRounds += planned ? plannedRoundsOfRegisterRow(row, num(plan.plannedRounds ?? plan.realRounds)) : 0;
+      // Porte du métrage : une ligne réalisée (ou prévue) en creusement divers n'a jamais de mètres prévus
+      c.plannedMeters = r6(c.plannedMeters + (planned ? plannedMetersOfRegisterRow(row) : 0));
       if (reel.volee_ratee === true) c.ratees += 1;
       else {
         // Porte du métrage : un creusement divers (payé au devis) vaut 0 m
@@ -86,6 +95,20 @@ export function typeBreakdown(registers: any[]): TypeBreakdown {
       if (id) sondIds.add(id);
       if (reel.volee_ratee === true) sondage.ratees += 1;
       else sondage.meters = r6(sondage.meters + num(reel.realMeters));
+    });
+  }));
+  // Jours planifiés non réalisés : le prévu de la fiche (type et barre du plan)
+  (plannedOnlySheets || []).forEach(sheet => POSTES.forEach(pk => {
+    (sheet?.postes?.[pk]?.minage || []).forEach((r: any) => {
+      const p = r?.plan || r || {};
+      if (!p.chantierId) return;
+      const type = advanceTypeOfRow(p);
+      const bar = barOfRow(p);
+      const key = `${type}|${bar ?? ''}`;
+      const c = cells.get(key) || empty();
+      c.plannedRounds += num(p.plannedRounds ?? p.realRounds);
+      c.plannedMeters = r6(c.plannedMeters + plannedMeterageOf(p));
+      cells.set(key, c);
     });
   }));
   sondage.sondages = sondIds.size;

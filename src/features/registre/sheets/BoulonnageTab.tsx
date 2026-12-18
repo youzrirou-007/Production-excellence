@@ -2,6 +2,7 @@ import { Layers, Sun, CloudSun, Moon, Plus, Trash2, AlertTriangle } from 'lucide
 import type { ExcelBoulonnage } from '../types';
 import { readAnnexType, ANNEX_TYPES, type ChantierSondage } from '../../../lib/operationTypes';
 import { EmployeeCell } from '../components/EmployeeCell';
+import { notify } from '../../../components/ToastHost';
 import { annexDetailText } from '../../../lib/annexPlanRow';
 import { AnnexRealCell } from '../components/AnnexRealCell';
 import { sondageStatus } from '../../../lib/annexReport';
@@ -165,9 +166,9 @@ export const renderBoulonnageTab = (deps: RenderBoulonnageTabDeps) => {
                                     <td className="p-1 text-center">
                                       <button
                                         type="button"
-                                        onClick={() => deleteBoulonnageRow(shiftName, idx)}
+                                        onClick={() => { const vide = !!(rowWrapper?.plan?.chantierId); deleteBoulonnageRow(shiftName, idx); if (vide) notify({ type: 'info', title: 'Ligne prévue vidée', message: 'Cette ligne vient du planning : elle reste « prévue, non réalisée » et une explication sera demandée.' }); }}
                                         className="p-1 text-slate-400 hover:text-red-600 transition-colors"
-                                        title="Supprimer la ligne"
+                                        title="Vider / supprimer la ligne"
                                       >
                                         <Trash2 className="w-4 h-4" />
                                       </button>

@@ -4,7 +4,7 @@ import { fr } from 'date-fns/locale';
 import { classifyYield, barLabel, YIELD_THRESHOLDS, formatYieldByBarText } from '../lib/yieldClassification';
 import { YieldByBar } from './YieldByBar';
 import { HardHat, Search, Printer, CalendarRange, ChevronDown, X, FileSpreadsheet } from 'lucide-react';
-import { toFixedFr, fmtNum } from '../lib/formatNumber';
+import { toFixedFr, fmtNum, fmtGrillage } from '../lib/formatNumber';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { serverNow } from '../lib/serverClock';
@@ -159,19 +159,21 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
       const a = s.aide;
       const amet = cert ? a.metersCert : a.meters;
       const aanfo = cert ? a.anfoCert : a.anfo;
-      const raanfo = cert ? a.ratioAnfoCert : a.ratioAnfo, ratov = cert ? a.ratioTovexCert : a.ratioTovex;
+      const rAnfoAide = cert ? a.ratioAnfoCert : a.ratioAnfo, rTovAide = cert ? a.ratioTovexCert : a.ratioTovex;
       tiles.push(
         { label: 'Postes en aide', value: fmtNum(a.postes, 0) },
         { label: 'Volées assistées', value: fmtNum(a.rounds, 0), note: a.vr > 0 ? plural(a.vr, 'volée ratée', 'volées ratées') : undefined, noteBad: a.vr > 0 },
         { label: cert ? 'Mètres certifiés' : 'Mètres assistés', value: `${fmtNum(amet, 1)} m`, note: cert ? `déclaré ${fmtNum(a.meters, 1)} m${a.provisional > 0.05 ? ` · ${fmtNum(a.provisional, 1)} m provisoires` : ''}` : undefined },
-        { label: 'Mètres par poste', value: a.postes > 0 ? `${toFixedFr(amet / a.postes, 1)} m` : '—' },
-        { label: cert ? 'ANFO certifié' : 'ANFO assisté', value: `${fmtNum(aanfo, 1)} kg`, note: amet > 0 ? `${toFixedFr(raanfo / amet, 2)} kg/m` : undefined },
-        { label: cert ? 'Tovex certifié' : 'Tovex', value: `${fmtNum(cert ? a.tovexCert : a.tovex, 2)} kg`, note: amet > 0 ? `${toFixedFr(ratov / amet, 2)} kg/m` : undefined },
+        // Postes au mètre seulement : un poste passé en creusement divers (payé au devis) ne fait pas baisser ce ratio
+        { label: 'Mètres par poste', value: a.postesMetrage > 0 ? `${toFixedFr(amet / a.postesMetrage, 1)} m` : '—',
+          note: a.postesDF > 0 ? `sur ${fmtNum(a.postesMetrage, 0)} postes au mètre · ${plural(a.postesDF, 'poste en creusement divers', 'postes en creusement divers')}` : undefined },
+        { label: cert ? 'ANFO certifié' : 'ANFO assisté', value: `${fmtNum(aanfo, 1)} kg`, note: amet > 0 ? `${toFixedFr(rAnfoAide / amet, 2)} kg/m` : undefined },
+        { label: cert ? 'Tovex certifié' : 'Tovex', value: `${fmtNum(cert ? a.tovexCert : a.tovex, 2)} kg`, note: amet > 0 ? `${toFixedFr(rTovAide / amet, 2)} kg/m` : undefined },
         { label: cert ? 'Amorces certifiées' : 'Amorces', value: fmtNum(cert ? a.amorcesCert : a.amorces, 0), note: a.rounds + a.vr > 0 ? `${toFixedFr((cert ? a.amorcesCert : a.amorces) / (a.rounds + a.vr), 1)} par volée${a.vr > 0 ? ' (ratées comprises)' : ''}` : undefined },
       );
-      if (t.count > 1 && t.postes > 0) {
-        bench.push(`Ensemble des ${t.count} aides : ${toFixedFr((cert ? t.aideMetersCert : t.aideMeters) / t.postes, 1)} m par poste`);
-        if (a.postes > 0) cmp.push({ label: 'Mètres par poste', me: amet / a.postes, team: (cert ? t.aideMetersCert : t.aideMeters) / t.postes, unit: 'm', decimals: 1 });
+      if (t.count > 1 && t.aidePostesMetrage > 0) {
+        bench.push(`Ensemble des ${t.count} aides : ${toFixedFr((cert ? t.aideMetersCert : t.aideMeters) / t.aidePostesMetrage, 1)} m par poste`);
+        if (a.postesMetrage > 0) cmp.push({ label: 'Mètres par poste', me: amet / a.postesMetrage, team: (cert ? t.aideMetersCert : t.aideMeters) / t.aidePostesMetrage, unit: 'm', decimals: 1 });
       }
       break;
     }
@@ -184,7 +186,7 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: 'Boulons prévus', value: b.plannedBolts > 0 ? fmtNum(b.plannedBolts, 0) : '—' },
         { label: 'Réalisation', value: pctTxt(r), tone: toneOf(r) },
       );
-      if (b.grillage > 0) tiles.push({ label: 'Grillage posé', value: `${fmtNum(b.grillage, 1)} m²` });
+      if (b.grillage > 0) tiles.push({ label: 'Grillage posé', value: `${fmtGrillage(b.grillage)} m²` });
       // Autres travaux annexes, toujours à part du minage (jamais dans les mètres forés ni les volées)
       const ax = s.annexes;
       if (ax.postes > 0) tiles.push({ label: 'Postes aux autres travaux annexes', value: fmtNum(ax.postes, 0) });
@@ -223,6 +225,8 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: 'Wagons de son équipe', value: fmtNum(e.wagons, 0) },
         { label: 'Objectif', value: e.target > 0 ? fmtNum(e.target, 0) : '—' },
         { label: "Taux de l'objectif", value: pctTxt(r), tone: toneOf(r) },
+        // Décision de Yahya (18/12) : a travaillé l'inter-poste (+2 h après son poste)
+        { label: 'Inter-postes travaillés', value: `${fmtNum(e.interposte || 0, 0)} poste${(e.interposte || 0) > 1 ? 's' : ''}` },
       );
       if (t.count > 1) {
         const tr = pctOf(t.wagons, t.target);
@@ -254,6 +258,9 @@ function buildRoleBlock(role: RhRole, s: RhPersonStats, team: Map<string, RhPers
         { label: 'Forage prévu', value: c.planned > 0 ? `${fmtNum(c.planned, 1)} m` : '—' },
         { label: 'Réalisation du prévu', value: pctTxt(r), tone: toneOf(r) },
         { label: 'Volume déblayé', value: `${fmtNum(c.volume, 1)} m³` },
+        // Décision de Yahya (18/12) : combien de fois un chef a travaillé comme mineur (remplacement d'un mineur)
+        { label: "Inter-postes d'extraction (chef resté)", value: `${fmtNum(s.interposteChef || 0, 0)} poste${(s.interposteChef || 0) > 1 ? 's' : ''}` },
+        { label: 'Postes travaillés comme mineur', value: `${fmtNum(s.mineur.postes, 0)} poste${s.mineur.postes > 1 ? 's' : ''}`, note: s.mineur.postes > 0 ? 'détail dans le journal' : undefined },
       );
       if (t.count > 1) {
         const tr = pctOf(cert ? t.chefMetersCert : t.chefMeters, t.chefPlanned);
@@ -329,7 +336,8 @@ function monthColumns(role: RhRole | undefined, cert = false): { headers: string
     case 'mineur': return {
       headers: ['Volées', 'V.R', cert ? 'Mètres cert.' : 'Mètres', '1,8 m', '2,4 m', 'ANFO kg/m'],
       cells: s => {
-        const m = cert ? s.mineur.metersCert : s.mineur.meters, a = cert ? s.mineur.anfoCert : s.mineur.anfo;
+        // ANFO au mètre : ANFO des seules lignes comptées au mètre (jamais un creusement divers)
+        const m = cert ? s.mineur.metersCert : s.mineur.meters, a = cert ? s.mineur.ratioAnfoCert : s.mineur.ratioAnfo;
         const m18 = cert ? s.mineur.m18Cert : s.mineur.m18, m24 = cert ? s.mineur.m24Cert : s.mineur.m24;
         return [fmtNum(s.mineur.rounds, 0), fmtNum(s.mineur.vr, 0), fmtNum(m, 1),
           perRound(m18, s.mineur.r18) === null ? '—' : toFixedFr(perRound(m18, s.mineur.r18)!, 2),

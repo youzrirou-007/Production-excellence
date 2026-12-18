@@ -4,9 +4,10 @@ import {
   totalsOfMinage, totalsOfDeblayage, totalsOfExtraction, totalsOfMaintenance, bySectorKey,
 } from './consolidatedReport';
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
+import { plannedMetersOfRegisterRow } from './plannedReassignment';
 import { countedRealMeters, isCreusementDivers } from './meterageGate';
 import { classifyYieldOrNull, barLabelOf, YIELD_LABELS } from './yieldClassification';
-import { advanceTypeOfRow, barOfRow, sectionOfRow } from './operationTypes';
+import { advanceTypeOfRow, barOfRow, sectionOfRow, sectionLabel } from './operationTypes';
 import { rateOf } from './sectorAggregates';
 import { toFixedFr, fmtNum } from './formatNumber';
 import { getReportSiteName } from './reportBranding';
@@ -346,12 +347,13 @@ export async function buildConsolidatedPdf(input: ConsolidatedPdfInput): Promise
             ? { text: `${toFixedFr(ry, 2)} - ${YIELD_LABELS[level]}`, color: level === 'performant' ? GREEN : level === 'faible' ? RED : AMBER }
             : { text: `${toFixedFr(ry, 2)} m/volée`, color: GREY };
         } else yieldCell = { text: '—', color: GREY };
-        const plan = plannedMeterageOf(rowPlan(r), input.advances);
+        // porte du métrage : une ligne réalisée (ou prévue) en creusement divers n'a jamais de mètres prévus
+        const plan = plannedMetersOfRegisterRow(r, input.advances);
         const chantierId = reel.chantierId || rowPlan(r).chantierId || '';
         return {
           fill: failed ? FAIL_FILL : undefined,
           cells: [
-            `${input.chantierName(chantierId)}\n${advanceTypeOfRow(r) !== 'Avancement' ? `${advanceTypeOfRow(r)} · ` : ''}Section ${sectionOfRow(r) ? `${sectionOfRow(r)} m²` : '—'} · Barre ${barOfRow(r) ? barLabelOf(barOfRow(r)!) : '—'}`,
+            `${input.chantierName(chantierId)}\n${advanceTypeOfRow(r) !== 'Avancement' ? `${advanceTypeOfRow(r)} · ` : ''}Section ${sectionLabel(sectionOfRow(r))} · Barre ${barOfRow(r) ? barLabelOf(barOfRow(r)!) : '—'}`,
             `${personWithMat(reel.minerMatricule) || '—'}\nAide : ${personWithMat(reel.assistantMatricule) || 'N/A'}`,
             pn(reel.realHoles, 0),
             pn(rounds, 0),

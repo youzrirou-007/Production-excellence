@@ -9,7 +9,7 @@
  * Le fichier SMI brut n'est jamais lu : toutes les règles d'équilibrage sont déjà appliquées dans ces classeurs.
  * Aucune valeur n'est devinée : une colonne absente ou une valeur illisible est une erreur bloquante.
  */
-import { parseBar, parseSection, normalizeAdvanceTypeName, ADVANCE_TYPES, ANNEX_TYPES, type AdvanceType, type BarType, type SectionM2 } from '../operationTypes';
+import { parseBar, parseSection, normalizeAdvanceTypeName, ADVANCE_TYPES, ANNEX_TYPES, type AdvanceType, type BarType, type SectionM2, NO_SECTION } from '../operationTypes';
 
 export type SmiSector = 'Imiter 1' | 'Imiter 2' | 'Imiter Est';
 export const SMI_SECTORS: SmiSector[] = ['Imiter 1', 'Imiter 2', 'Imiter Est'];
@@ -348,6 +348,8 @@ function parseChantiers(sheets: Sheet[]): SmiChantier[] {
       const sRaw = row[h['Section (m²)']];
       const section = isBlank(sRaw) ? null : parseSection(sRaw);
       if (!isBlank(sRaw) && section === null) throw new SmiParseError(`${where} : section « ${String(sRaw)} » inconnue.`);
+      // NS (sans section) n'est permis que pour un chantier de creusement divers (décision de Yahya)
+      if (section === NO_SECTION && !types.includes('Creusement divers')) throw new SmiParseError(`${where} : « sans section » (NS) n'est permis que pour un creusement divers.`);
       out.push({
         name, sector: sec,
         advanceTypes: ADVANCE_TYPES.filter(t => types.includes(t)),

@@ -2,7 +2,8 @@ import { Hammer, Sun, CloudSun, Moon, Clock3, TrendingUp } from 'lucide-react';
 import { type BarTotalsMap, addToBarTotals, barOfRow, advanceOf, barsIn } from '../../../lib/operationTypes';
 import { countsInYieldAverage } from '../../../lib/yieldClassification';
 import { toFixedFr } from '../../../lib/formatNumber';
-import { countedStoredMeterage, isCreusementDivers, liveRegisterMeters } from '../../../lib/meterageGate';
+import { isCreusementDivers, liveRegisterMeters } from '../../../lib/meterageGate';
+import { plannedMetersOfRegisterRow } from '../../../lib/plannedReassignment';
 import { YieldByBar } from '../../../components/YieldByBar';
 
 export interface RenderMinageTabDeps {
@@ -103,7 +104,8 @@ export const renderMinageTab = (deps: RenderMinageTabDeps) => {
                             const holes = activeRows.reduce((sum, r) => sum + (Number(r.reel?.realHoles) || 0), 0);
                             const rounds = activeRows.reduce((sum, r) => sum + (Number(r.reel?.realRounds) || 0), 0);
                             // Porte du métrage : un creusement divers est payé au devis (jamais de mètres, ni prévus ni réalisés)
-                            const planned = activeRows.reduce((sum, r) => sum + countedStoredMeterage(r.plan), 0);
+                            // et une ligne RÉALISÉE en creusement divers n'a pas de mètres prévus (même règle que toutes les pages)
+                            const planned = activeRows.reduce((sum, r) => sum + plannedMetersOfRegisterRow(r), 0);
                             const real = activeRows.reduce((sum, r) => sum + liveRegisterMeters(r), 0);
                             // Rendement par type de barre — les barres 1.8m et 2.4m ne sont JAMAIS mélangées.
                             // Seules les volées réalisées comptent (ni ratées ni à 0 m).
@@ -149,7 +151,8 @@ export const renderMinageTab = (deps: RenderMinageTabDeps) => {
 
                           // To get the average total arrachement % perfectly:
                           const totalTheoreticalExpectedAdvance = shiftsList.reduce((sumSh, s) => {
-                            const activeRows = s.rows.filter(r => r.reel?.chantierId && !r.reel?.volee_ratee);
+                            // un creusement divers n'a pas d'avancement attendu (porte du métrage), comme dans le calcul par poste
+                            const activeRows = s.rows.filter(r => r.reel?.chantierId && !r.reel?.volee_ratee && !isCreusementDivers(r));
                             return sumSh + activeRows.reduce((sumR, r) => {
                               const bar = barOfRow(r);
                               return sumR + (bar ? (Number(r.reel?.realRounds) || 0) * advanceOf(bar) : 0);

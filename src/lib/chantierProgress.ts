@@ -2,6 +2,9 @@ import { barOfRow, isVolee, type BarType } from './operationTypes';
 import { plannedMeterageOf, productionDateForPlanningId, type AdvanceSettings } from './plannedMeterage';
 import { docDateOf } from './wagonsTarget';
 import { countedRealMeters, isCreusementDivers } from './meterageGate';
+import { isSealedRegister } from './registerStatus';
+import { minageChantierOf } from './minageDuplicates';
+import { plannedLinesOfPoste, plannedMetersOfLine, plannedLineNames, plannedDaysOf } from './plannedReassignment';
 
 /**
  * MÉTRAGE RÉEL CUMULÉ D'UN CHANTIER — source unique.
@@ -108,13 +111,25 @@ export const computeChantierRealMeterage = (
       (postes[postKey]?.minage || []).forEach((row: any) => {
         const reel = row.reel || row;
         const plan = row.plan || {};
-        const rowChantierId = row.chantierId || reel.chantierId || plan.chantierId;
+        // Règle n°13 (Yahya) : toujours le chantier des réalisations (une ligne vidée n'appartient à aucun chantier)
+        const rowChantierId = minageChantierOf(row);
         if (!rowMatchesChantier(chantier, allChantiers, rowChantierId, [row.chantierName, reel.chantierName], prodDate)) return;
         total += countedRealMeters(row);
       });
     });
   });
   return total;
+};
+
+/**
+ * Règle n°12 — ma décision (Yahya) : la barre d'avancement des chantiers du Registre ne compte que les registres
+ * SCELLÉS (comme la page Chantiers) ; un brouillon ou un modèle d'export ne compte pas.
+ */
+export const computeSealedChantierMeterageMap = (productionDocs: any[], chantiers: any[]): Record<string, number> => {
+  const sealed = (productionDocs || []).filter(isSealedRegister);
+  const map: Record<string, number> = {};
+  (chantiers || []).forEach((c: any) => { map[c.id] = computeChantierRealMeterage(sealed, c, chantiers); });
+  return map;
 };
 
 const POSTE_KEYS_ALL = ['poste1', 'poste2', 'poste3'] as const;
@@ -152,7 +167,8 @@ export const rowReal = (row: any) => {
     bar,
     anfo: Number(reel.anfo !== undefined ? reel.anfo : (row?.anfo || 0)) || 0,
     tovex: Number(reel.tovex !== undefined ? reel.tovex : (row?.tovex || 0)) || 0,
-    chantierId: (row?.chantierId || reel.chantierId || plan.chantierId) as string | undefined,
+    // Règle n°13 (Yahya) : chantier des réalisations ; ligne vidée au registre → aucun chantier (elle sort du réalisé)
+    chantierId: (minageChantierOf(row) || undefined) as string | undefined,
     chantierNames: [row?.chantierName, reel.chantierName] as Array<string | undefined>
   };
 };
@@ -181,9 +197,11 @@ export const computeChantierPlanVsReal = (
   const sealedDates = new Set<string>();
   const realByChantierDate = new Map<string, number>();
 
+  const docByDate = new Map<string, any>();
   (sealedDocs || []).forEach(doc => {
     const date = docDateOf(doc) || String(doc?.id || '');
     sealedDates.add(date);
+    docByDate.set(date, doc);
     POSTE_KEYS_ALL.forEach(pKey => {
       (doc?.postes?.[pKey]?.minage || []).forEach((row: any) => {
         const r = rowReal(row);
@@ -197,16 +215,15 @@ export const computeChantierPlanVsReal = (
   });
 
   const plannedDates = new Map<string, Set<string>>();
-  (planningSheets || []).forEach(sheet => {
-    if (!sheet?.id) return;
-    const prodDate = productionDateForPlanningId(sheet.id);
+  // Constat 2 : jours des fiches + registres scellés sans fiche (même source que toutes les pages)
+  plannedDaysOf(planningSheets, docByDate, productionDateForPlanningId).forEach(({ prodDate, sheet }) => {
     if (!sealedDates.has(prodDate) && prodDate >= todayStr) return;
     POSTE_KEYS_ALL.forEach(pKey => {
-      (sheet.postes?.[pKey]?.minage || []).forEach((row: any) => {
-        const p = row.plan || row;
-        const c = findChantierForRow(chantiers, p.chantierId, [p.chantierName], prodDate);
+      // Règles n°14, n°16 et porte du métrage (lib/plannedReassignment) : registre scellé d'abord, ligne par ligne
+      plannedLinesOfPoste(docByDate.get(prodDate), sheet, pKey).forEach(line => {
+        const c = findChantierForRow(chantiers, line.chantierId, plannedLineNames(line), prodDate);
         if (!c) return;
-        const meters = plannedMeterageOf(p, advances);
+        const meters = plannedMetersOfLine(line, advances);
         if (meters <= 0) return;
         if (!out[c.id]) out[c.id] = { planned: 0, realOnPlannedDays: 0 };
         out[c.id].planned += meters;

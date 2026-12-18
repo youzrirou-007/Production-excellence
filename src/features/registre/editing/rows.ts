@@ -1,3 +1,4 @@
+import { emptiedPlannedDeblayage, emptiedPlannedAnnex } from '../../../lib/sealChecks';
 import { createEmptyMinage, createEmptyDeblayage, createEmptyMaintenance, createEmptyBoulonnage } from '../lib/rows';
 
 export interface AddMinageRowForSectorDeps {
@@ -27,7 +28,19 @@ export interface DeleteMinageRowDeps {
 export const deleteMinageRow = (deps: DeleteMinageRowDeps, postName: string, index: number) => {
   const { getPostState } = deps;
   
-    const { setMinageRows } = getPostState(postName);
+    const { setMinageRows, minageRows } = getPostState(postName);
+    // Règle n°17 (décision de Yahya) : une ligne PRÉVUE ne disparaît jamais du registre. « Supprimer » la vide : son prévu
+    // reste affiché, son réalisé est remis à zéro (ni chantier, ni chiffres, ni équipe). Elle est alors traitée comme une
+    // ligne vidée : aucun prévu compté nulle part, et une explication « Prévu non réalisé » est demandée.
+    const planned = String(minageRows?.[index]?.plan?.chantierId || '').trim();
+    if (planned) {
+      setMinageRows((prev: any[]) => prev.map((r: any, i: number) => {
+        if (i !== index) return r;
+        const sector = r?.reel?.sector || r?.plan?.sector || '';
+        return { ...r, reel: createEmptyMinage(sector) };
+      }));
+      return; // le message au secrétaire est affiché par le bouton (sheets/minage.tsx)
+    }
     setMinageRows(prev => prev.filter((_, i) => i !== index));
   };
 
@@ -65,7 +78,10 @@ export const deleteDeblayageRow = (deps: DeleteDeblayageRowDeps, postName: strin
   const { getPostState } = deps;
   
     const { setDeblayageRows } = getPostState(postName);
-    setDeblayageRows(prev => prev.filter((_, i) => i !== index));
+    // Décision de Yahya (18/12) : une ligne PRÉVUE n'est jamais effacée, elle est vidée (comme le minage)
+    setDeblayageRows(prev => prev[index]?.plan?.chantierId
+      ? prev.map((r, i) => (i === index ? emptiedPlannedDeblayage(r) : r))
+      : prev.filter((_, i) => i !== index));
   };
 
 export interface AddMaintenanceRowDeps {
@@ -127,7 +143,10 @@ export const deleteBoulonnageRow = (deps: DeleteBoulonnageRowDeps, postName: str
   const { getPostState } = deps;
   
     const { setBoulonnageRows } = getPostState(postName);
-    setBoulonnageRows(prev => prev.filter((_, i) => i !== index));
+    // Décision de Yahya (18/12) : une ligne PRÉVUE n'est jamais effacée, elle est vidée et devient NON FAIT
+    setBoulonnageRows(prev => prev[index]?.plan?.chantierId
+      ? prev.map((r, i) => (i === index ? emptiedPlannedAnnex(r) : r))
+      : prev.filter((_, i) => i !== index));
   };
 
 export interface AddDeblayageRowForSectorDeps {

@@ -20,10 +20,12 @@
  * c'est une volée non renseignée / non exécutée, elle n'est pas signalée ici.
  */
 
+import { minageChantierOf } from './minageDuplicates';
 import { yieldThresholdOf } from './yieldClassification';
 import { isSealedRegister } from './registerStatus';
 import { barOfRow, isVolee, readAnnexType, slugLabel, DEFAULT_FAILURE_CAUSES, type BarType } from './operationTypes';
-import { countedStoredMeterage, liveRegisterMeters } from './meterageGate';
+import { countedStoredMeterage, isCreusementDivers, liveRegisterMeters } from './meterageGate';
+import { plannedMetersOfRegisterRow } from './plannedReassignment';
 
 /**
  * Seuil (inclus) du rendement faible, en mètres par volée, selon la barre : le seuil « Faible » ACTIF
@@ -33,16 +35,30 @@ import { countedStoredMeterage, liveRegisterMeters } from './meterageGate';
 export const lowYieldThreshold = (bar: BarType | null | undefined): number | null =>
   bar ? (yieldThresholdOf(bar)?.faible ?? null) : null;
 
-export type MinageGapKind = 'volee_ratee' | 'rendement_faible';
+export type MinageGapKind = 'volee_ratee' | 'rendement_faible' | 'changement_galerie' | 'prevu_non_realise';
 /** Écarts des travaux annexes : travail NON FAIT (boulonnage, mise à disposition…) ou sondage T28 raté. */
-export type AnnexGapKind = 'annexe_non_faite' | 'sondage_rate';
+export type AnnexGapKind = 'annexe_non_faite' | 'sondage_rate' | 'annexe_videe';
 export type GapKind = MinageGapKind | AnnexGapKind;
 
 export const GAP_KIND_LABELS: Record<GapKind, string> = {
   volee_ratee: 'Volée ratée',
   rendement_faible: 'Rendement faible',
+  changement_galerie: 'Changement de galerie',
+  prevu_non_realise: 'Prévu non réalisé',
   annexe_non_faite: 'Travail non fait',
   sondage_rate: 'Sondage raté',
+  annexe_videe: 'Prévu non réalisé',
+};
+
+/** Libellés au pluriel (messages : « 3 changements de galerie »). */
+export const GAP_KIND_PLURAL: Record<GapKind, string> = {
+  volee_ratee: 'volées ratées',
+  rendement_faible: 'rendements faibles',
+  changement_galerie: 'changements de galerie',
+  prevu_non_realise: 'prévus non réalisés',
+  annexe_non_faite: 'travaux non faits',
+  sondage_rate: 'sondages ratés',
+  annexe_videe: 'prévus non réalisés',
 };
 
 export interface CauseOption {
@@ -74,9 +90,43 @@ export const CAUSES_RENDEMENT_FAIBLE: CauseOption[] = [
   { id: CAUSE_AUTRE, label: 'Autre' },
 ];
 
-/** Causes proposées pour un écart ; `failureCauses` = liste réglée dans Administration (volées ratées et travaux annexes). */
-export const getCausesForKind = (kind: GapKind, failureCauses?: readonly string[] | null): CauseOption[] =>
-  kind === 'rendement_faible' ? CAUSES_RENDEMENT_FAIBLE : causeOptionsFromLabels(failureCauses);
+/**
+ * Causes d'un changement de galerie (prévu A, réalisé B) ou d'une ligne prévue non réalisée — liste de Yahya, telle quelle,
+ * plus « Autre » (sa décision) : la cause est alors écrite à la main (la page Explications l'exige pour « Autre »).
+ */
+export const CAUSES_GALERIE: CauseOption[] = [
+  { id: 'galerie_non_deblayee', label: 'Galerie non déblayée' },
+  { id: 'panne_engin', label: "Panne d'engin" },
+  { id: 'decision_chef', label: 'Décision du chef' },
+  { id: 'securite', label: 'Sécurité' },
+  { id: CAUSE_AUTRE, label: 'Autre' },
+];
+
+/** Causes d'un déblayage prévu puis vidé (décision de Yahya : différentes du minage). */
+export const CAUSES_DEBLAYAGE_VIDE: CauseOption[] = [
+  { id: 'panne_engin', label: "Panne d'engin" },
+  { id: 'absenteisme', label: 'Absentéisme' },
+  { id: 'changement_consignes', label: 'Changement de consignes' },
+  { id: CAUSE_AUTRE, label: 'Autre' },
+];
+
+/** Causes d'un travail annexe (sondage T28, mise à disposition…) prévu puis vidé : où est partie l'équipe (décision de Yahya). */
+export const CAUSES_ANNEXE_VIDE: CauseOption[] = [
+  { id: 'parti_autre_chantier', label: 'Parti sur un autre chantier' },
+  { id: 'absenteisme', label: 'Absentéisme' },
+  { id: 'changement_consignes', label: 'Changement de consignes' },
+  { id: CAUSE_AUTRE, label: 'Autre' },
+];
+
+/**
+ * Causes proposées pour un écart ; `failureCauses` = liste réglée dans Administration (volées ratées et travaux non faits).
+ * `annexType` sert à une ligne prévue vidée : le déblayage et les travaux annexes ont leurs propres causes.
+ */
+export const getCausesForKind = (kind: GapKind, failureCauses?: readonly string[] | null, annexType?: string | null): CauseOption[] =>
+  kind === 'rendement_faible' ? CAUSES_RENDEMENT_FAIBLE
+    : kind === 'changement_galerie' || kind === 'prevu_non_realise' ? CAUSES_GALERIE
+      : kind === 'annexe_videe' ? (annexType === 'Déblayage' ? CAUSES_DEBLAYAGE_VIDE : CAUSES_ANNEXE_VIDE)
+        : causeOptionsFromLabels(failureCauses);
 
 export type PosteKey = 'poste1' | 'poste2' | 'poste3';
 export const POSTE_KEYS: PosteKey[] = ['poste1', 'poste2', 'poste3'];
@@ -113,13 +163,22 @@ export interface MinageRowGap {
  *   Une ligne réalisée sans explosif (mètres sans volée) n'est jamais un rendement faible.
  * - Un creusement divers (payé au devis) n'est JAMAIS un rendement faible ; une V.R de DF reste une V.R, avec 0 m prévu.
  */
+/**
+ * Mètres prévus affichés dans une explication : les mètres écrits sur le plan (inchangé), sauf porte du métrage —
+ * réalisé en creusement divers → 0 m ; prévu en creusement divers mais réalisé au mètre → prévu théorique (option B).
+ */
+function gapPlannedMeters(p: any, r: any): number {
+  // Constat 4 : exactement le même prévu que toutes les pages (saisie libre, creusement divers, option B, barre utilisée)
+  return plannedMetersOfRegisterRow({ plan: p || {}, reel: r || {} });
+}
+
 export const evaluateMinageRow = (plan: any, reel: any): MinageRowGap | null => {
   const p = plan || {};
   const r = reel || {};
   const barType = barOfRow({ plan: p, reel: r });
   const threshold = lowYieldThreshold(barType);
-  // Porte du métrage : un creusement divers n'a jamais de mètres prévus (payé au devis)
-  const plannedMeters = countedStoredMeterage(p);
+  // Porte du métrage : réalisé en creusement divers → 0 m ; prévu DF réalisé au mètre → prévu théorique (option B)
+  const plannedMeters = gapPlannedMeters(p, r);
 
   // 1) Volée ratée — marquage explicite « V.R » dans Production.
   if (r.volee_ratee === true) {
@@ -152,6 +211,9 @@ export interface DetectedMinageGap extends MinageRowGap {
   chantierId: string;
   chantierName: string;
   rowIndex: number;
+  /** Changement de galerie : chantier PRÉVU (le chantier réalisé est `chantierId`). */
+  plannedChantierId?: string;
+  plannedChantierName?: string;
 }
 
 export interface DetectOptions {
@@ -186,31 +248,51 @@ export const detectMinageGapsForDoc = (docData: any, opts: DetectOptions = {}): 
     rows.forEach((row, idx) => {
       const plan = row?.plan || {};
       const reel = row?.reel || {};
-      const rawChantierId: string = plan.chantierId || reel.chantierId || '';
-      if (!rawChantierId) return; // ligne vide
+      // Identifiant : construit comme avant (chantier du plan d'abord) pour que les explications déjà enregistrées
+      // restent rattachées à leur volée. Chantier RATTACHÉ : règle n°13 (Yahya), toujours celui des réalisations.
+      const idChantierId: string = plan.chantierId || reel.chantierId || '';
+      const plannedId = String(plan.chantierId || '').trim();
+      const rawChantierId: string = minageChantierOf(row);
+      // Ligne vide (rien de prévu, rien de réalisé) : rien à expliquer
+      if (!rawChantierId && !plannedId) return;
 
-      const cleanChantierId = (rawChantierId || `row_${idx}`).replace(/[\s/]+/g, '_');
-      const baseId = `${date}_${pKey}_${cleanChantierId}_${MINAGE_ACTIVITY}`;
+      const baseId = `${date}_${pKey}_${(idChantierId || `row_${idx}`).replace(/[\s/]+/g, '_')}_${MINAGE_ACTIVITY}`;
       const uniqueId = usedIds.has(baseId) ? `${baseId}__${idx}` : baseId;
       usedIds.add(uniqueId);
+      const nameOf = (id: string) => opts.chantierName
+        ? opts.chantierName(id, plan, reel)
+        : (plan.sector || reel.sector || 'Chantier inconnu');
+      const common = { date, poste: pKey, posteLabel: POSTE_LABELS[pKey], rowIndex: idx };
+      const barType = barOfRow({ plan, reel });
+      const threshold = lowYieldThreshold(barType);
+      const plannedMeters = gapPlannedMeters(plan, reel);
+
+      // Décision de Yahya : une ligne PRÉVUE puis vidée au registre (rien réalisé) s'explique (« Prévu non réalisé »),
+      // rattachée au chantier prévu (il n'y a pas de chantier réalisé).
+      if (!rawChantierId) {
+        out.push({
+          kind: 'prevu_non_realise', barType, plannedMeters, realMeters: 0, yieldPerRound: null, threshold,
+          id: uniqueId, ...common, chantierId: plannedId.replace(/[\s/]+/g, '_'), chantierName: nameOf(plannedId),
+        });
+        return;
+      }
+      const cleanChantierId = rawChantierId.replace(/[\s/]+/g, '_');
 
       const gap = evaluateMinageRow(plan, reel);
-      if (!gap) return;
+      if (gap) {
+        out.push({ ...gap, id: uniqueId, ...common, chantierId: cleanChantierId, chantierName: nameOf(rawChantierId) });
+      }
 
-      const name = opts.chantierName
-        ? opts.chantierName(rawChantierId, plan, reel)
-        : (plan.sector || reel.sector || 'Chantier inconnu');
-
-      out.push({
-        ...gap,
-        id: uniqueId,
-        date,
-        poste: pKey,
-        posteLabel: POSTE_LABELS[pKey],
-        chantierId: cleanChantierId,
-        chantierName: name,
-        rowIndex: idx,
-      });
+      // Décision de Yahya : l'équipe prévue sur A est partie sur B → « Changement de galerie » à expliquer, rattaché à B
+      // (règle n°13) ; identifiant propre, pour qu'une V.R ou un rendement faible de la même ligne garde le sien.
+      if (plannedId && plannedId !== rawChantierId) {
+        out.push({
+          kind: 'changement_galerie', barType, plannedMeters, realMeters: liveRegisterMeters({ plan, reel }), yieldPerRound: null, threshold,
+          id: `${uniqueId}__changement_galerie`, ...common,
+          chantierId: cleanChantierId, chantierName: nameOf(rawChantierId),
+          plannedChantierId: plannedId, plannedChantierName: nameOf(plannedId),
+        });
+      }
     });
   });
 
@@ -235,6 +317,44 @@ export const countPendingMinageGaps = (docs: any[], resolvedIds: ReadonlySet<str
     });
   });
   return n;
+};
+
+/**
+ * Relance après le délai libre (48 h par défaut) — décision de Yahya : on peut toujours expliquer après 48 h, mais passé ce
+ * délai le secrétaire et le responsable de chantier sont relancés. Compte les écarts (minage et travaux annexes) NON
+ * justifiés des registres SCELLÉS dont le PREMIER scellement (`firstSealedAt`, heure serveur ; décision de Yahya) date de
+ * plus de `windowMs`. Un ancien registre sans cette date prend l'heure de son scellement (`timestamp`).
+ */
+/**
+ * Date (ISO) du PREMIER scellement à écrire sur le registre (décision de Yahya : la relance 48 h part de là).
+ * 1er scellement → maintenant ; rescellement → la date déjà portée par le registre, sinon l'heure serveur du
+ * document « premier scellement » (anciens registres), sinon maintenant (aucune trace connue).
+ */
+export function firstSealedIsoOf(isFirstSeal: boolean, nowIso: string, prevFirst: unknown, sealTs: any): string {
+  // Constat 3 : une date déjà portée par le registre (ancien registre descellé, Pont SMI) est toujours gardée
+  if (typeof prevFirst === 'string' && prevFirst) return prevFirst;
+  if (isFirstSeal) return nowIso;
+  if (sealTs && typeof sealTs.toDate === 'function') return sealTs.toDate().toISOString();
+  return nowIso;
+}
+
+export const overdueGapsSummary = (
+  docs: any[], resolvedIds: ReadonlySet<string>, nowMs: number, windowMs: number, annexTypes?: readonly string[]
+): { total: number; byKind: Partial<Record<GapKind, number>> } => {
+  const byKind: Partial<Record<GapKind, number>> = {};
+  let total = 0;
+  (docs || []).forEach((d) => {
+    if (!isSealedRegister(d)) return;
+    const sealedMs = Date.parse(String(d?.firstSealedAt || d?.timestamp || ''));
+    if (!isFinite(sealedMs) || nowMs - sealedMs <= windowMs) return;
+    const gaps: { id: string; kind: GapKind }[] = [...detectMinageGapsForDoc(d), ...detectAnnexGapsForDoc(d, { annexTypes })];
+    gaps.forEach((g) => {
+      if (resolvedIds.has(g.id)) return;
+      total++;
+      byKind[g.kind] = (byKind[g.kind] || 0) + 1;
+    });
+  });
+  return { total, byKind };
 };
 
 // ───────────────────────── Travaux annexes ─────────────────────────
@@ -279,10 +399,13 @@ export const detectAnnexGapsForDoc = (
       const rawChantierId: string = reel.chantierId || plan.chantierId || '';
       if (!rawChantierId) return;
       const annexType = readAnnexType({ type: reel.type || plan.type }, opts.annexTypes);
+      // Ligne PRÉVUE vidée (plan a un chantier, réel sans chantier) = prévu non réalisé (décision de Yahya)
+      const videe = !!plan.chantierId && !reel.chantierId;
       const kind: AnnexGapKind | null =
-        annexType === 'Sondage T28' && reel.volee_ratee === true ? 'sondage_rate'
-          : reel.done === false ? 'annexe_non_faite'
-            : null;
+        videe ? 'annexe_videe'
+          : annexType === 'Sondage T28' && reel.volee_ratee === true ? 'sondage_rate'
+            : reel.done === false ? 'annexe_non_faite'
+              : null;
       const cleanChantierId = rawChantierId.replace(/[\s/]+/g, '_');
       const baseId = `${date}_${pKey}_${cleanChantierId}_annexe_${slugLabel(annexType)}`;
       const uniqueId = usedIds.has(baseId) ? `${baseId}__${idx}` : baseId;
@@ -295,7 +418,28 @@ export const detectAnnexGapsForDoc = (
         annexType, rowIndex: idx,
       });
     });
+    // Décision de Yahya (18/12) : une ligne PRÉVUE de déblayage vidée au registre = prévu non réalisé → même explication
+    const debRows: any[] = Array.isArray(postes[pKey]?.deblayage) ? postes[pKey].deblayage : [];
+    debRows.forEach((row, idx) => {
+      const plan = row?.plan || {};
+      const reel = row?.reel || {};
+      const plannedId: string = plan.chantierId || '';
+      if (!plannedId || reel.chantierId) return;
+      const filled = Number(reel.godets) > 0 || Number(reel.volumeEstimated) > 0 || Number(reel.gasoil) > 0
+        || !!String(reel.driverMatricule || '').trim() || !!String(reel.engineId || '').trim() || !!String(reel.engineCode || '').trim();
+      if (filled) return;
+      const cleanChantierId = plannedId.replace(/[\s/]+/g, '_');
+      const baseId = `${date}_${pKey}_${cleanChantierId}_deblayage`;
+      const uniqueId = usedIds.has(baseId) ? `${baseId}__d${idx}` : baseId;
+      usedIds.add(uniqueId);
+      out.push({
+        kind: 'annexe_videe', id: uniqueId, date, poste: pKey, posteLabel: POSTE_LABELS[pKey],
+        chantierId: cleanChantierId,
+        chantierName: opts.chantierName ? opts.chantierName(plannedId, plan, reel) : (plan.sectorGroup || 'Chantier inconnu'),
+        annexType: 'Déblayage', rowIndex: idx,
+      });
   });
+    });
   return out;
 };
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Check, BarChart3, Users, HardHat, AlertTriangle, LogOut, Menu, ChevronsLeft, ChevronsRight, Database, Plus, MapPin, Calendar, RefreshCw, Activity, Wrench, Mail, AlertCircle, CheckCircle2, Crown, Hammer, GraduationCap, FileText, TrendingUp, Mountain } from 'lucide-react';
+import { Check, BarChart3, Users, HardHat, AlertTriangle, LogOut, Menu, ChevronsLeft, ChevronsRight, Database, Plus, MapPin, Calendar, RefreshCw, Activity, Wrench, Mail, AlertCircle, CheckCircle2, Crown, Hammer, GraduationCap, FileText, TrendingUp, Mountain, Pickaxe } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSite } from '../contexts/SiteContext';
 import { clsx, type ClassValue } from 'clsx';
@@ -10,11 +10,16 @@ import { doc, collection, collectionGroup, query, where, onSnapshot, updateDoc, 
 import { format } from 'date-fns';
 import { rotationDueMonday } from '../lib/rotation';
 import { applyDueRotation } from '../lib/applyDueRotation';
+import { runDfMeterMigrationOnce } from '../lib/dfMeterMigration';
+import { runTypeCorrectionOnce } from '../lib/typeCorrectionMigration';
+import { actorFromAuth } from '../lib/auditTrail';
+import { notify } from './ToastHost';
 import { isAddressee, hasRead, emailKeyOf } from '../lib/messageTargeting';
 import { postThreadReply, REPLY_ACTS, replyActOf, type ReplyAct } from '../lib/directives';
 import { startServerClockSync, serverNow, serverIso } from '../lib/serverClock';
 import { getMonthPeriod, monthKeyForDate, type ClosuresMap } from '../lib/closurePeriods';
-import { countPendingAnnexGaps, countPendingMinageGaps, isResolvedStatus } from '../lib/nonRealisation';
+import { countPendingAnnexGaps, countPendingMinageGaps, isResolvedStatus, overdueGapsSummary, GAP_KIND_LABELS, GAP_KIND_PLURAL, type GapKind } from '../lib/nonRealisation';
+import { getFreeWindowMs, getFreeWindowHours } from '../lib/operationalDelays';
 import { annexTypesOf } from '../lib/operationTypes';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { countPendingPresenceGaps } from '../lib/planPresence';
@@ -60,6 +65,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'planning', label: 'Planification', icon: <Calendar className="w-5 h-5" />, category: 'production' },
   { id: 'production', label: 'Registre Journalier', icon: <Plus className="w-5 h-5" />, category: 'production' },
   { id: 'chantiers', label: 'Chantiers', icon: <MapPin className="w-5 h-5" />, category: 'production' },
+  { id: 'creusements_divers', label: 'Creusements divers', icon: <Pickaxe className="w-5 h-5" />, category: 'production' },
   { id: '/volées-ratées', label: 'Volées Ratées', icon: <AlertTriangle className="w-5 h-5" />, category: 'production' },
   { id: 'explications', label: 'Explications', icon: <AlertTriangle className="w-5 h-5" />, category: 'production' },
   { id: 'boulonnage', label: 'Travaux annexes', icon: <Hammer className="w-5 h-5" />, category: 'production' },
@@ -106,6 +112,9 @@ const prefetchPage = (id: string) => {
       break;
     case 'chantiers':
       import('../pages/Chantiers');
+      break;
+    case 'creusements_divers':
+      import('../pages/CreusementsDivers');
       break;
     case 'rotation':
       import('../pages/RotationPoste');
@@ -371,12 +380,36 @@ export const Layout: React.FC<{
     let monthProductionDocs: any[] = [];
     let resolvedIds: ReadonlySet<string> = new Set<string>();
     // + personnel planifié absent du réalisé sans cause (lib/planPresence.ts)
-    const recompute = () => setUnexplainedCount(
-      countPendingMinageGaps(monthProductionDocs, resolvedIds)
-      + countPendingAnnexGaps(monthProductionDocs, resolvedIds, annexTypes)
-      + countPendingPresenceGaps(monthProductionDocs, resolvedIds)
-      + backlogOlder
-    );
+    let prodLoaded = false, explLoaded = false;
+    const recompute = () => {
+      setUnexplainedCount(
+        countPendingMinageGaps(monthProductionDocs, resolvedIds)
+        + countPendingAnnexGaps(monthProductionDocs, resolvedIds, annexTypes)
+        + countPendingPresenceGaps(monthProductionDocs, resolvedIds)
+        + backlogOlder
+      );
+      remindOverdue();
+    };
+    // Décision de Yahya : passé le délai libre (48 h), le secrétaire et le responsable de chantier reçoivent une
+    // notification pour justifier les non-réalisations (on peut toujours expliquer après 48 h). Une fois par jour et par
+    // session, seulement quand registres ET explications sont lus (sinon tout paraîtrait non justifié).
+    const remindOverdue = () => {
+      if (!prodLoaded || !explLoaded) return;
+      if (profile?.role !== 'secretary' && profile?.role !== 'responsible') return;
+      const key = `relance_explications_${todayStr}`;
+      try { if (sessionStorage.getItem(key) === '1') return; } catch { /* stockage indisponible : relance quand même */ }
+      const late = overdueGapsSummary(monthProductionDocs, resolvedIds, serverNow(), getFreeWindowMs(), annexTypes);
+      if (late.total <= 0) return;
+      try { sessionStorage.setItem(key, '1'); } catch { /* rien */ }
+      const detail = (Object.entries(late.byKind) as [GapKind, number][])
+        .sort((a, b) => b[1] - a[1])
+        .map(([k, n]) => `${n} ${n > 1 ? GAP_KIND_PLURAL[k] : GAP_KIND_LABELS[k].toLowerCase()}`)
+        .join(', ');
+      notify({
+        type: 'info', title: 'Justifications en attente', duration: 0,
+        message: `${late.total} non-réalisation${late.total > 1 ? 's' : ''} scellée${late.total > 1 ? 's' : ''} depuis plus de ${getFreeWindowHours()} h ${late.total > 1 ? 'attendent' : 'attend'} encore une justification (${detail}). Merci de les justifier dans « Explications » avant la clôture du mois.`,
+      });
+    };
 
     const unsubProduction = onSnapshot(
       query(
@@ -386,6 +419,7 @@ export const Layout: React.FC<{
       ),
       (snap) => {
         monthProductionDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        prodLoaded = true;
         recompute();
       },
       (err) => {
@@ -405,6 +439,7 @@ export const Layout: React.FC<{
           if (isResolvedStatus(d.data().status)) ids.add(d.id);
         });
         resolvedIds = ids;
+        explLoaded = true;
         recompute();
       },
       (err) => {
@@ -416,7 +451,7 @@ export const Layout: React.FC<{
       unsubProduction();
       unsubExplanations();
     };
-  }, [user, closuresForBadge, annexTypesKey, backlogForBadge]);
+  }, [user, profile?.role, closuresForBadge, annexTypesKey, backlogForBadge]);
 
   React.useEffect(() => {
     if (!user || !profile || (profile.role !== 'admin' && profile.role !== 'direction')) {
@@ -494,6 +529,32 @@ export const Layout: React.FC<{
     run();
     const timer = setInterval(run, 30 * 60 * 1000);
     return () => { cancelled = true; clearInterval(timer); };
+  }, [user?.uid, profile?.role]);
+
+  // Report automatique, UNE seule fois, des anciens mètres des creusements divers (décision de Yahya : sans outil ni
+  // sauvegarde). Lancé seulement par le Superadmin ; un repère dans `settings/migrations` empêche toute répétition.
+  React.useEffect(() => {
+    if (!user?.uid || !profile || user.email?.toLowerCase() !== 'youzrirou@gmail.com') return;
+    let cancelled = false;
+    runDfMeterMigrationOnce(actorFromAuth(user, profile))
+      .then(res => {
+        if (cancelled) return;
+        if (res.status === 'done') notify({ type: 'success', title: 'Creusements divers', duration: 0,
+          message: `Les ${res.meters.toLocaleString('fr-FR')} m saisis autrefois sur des creusements divers sont reportés sur l'avancement (${res.registres} registres). Les totaux par mois et par secteur n'ont pas changé.` });
+        if (res.status === 'refused') notify({ type: 'error', title: 'Creusements divers', duration: 0,
+          message: `Report des anciens mètres non fait : ${res.reason}. Rien n'a été modifié.` });
+        if (res.status === 'refused') return;
+        // Ensuite (une seule fois) : types mal saisis dans le suivi Excel SMI (1143 Recoupe Niche 1 et 2, Niche 570)
+        return runTypeCorrectionOnce(actorFromAuth(user, profile)).then(fix => {
+          if (cancelled) return;
+          if (fix.status === 'done') notify({ type: 'success', title: 'Types corrigés', duration: 0,
+            message: `${fix.lines} ligne(s) corrigée(s) : 1143 Recoupe Niche 1 et 2 en Avancement, Niche 570 en Creusement divers${fix.meters > 0 ? ` (${fix.meters.toLocaleString('fr-FR')} m reportés sur l'avancement)` : ''}. Les totaux par mois et par secteur n'ont pas changé.` });
+          if (fix.status === 'refused') notify({ type: 'error', title: 'Types non corrigés', duration: 0,
+            message: `Correction des types non faite : ${fix.reason}. Rien n'a été modifié.` });
+        });
+      })
+      .catch(err => console.warn('Corrections automatiques (creusements divers) : nouvel essai à la prochaine ouverture.', err));
+    return () => { cancelled = true; };
   }, [user?.uid, profile?.role]);
 
   if (loading) {

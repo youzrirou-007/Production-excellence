@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { chartTooltipFormatter, toFixedFr, axisTickFr } from '../lib/formatNumber';
+import { plannedLinesOfPoste, plannedMetersOfLine } from '../lib/plannedReassignment';
 import { plannedMeterageOf, planningIdForProductionDate, productionDateForPlanningId, type AdvanceSettings } from '../lib/plannedMeterage';
 import { countedRealMeters, countsInMeterRatios } from '../lib/meterageGate';
 import { serverMiningDayStr } from '../lib/serverClock';
@@ -155,10 +156,9 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         ['poste1', 'poste2', 'poste3'].forEach(pKey => {
           const post = sDoc.postes[pKey] || {};
           
-          (post.minage || []).forEach((row: any) => {
-            if (isTargetSector(getRecordSectorGroup(row))) {
-              planMet += plannedMeterageOf(row, advances);
-            }
+          // Règles n°14, n°16 et porte du métrage : registre scellé d'abord, ligne par ligne ; sinon la fiche
+          plannedLinesOfPoste(pDoc && pDoc.postes ? pDoc : null, sDoc, pKey).forEach(line => {
+            if (isTargetSector(getRecordSectorGroup(line.sectorRow))) planMet += plannedMetersOfLine(line, advances);
           });
 
           (post.deblayage || []).forEach((row: any) => {
@@ -176,11 +176,8 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         ['poste1', 'poste2', 'poste3'].forEach(pKey => {
           const post = pDoc.postes[pKey] || {};
           
-          (post.minage || []).forEach((row: any) => {
-            if (isTargetSector(getRecordSectorGroup(row))) {
-              const plan = row.plan || {};
-              planMet += plannedMeterageOf(plan, advances);
-            }
+          plannedLinesOfPoste(pDoc, null, pKey).forEach(line => {
+            if (isTargetSector(getRecordSectorGroup(line.sectorRow))) planMet += plannedMetersOfLine(line, advances);
           });
 
           (post.deblayage || []).forEach((row: any) => {
@@ -224,6 +221,8 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         planWag,
         realPresence: presentAgents.size,
         realExplosives: totalExplosives,
+        // ANFO des seules lignes comptées au mètre (jamais un creusement divers) : base de tous les « kg/m » de la page
+        ratioExplosives: ratioAnfo,
         realTovex: Number(realTovex.toFixed(2)),
         specificExplosive: specificExplosive === null ? null : Number(specificExplosive.toFixed(2)),
         hasRegister,
@@ -260,7 +259,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         sumR18 += arr[i].rnd18;
         sumM24 += arr[i].met24;
         sumR24 += arr[i].rnd24;
-        sumExpKg += arr[i].realExplosives;
+        sumExpKg += arr[i].ratioExplosives;
         sumPres += arr[i].realPresence;
         count++;
       }
@@ -274,7 +273,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
         movingAvgYield18: sumR18 > 0 ? Number((sumM18 / sumR18).toFixed(2)) : null,
         movingAvgYield24: sumR24 > 0 ? Number((sumM24 / sumR24).toFixed(2)) : null,
         // Ratio explosifs de la fenêtre : total kg ÷ total mètres (et non la moyenne de ratios journaliers)
-        movingAvgExplosive: sumMet > 0 ? Number((sumExpKg / sumMet).toFixed(2)) : null,
+        movingAvgExplosive: sumMet > 0 ? Number((sumExpKg / sumMet).toFixed(2)) : null, // ANFO sans creusement divers (ratioExplosives) : métrage déjà filtré
         movingAvgPresence: avg(sumPres, 1)
       };
     });
@@ -348,7 +347,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
     } else if (metricTab === 'explosifs') {
       // Ratio pondéré : total kg ÷ total mètres de la période (pas la moyenne de ratios journaliers)
       const ratio = (arr: any[]) => {
-        const kg = arr.reduce((acc, pt) => acc + (pt.realExplosives || 0), 0);
+        const kg = arr.reduce((acc, pt) => acc + (pt.ratioExplosives || 0), 0);
         const m = arr.reduce((acc, pt) => acc + (pt.realMet || 0), 0);
         return m > 0 ? kg / m : 0;
       };
@@ -382,7 +381,7 @@ export const HistoryTrends: React.FC<HistoryTrendsProps> = ({
       totalWag: sum(p => p.realWag),
       yield18: rnd18 > 0 ? met18 / rnd18 : null,
       yield24: rnd24 > 0 ? met24 / rnd24 : null,
-      explosive: totalMet > 0 ? sum(p => p.realExplosives) / totalMet : null,
+      explosive: totalMet > 0 ? sum(p => p.ratioExplosives) / totalMet : null,
       presence: reg.length > 0 ? sum(p => p.realPresence) / reg.length : null,
       registered: reg.length,
       missing: filteredHistory.filter(p => !p.hasRegister).map(p => p.date),

@@ -1,6 +1,6 @@
 /**
  * Cellule « Détail » d'une ligne de travaux annexes de la Planification : les champs dépendent du type.
- *  - Boulonnage : boulons ; Soutènement : boulons + grillage (m², au dixième) ;
+ *  - Boulonnage : boulons ; Soutènement : boulons + grillage (m², nombre entier — Soutènement seulement) ;
  *  - Sondage T28 : sondage du chantier (liste de la page Chantiers) + mètres prévus (facultatif) ;
  *  - Trou d'ancrage : trous, barre (1,2 m par défaut), longueur ;
  *  - Mise à disposition : objet + heures ; Relevage et rectification : pétards ;
@@ -40,7 +40,7 @@ export const AnnexDetailCell: React.FC<Props> = ({ row, sondages, sondageStatusO
       {fields.includes('grillage') && (
         <label className="inline-flex items-center gap-1">
           <span className={LBL}>Grillage</span>
-          <input type="number" min={0} step={0.1} inputMode="decimal" onKeyDown={onKeyDown} placeholder="0"
+          <input type="number" min={0} step={1} inputMode="numeric" onKeyDown={onKeyDown} placeholder="0"
             value={row.grillageQuantity ? row.grillageQuantity : ''} onChange={e => onField('grillageQuantity', e.target.value)} className={`${INPUT} w-16`} />
           <span className={LBL}>m²</span>
         </label>

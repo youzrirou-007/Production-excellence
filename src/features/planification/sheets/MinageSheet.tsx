@@ -6,7 +6,7 @@ import React from 'react';
 import { getSectorBadgeStyles, isSectorMatching } from '../lib/sectors';
 import { MatriculeAutocomplete } from '../../../components/MatriculeAutocomplete';
 import { handleKeyDown } from '../editing/keyboard';
-import { chantierAdvanceTypes, type AdvanceType, type BarType, allowedBars, ALL_BARS, parseBar, parseSection, theoreticalExplosives } from '../../../lib/operationTypes';
+import { chantierAdvanceTypes, type AdvanceType, type BarType, allowedBars, ALL_BARS, parseBar, parseSection, sectionChoices, sectionLabel, theoreticalExplosives } from '../../../lib/operationTypes';
 import { barLabelOf } from '../../../lib/yieldClassification';
 
 export interface RenderMinageSheetDeps {
@@ -343,9 +343,7 @@ export const renderMinageSheet = (deps: RenderMinageSheetDeps) => {
                                               className="w-full bg-transparent border-none text-center outline-none font-bold text-slate-800 text-[11px]"
                                             >
                                               <option value="">—</option>
-                                              <option value="4">4 m²</option>
-                                              <option value="9">9 m²</option>
-                                              <option value="12">12 m²</option>
+                                              {sectionChoices(row.advanceType, parseSection(row.gallerySize)).map(s => <option key={s} value={String(s)}>{sectionLabel(s)}</option>)}
                                             </select>
                                           </td>
 
@@ -422,10 +420,10 @@ export const renderMinageSheet = (deps: RenderMinageSheetDeps) => {
                                                       // Théorique de l'Administration : type d'avancement × section × barre
                                                       const secM2 = parseSection(row.gallerySize);
                                                       const bar = parseBar(row.barType);
-                                                      const t = row.advanceType && secM2 && bar ? theoreticalExplosives(row.advanceType as AdvanceType, secM2, bar) : null;
+                                                      const t = row.advanceType && secM2 !== null && bar ? theoreticalExplosives(row.advanceType as AdvanceType, secM2, bar) : null;
                                                       if (!t) return <>Pas d'explosifs théoriques pour cette ligne (type d'avancement, section ou barre non renseigné, ou combinaison non réglée dans l'Administration).</>;
                                                       return (
-                                                        <>Théorique par volée pour <strong className="text-white">{row.advanceType}, {secM2} m², barre {barLabelOf(bar!)}</strong> : <strong className="text-white font-black">{t.trous} trous</strong>, <strong className="text-sterile font-black">{t.amorces} amorces</strong>, {toFixedFr(t.tovexKg, 1)} kg de Tovex et {toFixedFr(t.anfoKg, 1)} kg d'ANFO (réglables dans l'Administration).</>
+                                                        <>Théorique par volée pour <strong className="text-white">{row.advanceType}, {sectionLabel(secM2)}, barre {barLabelOf(bar!)}</strong> : <strong className="text-white font-black">{t.trous} trous</strong>, <strong className="text-sterile font-black">{t.amorces} amorces</strong>, {toFixedFr(t.tovexKg, 1)} kg de Tovex et {toFixedFr(t.anfoKg, 1)} kg d'ANFO (réglables dans l'Administration).</>
                                                       );
                                                     })()}
                                                   </p>

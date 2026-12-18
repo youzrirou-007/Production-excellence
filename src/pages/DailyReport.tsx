@@ -30,11 +30,12 @@ import { isSealedRegister } from '../lib/registerStatus';
 import { buildAlignedDays } from '../lib/alignedDays';
 import { buildDaySummaries, type DaySummary } from '../lib/daySummaries';
 import { plannedMeterageOf } from '../lib/plannedMeterage';
+import { plannedMetersOfRegisterRow } from '../lib/plannedReassignment';
 import { countedRealMeters, isCreusementDivers } from '../lib/meterageGate';
 import { rateOf, rateTone, type RateTone } from '../lib/sectorAggregates';
 import { serverNow } from '../lib/serverClock';
 import { classifyYieldOrNull, barLabelOf, YIELD_LABELS } from '../lib/yieldClassification';
-import { advanceTypeOfRow, barOfRow, sectionOfRow } from '../lib/operationTypes';
+import { advanceTypeOfRow, barOfRow, sectionOfRow, sectionLabel } from '../lib/operationTypes';
 import { fmtNum, fmtKg, fmtTovexKg, toFixedFr } from '../lib/formatNumber';
 import {
   buildPostBlocks,
@@ -371,8 +372,15 @@ export const DailyReport: React.FC = () => {
   const monthBreakdown = useMemo(() => {
     if (reportType !== 'month') return typeBreakdown([]);
     const { start, end } = getMonthPeriod(filterMonth, closures);
-    return typeBreakdown(allProductionDocs.filter(d => isSealedRegister(d) && dateKeyOf(d) >= start && dateKeyOf(d) <= end));
-  }, [reportType, filterMonth, closures, allProductionDocs]);
+    const sealed = allProductionDocs.filter(d => isSealedRegister(d) && dateKeyOf(d) >= start && dateKeyOf(d) <= end);
+    // Jours passés planifiés sans registre scellé : leur prévu compte aussi (mêmes jours que la Synthèse mensuelle)
+    const days = buildAlignedDays({
+      reportType: 'month', filterMonth, closures,
+      productionDocs: allProductionDocs.filter(isSealedRegister).map(d => ({ ...d, id: dateKeyOf(d) })),
+      planningSheets: allPlanningSheets, todayStr,
+    });
+    return typeBreakdown(sealed, days.filter(d => !d.prodDoc && d.planDoc).map(d => d.planDoc));
+  }, [reportType, filterMonth, closures, allProductionDocs, allPlanningSheets, todayStr]);
 
   // Vue mensuelle : registres scellés de la période de clôture + jours passés planifiés mais non réalisés.
   const monthSummaries: DaySummary[] = useMemo(() => {
@@ -492,7 +500,8 @@ export const DailyReport: React.FC = () => {
               const isDF = isCreusementDivers(r);
               const meters = countedRealMeters(r);
               const failed = isFailedRound(r);
-              const planned = plannedMeterageOf(plan, advances);
+              // porte du métrage : une ligne réalisée (ou prévue) en creusement divers n'a jamais de mètres prévus
+              const planned = plannedMetersOfRegisterRow(r, advances);
               const bar = barOfRow(r);
 
               let yieldCell: React.ReactNode = <span className="text-slate-300">—</span>;
@@ -523,7 +532,7 @@ export const DailyReport: React.FC = () => {
                   <td className="p-3 text-center text-slate-500 font-mono text-[10.5px] bg-slate-50/50 border-r border-slate-200 w-12">{idx + 1}</td>
                   <td className={TD}>
                     <div className="text-[11px] font-extrabold text-[#b8860b] uppercase">{getChantierName(reel.chantierId || plan.chantierId)}</div>
-                    <div className="text-[8.5px] text-slate-400 font-normal">{advanceTypeOfRow(r) !== 'Avancement' ? `${advanceTypeOfRow(r)} • ` : ''}{sectionOfRow(r) ? `Section : ${sectionOfRow(r)} m² • ` : ''}Barre {bar ? barLabelOf(bar) : '—'}</div>
+                    <div className="text-[8.5px] text-slate-400 font-normal">{advanceTypeOfRow(r) !== 'Avancement' ? `${advanceTypeOfRow(r)} • ` : ''}{sectionOfRow(r) !== null ? `Section : ${sectionLabel(sectionOfRow(r))} • ` : ''}Barre {bar ? barLabelOf(bar) : '—'}</div>
                   </td>
                   <td className={TD}>
                     <div className="text-slate-900 block truncate max-w-[160px] uppercase font-bold">{getPersonnelName(reel.minerMatricule) || '—'}</div>
@@ -913,7 +922,7 @@ export const DailyReport: React.FC = () => {
             <span className="text-[11px] text-amber-950 font-black uppercase block">
               {unexplainedGapsForDate} écart{unexplainedGapsForDate > 1 ? 's' : ''} non expliqué{unexplainedGapsForDate > 1 ? 's' : ''}
             </span>
-            <span className="text-[10px] text-amber-800 font-bold">Volées ratées ou à rendement faible de cette journée.</span>
+            <span className="text-[10px] text-amber-800 font-bold">Volées ratées, rendements faibles, changements de galerie ou lignes prévues non réalisées de cette journée.</span>
           </div>
           <button
             type="button"

@@ -1,6 +1,8 @@
+import { parseSection, NO_SECTION } from '../../../lib/operationTypes';
 import { frDate } from '../../shared/workbook/dates';
-import { isVoleeRow, isFilledBoulonnage, isFilledMaintenance, buildContentSignature } from '../lib/rows';
+import { isVoleeRow, isFilledBoulonnage, isFilledMaintenance, buildContentSignature, displayLineNumbers } from '../lib/rows';
 import { isMinageRowActive } from '../lib/explosives';
+import { duplicateMinageLines } from '../../../lib/minageDuplicates';
 import { doc, getDoc, collection, getDocs, query, where, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../../lib/firebase';
 import { getDocId } from '../../../lib/siteHelpers';
@@ -56,6 +58,22 @@ export const savePlanningWorkbook = async (deps: SavePlanningWorkbookDeps) => {
     });
     if (missingType.length > 0) {
       safeAlert(`Type d'avancement manquant : choisissez-le sur chaque ligne de minage avant d'enregistrer.\n\n${missingType.join('\n')}`, "Planification SMI", "error");
+      setSaveStatus('idle');
+      return;
+    }
+
+    // Un chantier = une seule ligne de minage par poste (décision de Yahya)
+    const duplicates: string[] = [];
+    (['Poste 1', 'Poste 2', 'Poste 3'] as const).forEach(p => {
+      const rowsP = minageRowsByPost[p] || [];
+      const shown = displayLineNumbers(rowsP); // numéros tels qu'affichés à l'écran (secteur par secteur)
+      duplicateMinageLines(rowsP).forEach(d => {
+        const a = shown.get(d.firstIndex) ?? d.firstIndex + 1, b = shown.get(d.index) ?? d.index + 1;
+        duplicates.push(`${p} — ${chantiers.find(c => c.id === d.chantierId)?.name || d.chantierId} : lignes ${Math.min(a, b)} et ${Math.max(a, b)}`);
+      });
+    });
+    if (duplicates.length > 0) {
+      safeAlert(`Chantier en double : une galerie n'a qu'une seule ligne de minage par poste. Supprimez ou changez la ligne en trop avant d'enregistrer.\n\n${duplicates.join('\n')}`, "Planification SMI", "error");
       setSaveStatus('idle');
       return;
     }
@@ -250,7 +268,7 @@ export const confirmSave = async (deps: ConfirmSaveDeps, force: boolean = false)
               minerName: row.minerName,
               assistantMatricule: row.assistantMatricule,
               assistantName: row.assistantName,
-              galleryType: row.gallerySize ? `${row.gallerySize}m2` : null,
+              galleryType: parseSection(row.gallerySize) === null ? null : parseSection(row.gallerySize) === NO_SECTION ? 'NS' : `${parseSection(row.gallerySize)}m2`,
               section: row.gallerySize ?? null,
               advanceType: row.advanceType || null,
               barType: row.barType || null,

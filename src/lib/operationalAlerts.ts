@@ -35,6 +35,10 @@ export interface AlertItem {
  */
 export const RED_BELOW_PCT = 80;
 
+/** Maximum physique de wagons sur un poste : 6 h effectives ÷ 8 min par wagon = 45 (règle de Yahya). */
+export const MAX_WAGONS_PER_POSTE = 45;
+import { posteMaxWagons } from './extractionInterposte';
+
 export const severityOrder: Record<AlertType, number> = { red: 0, amber: 1, blue: 2 };
 
 const GALLERY_LABELS: Record<string, string> = { '9m2': '9 m²', '12m2': '12 m²', '9m2_intl': '9 m² (international)', '12m2_intl': '12 m² (international)' };
@@ -83,7 +87,8 @@ export function generateOperationalAlerts({ sealedDocs, planningSheets, chantier
   let overallM18 = 0, overallR18 = 0, overallM24 = 0, overallR24 = 0;
   // Explosifs spécifiques : on compare un chantier aux chantiers du MÊME gabarit (une galerie de 12 m² consomme plus qu'une de 9 m²)
   const gabaritTotals: Record<string, { meters: number; explosives: number }> = {};
-  const gabaritOf = (cid: string): string => { const sct = chantierSection(chantierById.get(cid)); return sct ? `${sct}m2` : 'inconnu'; };
+  // Toute section réelle (4, 9, 12 ou ajoutée) ; NS et l'absence de section restent « inconnu » (pas de comparaison)
+  const gabaritOf = (cid: string): string => { const sct = chantierSection(chantierById.get(cid)); return sct !== null && sct > 0 ? `${sct}m2` : 'inconnu'; };
 
   sealedDocs.forEach(pDoc => {
     const date = docDateOf(pDoc) || String(pDoc.id);
@@ -118,6 +123,28 @@ export function generateOperationalAlerts({ sealedDocs, planningSheets, chantier
 
   // B. ANOMALIES
 
+  // 0. Extraction impossible (règle de Yahya) : 8 min par wagon est un plancher physique (cycle du skip) → au plus
+  //    45 wagons sur un poste de 6 h effectives. Une déclaration au-dessus est fausse : alerte rouge, jamais en vert.
+  sealedDocs.forEach(pDoc => {
+    const date = docDateOf(pDoc) || String(pDoc.id);
+    POSTES.forEach((pKey, pi) => {
+      const rows = pDoc.postes?.[pKey]?.extraction || [];
+      const wagons = rows.reduce((t: number, row: any) => t + (Number((row?.reel || row)?.wagonsActual) || 0), 0);
+      const max = posteMaxWagons(rows); // 45, ou 60 avec l'inter-poste (+2 h, décision de Yahya)
+      if (wagons > max) {
+        list.push({
+          id: `extraction-impossible-${date}-${pKey}`,
+          type: 'red',
+          title: "CADENCE D'EXTRACTION IMPOSSIBLE",
+          message: `Le ${dateFr(date)}, poste ${pi + 1} : ${wagons} wagons déclarés au Bure N340. Avec 8 min par wagon au minimum, un poste ne peut pas dépasser ${max} wagons${max > MAX_WAGONS_PER_POSTE ? " (inter-poste compris)" : ''} : à vérifier.`,
+          category: 'EXTRACTION',
+          metric: `${wagons} wagons`,
+          deviation: `+${wagons - max} au-dessus du maximum`,
+        });
+      }
+    });
+  });
+
   // 1. Surconsommation d'explosifs : plus de 25 % au-dessus de la moyenne des chantiers de même gabarit
   Object.keys(specs).forEach(cId => {
     if (closedIds.has(cId)) return;
@@ -125,11 +152,11 @@ export function generateOperationalAlerts({ sealedDocs, planningSheets, chantier
     if (sp.meters <= 5) return;
     const g = gabaritOf(cId);
     const gt = gabaritTotals[g];
-    const groupAvg = gt && gt.meters > 0 ? gt.explosives / gt.meters : 0;
-    const specExp = sp.explosives / sp.meters;
+    const groupAvg = gt && gt.meters > 0 ? gt.explosives / gt.meters : 0; // ANFO déjà sans creusement divers (r.isDF → 0) : métrage déjà filtré
+    const specExp = sp.explosives / sp.meters; // ANFO déjà sans creusement divers (r.isDF → 0) : métrage déjà filtré
     if (groupAvg > 0 && specExp > groupAvg * 1.25) {
       const pct = ((specExp - groupAvg) / groupAvg) * 100;
-      const groupLabel = GALLERY_LABELS[g] ? `les galeries de ${GALLERY_LABELS[g]}` : 'l\'ensemble des chantiers';
+      const groupLabel = GALLERY_LABELS[g] ? `les galeries de ${GALLERY_LABELS[g]}` : /^\d+(\.\d+)?m2$/.test(g) ? `les galeries de ${g.replace('m2', '').replace('.', ',')} m²` : 'l\'ensemble des chantiers';
       list.push({
         id: `exp-${cId}`,
         type: 'red',

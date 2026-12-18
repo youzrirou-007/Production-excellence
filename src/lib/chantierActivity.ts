@@ -7,6 +7,7 @@
  * puis cumulés par type, par barre et par jour. Rien n'est filtré : volées à 0 m et ratées sont comptées.
  * Le sondage T28 ne se planifie jamais en mètres : il n'a pas de prévu.
  */
+import { plannedLinesOfPoste, plannedMetersOfLine, plannedLineNames, plannedRoundsOfLine, plannedDaysOf } from './plannedReassignment';
 import { advanceTypeOfRow, readAnnexType, type AdvanceType, type BarType } from './operationTypes';
 import { findChantierForRow, rowReal } from './chantierProgress';
 import { plannedMeterageOf, productionDateForPlanningId, type AdvanceSettings } from './plannedMeterage';
@@ -43,10 +44,12 @@ export function collectActivity(
   const real: RealLine[] = [];
   const plan: PlanLine[] = [];
   const sealedDates = new Set<string>();
+  const docByDate = new Map<string, any>();
 
   (prodDocs || []).forEach(doc => {
     const date = dateOfDoc(doc);
     sealedDates.add(date);
+    docByDate.set(date, doc);
     POSTES.forEach(pk => {
       (doc?.postes?.[pk]?.minage || []).forEach((row: any) => {
         const r = rowReal(row);
@@ -69,20 +72,24 @@ export function collectActivity(
   });
 
   // Prévu : jour de production scellé ou déjà passé (un planning à venir n'est pas un retard).
-  (planningSheets || []).forEach(sheet => {
-    if (!sheet?.id) return;
-    const prodDate = productionDateForPlanningId(sheet.id);
+  // Règles n°14, n°16 et porte du métrage (lib/plannedReassignment) : registre scellé d'abord, ligne par ligne ;
+  // prévu A parti sur B → B ; ligne vidée → prévu et volée ne comptent nulle part.
+  // Constat 2 : jours des fiches + registres scellés sans fiche (même source que toutes les pages)
+  plannedDaysOf(planningSheets, docByDate, productionDateForPlanningId).forEach(({ prodDate, sheet }) => {
     if (!sealedDates.has(prodDate) && prodDate >= opts.today) return;
     POSTES.forEach(pk => {
-      (sheet.postes?.[pk]?.minage || []).forEach((row: any) => {
-        const p = row.plan || row;
-        if (isCreusementDivers(p)) return; // porte du métrage : jamais de mètres prévus pour un creusement divers
-        const c = findChantierForRow(chantiers, p.chantierId, [p.chantierName], prodDate);
+      plannedLinesOfPoste(docByDate.get(prodDate), sheet, pk).forEach(line => {
+        const p = line.plan;
+        // porte du métrage : un creusement divers (prévu ou réalisé) n'est pas dans l'activité au mètre
+        if (isCreusementDivers(line.registerRow || p)) return;
+        const c = findChantierForRow(chantiers, line.chantierId, plannedLineNames(line), prodDate);
         if (!c) return;
-        const meters = plannedMeterageOf(p, opts.advances);
-        const rounds = Number(p.plannedRounds || 0) || 0;
+        const meters = plannedMetersOfLine(line, opts.advances);
+        const rounds = plannedRoundsOfLine(line, Number(p.plannedRounds || 0) || 0);
         if (meters <= 0 && rounds <= 0) return;
-        plan.push({ chantierId: c.id, date: prodDate, kind: advanceTypeOfRow(p), bar: rowReal(p).bar, rounds, meters });
+        // Le prévu suit le réalisé (règle n°14) : type et barre réalisés de la ligne du registre, sinon ceux du plan
+        const typeRow = line.registerRow || p;
+        plan.push({ chantierId: c.id, date: prodDate, kind: advanceTypeOfRow(typeRow), bar: rowReal(typeRow).bar, rounds, meters });
       });
     });
   });

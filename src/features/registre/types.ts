@@ -60,6 +60,8 @@ export interface ExcelExtraction {
   startTime: string; // Heure début
   endTime: string; // Heure finit
   chantierName?: string; // Optional site title
+  interposte?: boolean; // Inter-poste : l'équipe reste 2 h de plus (décision de Yahya)
+  interposteChef?: string; // Matricule du chef resté pour l'inter-poste (facultatif)
 }
 
 export interface ExcelMaintenance {

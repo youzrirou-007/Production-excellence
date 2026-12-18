@@ -1,6 +1,6 @@
 /**
  * Cellule « Réalisé » d'une ligne de travaux annexes du Registre : les champs dépendent du type.
- *  - Boulonnage / Soutènement : boulons posés, trous des boulons, grillage (m², au dixième) ;
+ *  - Boulonnage / Soutènement : boulons posés, trous des boulons, grillage (m², nombre entier ; Soutènement) (anc. : m², au dixième) ;
  *    FAIT / NON FAIT est écrit au scellement (au moins un boulon ou du grillage = FAIT) ;
  *  - Sondage T28 : sondage du chantier, mètres réalisés, fin du sondage, sondage raté (0 m) ;
  *  - Trou d'ancrage : trous, barre, longueur + Fait / Non fait ;
@@ -57,7 +57,10 @@ export const AnnexRealCell: React.FC<Props> = ({ type, row, sondages, sondageSta
       {isBoltAnnex(type) && (<>
         <Num label="Boulons" field="realBolts" value={row.realBolts} {...p} />
         <Num label="Trous" field="realHoles" value={row.realHoles} {...p} />
-        <Num label="Grillage" field="grillageQuantity" value={row.grillageQuantity} step={0.1} unit="m²" width="w-16" {...p} />
+        {/* Grillage : Soutènement seulement (décision de Yahya) ; une ancienne ligne de boulonnage qui en porte le garde visible */}
+        {(type === 'Soutènement' || Number(row.grillageQuantity) > 0) && (
+          <Num label="Grillage" field="grillageQuantity" value={row.grillageQuantity} step={1} unit="m²" width="w-16" {...p} />
+        )}
         <span className={`text-[9.5px] font-black ${(Number(row.realBolts) > 0 || Number(row.grillageQuantity) > 0) ? 'text-emerald-700' : 'text-rose-700'}`}>
           {(Number(row.realBolts) > 0 || Number(row.grillageQuantity) > 0) ? 'Fait' : 'Non fait'}
         </span>

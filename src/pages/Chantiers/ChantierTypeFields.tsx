@@ -7,7 +7,7 @@
  *    bouton « Rouvrir » (la fin de sondage déjà scellée ne compte plus).
  */
 import React from 'react';
-import { ADVANCE_TYPES, type AdvanceType, type ChantierSondage, type SectionM2 } from '../../lib/operationTypes';
+import { ADVANCE_TYPES, type AdvanceType, type ChantierSondage, type SectionM2, allSections, sectionLabel, NO_SECTION } from '../../lib/operationTypes';
 import { sondageMetersOf, sondageStatus } from '../../lib/annexReport';
 import { toFixedFr } from '../../lib/formatNumber';
 
@@ -29,9 +29,7 @@ export const ChantierTypeFields: React.FC<{ value: ChantierTypeValue; onChange: 
         onChange={e => onChange({ section: e.target.value === '' ? null : (Number(e.target.value) as SectionM2) })}
         className="w-full bg-slate-50 hover:bg-slate-100/50 border border-gray-200 focus:border-[#C9962E] rounded-xl px-3 py-3 text-xs font-extrabold uppercase outline-none cursor-pointer transition-all"
       >
-        <option value="4">4 m²</option>
-        <option value="9">9 m²</option>
-        <option value="12">12 m²</option>
+        {[...allSections(), ...(value.section !== null && value.section !== NO_SECTION && !allSections().includes(value.section) ? [value.section] : [])].map(s => <option key={s} value={String(s)}>{sectionLabel(s)}</option>)}
         <option value="">Aucune</option>
       </select>
     </div>

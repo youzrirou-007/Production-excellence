@@ -1,4 +1,5 @@
 import { countsInYieldAverage } from './yieldClassification';
+import { plannedLinesOfPoste, plannedMetersOfLine, plannedRoundsOfLine, plannedDeblayageLinesOfPoste } from './plannedReassignment';
 import { addToBarTotals, addToTypeTotals, advanceTypeOfRow, barOfRow, type AdvanceType, type BarType, type BarTotalsMap, type TypeTotals } from './operationTypes';
 import { plannedMeterageOf, type AdvanceSettings } from './plannedMeterage';
 import { countedRealMeters, countsInMeterRatios } from './meterageGate';
@@ -154,26 +155,32 @@ export function computeSectorAggregates(
       });
     }
 
-    // Prévu : fiche de planning ; à défaut, plan recopié dans le registre
+    // Prévu du minage : règles n°14, n°16 et porte du métrage (lib/plannedReassignment) — registre scellé d'abord,
+    // ligne par ligne (le prévu suit le chantier réalisé et son secteur ; une ligne vidée ne compte pas) ; sinon la fiche.
+    POSTES.forEach(pKey => {
+      plannedLinesOfPoste(prodDoc, planDoc, pKey).forEach(line => {
+        const norm = normalizeSectorName(recordSectorOf(line.sectorRow, chantiers));
+        if (!norm) return;
+        const planRow = line.plan;
+        targets(norm).forEach(t => {
+          const pm = plannedMetersOfLine(line, advances);
+          t.planMet += pm;
+          // Le prévu suit le réalisé (règle n°14) : il se range sous le TYPE et la BARRE réalisés de la ligne, comme le tableau par type
+          const typeRow = line.registerRow || planRow;
+          const cell = activityCell(t, advanceTypeOfRow(typeRow), barOfRow(typeRow));
+          cell.planRounds += plannedRoundsOfLine(line, Number(planRow.plannedRounds || 0));
+          cell.planMeters += pm;
+        });
+      });
+    });
+    // Prévu du déblayage : fiche de planning ; à défaut, plan recopié dans le registre
     const planSource = planDoc?.postes ? planDoc : prodDoc;
     if (planSource?.postes) {
       POSTES.forEach(pKey => {
-        (planSource.postes[pKey]?.minage || []).forEach((row: any) => {
-          const norm = normalizeSectorName(recordSectorOf(row, chantiers));
+        // Déblayage prévu : registre scellé d'abord, ligne vidée retirée (décision de Yahya)
+        (prodDoc?.postes || planDoc?.postes ? plannedDeblayageLinesOfPoste(prodDoc, planDoc, pKey) : []).forEach((planRow: any) => {
+          const norm = normalizeSectorName(recordSectorOf({ plan: planRow, reel: planRow }, chantiers) || planRow.sectorGroup);
           if (!norm) return;
-          const planRow = planDoc?.postes ? row : (row.plan || {});
-          targets(norm).forEach(t => {
-            const pm = plannedMeterageOf(planRow, advances);
-            t.planMet += pm;
-            const cell = activityCell(t, advanceTypeOfRow(planRow), barOfRow(planRow));
-            cell.planRounds += Number(planRow.plannedRounds || 0);
-            cell.planMeters += pm;
-          });
-        });
-        (planSource.postes[pKey]?.deblayage || []).forEach((row: any) => {
-          const norm = normalizeSectorName(recordSectorOf(row, chantiers));
-          if (!norm) return;
-          const planRow = planDoc?.postes ? row : (row.plan || {});
           targets(norm).forEach(t => { t.planVol += Number(planRow.volumeEstimated || 0); });
         });
       });

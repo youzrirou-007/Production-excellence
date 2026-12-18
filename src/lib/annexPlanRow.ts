@@ -13,7 +13,7 @@ export type AnnexFieldKind =
 /** Champs saisis pour chaque type (un type ajouté dans l'Administration : heures et remarque). */
 export function annexFieldsOf(type: string): AnnexFieldKind[] {
   switch (type) {
-    case 'Boulonnage': return ['bolts', 'grillage']; // le fichier SMI a des lignes de boulonnage avec grillage
+    case 'Boulonnage': return ['bolts']; // décision de Yahya (18/12) : boulonnage = boulons seulement ; le grillage = Soutènement
     case 'Soutènement': return ['bolts', 'grillage'];
     case 'Sondage T28': return ['sondage']; // pas de mètres planifiés : seul le réalisé compte (décision de Yahya)
     case "Trou d'ancrage": return ['anchorHoles', 'anchorBar', 'anchorLength'];
@@ -23,6 +23,15 @@ export function annexFieldsOf(type: string): AnnexFieldKind[] {
   }
 }
 
+/** Boulons prévus d'office sur une nouvelle ligne de boulonnage : la norme d'un poste (20), réglable dans l'Administration. */
+export const DEFAULT_PLANNED_BOLTS = 20;
+let livePlannedBolts = DEFAULT_PLANNED_BOLTS;
+export function setPlannedBoltsDefault(n: unknown): void {
+  const v = Math.floor(Number(n));
+  livePlannedBolts = Number.isFinite(v) && v >= 0 ? v : DEFAULT_PLANNED_BOLTS;
+}
+export function plannedBoltsDefault(): number { return livePlannedBolts; }
+
 /** Barre par défaut d'un trou d'ancrage. */
 export const DEFAULT_ANCHOR_BAR: BarType = '1.2m';
 
@@ -31,7 +40,7 @@ export function annexFieldsReset(type: string): Record<string, any> {
   const f = annexFieldsOf(type);
   return {
     type,
-    plannedBolts: f.includes('bolts') ? 20 : 0,
+    plannedBolts: f.includes('bolts') ? livePlannedBolts : 0, // norme du poste (Administration)
     realBolts: 0,
     hasGrillage: type === 'Soutènement',
     grillageQuantity: 0,

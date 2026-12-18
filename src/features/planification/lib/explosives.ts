@@ -12,7 +12,7 @@ export const computeExplosives = (
   plannedRounds: number,
   barType: BarType | undefined,
 ) => {
-  const t = advanceType && gallerySize && barType ? theoreticalExplosives(advanceType, gallerySize, barType) : null;
+  const t = advanceType && gallerySize !== null && gallerySize !== undefined && barType ? theoreticalExplosives(advanceType, gallerySize, barType) : null;
   const rounds = plannedRounds || 0;
   if (!t) return { anfo: null as number | null, tovex: null as number | null, amorces: null as number | null, plannedHoles: null as number | null };
   return {

@@ -2,7 +2,7 @@ import { type PlanningPrintData, type PrintPoste } from '../../../lib/planningPr
 import { getWagonsTargetForDate } from '../../../lib/wagonsTarget';
 import { displayLineNumbers, POST_HOURS } from './rows';
 import { barLabelOf } from '../../../lib/yieldClassification';
-import { readAnnexType, ANNEX_TYPES } from '../../../lib/operationTypes';
+import { readAnnexType, ANNEX_TYPES, sectionLabel, parseSection } from '../../../lib/operationTypes';
 import { countedStoredMeterage } from '../../../lib/meterageGate';
 import { annexDetailText } from '../../../lib/annexPlanRow';
 
@@ -53,7 +53,7 @@ export const buildPrintData = (deps: BuildPrintDataDeps): PlanningPrintData => {
           chantier: printChantier(r.chantierId),
           miner: printName(r.minerMatricule, r.minerName),
           aide: printName(r.assistantMatricule, r.assistantName),
-          gabarit: r.gallerySize ? `${r.gallerySize} m²` : '—',
+          gabarit: sectionLabel(parseSection(r.gallerySize)),
           barre: r.barType ? barLabelOf(r.barType) : '—',
           advanceType: r.advanceType || '—',
           volees: Number(r.plannedRounds ?? r.realRounds ?? 0) || 0,

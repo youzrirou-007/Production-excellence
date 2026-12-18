@@ -29,6 +29,7 @@ import { format, parseISO, eachDayOfInterval } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { getMonthPeriod, monthKeyForDate, previousMonthKey } from '../lib/closurePeriods';
 import { serverNow } from '../lib/serverClock';
+import { plannedLinesOfPoste, plannedMetersOfLine, plannedTargetOfRegisterRow, plannedMetersOfRegisterRow, plannedRoundsOfLine } from '../lib/plannedReassignment';
 import { plannedMeterageOf, planningIdForProductionDate, productionDateForPlanningId } from '../lib/plannedMeterage';
 import { buildAlignedDays, type AlignedDay } from '../lib/alignedDays';
 import { findChantierForRow, rowReal, chantierStartDate } from '../lib/chantierProgress';
@@ -53,8 +54,10 @@ import { MineShaft, type ShaftLevel } from '../components/dt/MineShaft';
 import { usePresentationMode, PresentationButton, PresentationBar, PRESENTATION_WRAPPER } from '../components/dt/PresentationMode';
 import { KpiCard } from '../components/KpiCard';
 import { RhPodium } from '../components/dt/RhPodium';
-import { classifyYield, countsInYieldAverage } from '../lib/yieldClassification';
+import { classifyYield, classifyYieldOrNull, countsInYieldAverage } from '../lib/yieldClassification';
 import { addToBarTotals, barOfRow, type BarTotalsMap } from '../lib/operationTypes';
+import { plannedDeblayageLinesOfPoste } from '../lib/plannedReassignment';
+import { extractionMinutes } from '../lib/extractionInterposte';
 import { theoreticalAnfoOfRow } from '../lib/theoreticalAnfo';
 import { YieldByBar } from '../components/YieldByBar';
 import { explosifsEcartState, EXPLOSIFS_ECART_LABEL } from '../lib/explosifsDeviation';
@@ -423,6 +426,8 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
         ['poste1', 'poste2', 'poste3'].forEach(pKey => {
           const rows = prodDoc.postes[pKey]?.minage || [];
           rows.forEach((r: any) => {
+            // Règle n°16 (Yahya) : une ligne prévue puis vidée au registre n'est ni une volée, ni un prévu (« Détail des tirées »)
+            if (plannedTargetOfRegisterRow(r) === null) return;
             const sector = getRecordSectorGroup(r);
             if (!isTargetSector(sector)) return;
             const reel = r.reel || r || {};
@@ -462,40 +467,24 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
         });
       }
 
-      if (planDoc && planDoc.postes) {
-        ['poste1', 'poste2', 'poste3'].forEach(pKey => {
-          const rows = planDoc.postes[pKey]?.minage || [];
-          rows.forEach((r: any) => {
-            const sector = getRecordSectorGroup(r);
-            if (!isTargetSector(sector)) return;
-            consolidatedPlanMinage.push({ sectorGroup: sector, planMet: plannedMeterageOf(r, advances) });
-            totalPlanMeterage += plannedMeterageOf(r, advances);
-            dayAgg.planMet += plannedMeterageOf(r, advances);
-            totalPlanRounds += Number(r.plannedRounds || 0);
-            totalPlanAnfo += Number(r.anfo || 0);
-            totalPlanTovex += Number(r.tovex || 0);
-            addAgent(uniquePlanAgents, r.minerMatricule);
-            addAgent(uniquePlanAgents, r.assistantMatricule);
-          });
+      // Prévu du minage : règles n°14, n°16 et porte du métrage (lib/plannedReassignment) — registre scellé d'abord, ligne
+      // par ligne (le prévu suit le chantier réalisé et son secteur ; une ligne vidée ne compte pas) ; sinon la fiche.
+      ['poste1', 'poste2', 'poste3'].forEach(pKey => {
+        plannedLinesOfPoste(prodDoc, planDoc, pKey).forEach(line => {
+          const sector = getRecordSectorGroup(line.sectorRow);
+          if (!isTargetSector(sector)) return;
+          const plan = line.plan || {};
+          const pm = plannedMetersOfLine(line, advances);
+          consolidatedPlanMinage.push({ sectorGroup: sector, planMet: pm });
+          totalPlanMeterage += pm;
+          dayAgg.planMet += pm;
+          totalPlanRounds += plannedRoundsOfLine(line, Number(plan.plannedRounds || 0));
+          totalPlanAnfo += Number(plan.anfo || 0);
+          totalPlanTovex += Number(plan.tovex || 0);
+          addAgent(uniquePlanAgents, plan.minerMatricule);
+          addAgent(uniquePlanAgents, plan.assistantMatricule);
         });
-      } else if (prodDoc && prodDoc.postes) {
-        ['poste1', 'poste2', 'poste3'].forEach(pKey => {
-          const rows = prodDoc.postes[pKey]?.minage || [];
-          rows.forEach((r: any) => {
-            const sector = getRecordSectorGroup(r);
-            if (!isTargetSector(sector)) return;
-            const plan = r.plan || {};
-            consolidatedPlanMinage.push({ sectorGroup: sector, planMet: plannedMeterageOf(plan, advances) });
-            totalPlanMeterage += plannedMeterageOf(plan, advances);
-            dayAgg.planMet += plannedMeterageOf(plan, advances);
-            totalPlanRounds += Number(plan.plannedRounds || 0);
-            totalPlanAnfo += Number(plan.anfo || 0);
-            totalPlanTovex += Number(plan.tovex || 0);
-            addAgent(uniquePlanAgents, plan.minerMatricule);
-            addAgent(uniquePlanAgents, plan.assistantMatricule);
-          });
-        });
-      }
+      });
 
       // Deblayage
       if (prodDoc && prodDoc.postes) {
@@ -521,24 +510,12 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
         });
       }
 
-      if (planDoc && planDoc.postes) {
+      // Déblayage prévu : registre scellé d'abord, ligne vidée retirée (comme le minage, décision de Yahya)
+      if ((planDoc && planDoc.postes) || (prodDoc && prodDoc.postes)) {
         ['poste1', 'poste2', 'poste3'].forEach(pKey => {
-          const rows = planDoc.postes[pKey]?.deblayage || [];
-          rows.forEach((r: any) => {
-            const sector = getRecordSectorGroup(r);
+          plannedDeblayageLinesOfPoste(prodDoc, planDoc, pKey).forEach((plan: any) => {
+            const sector = getRecordSectorGroup({ plan, reel: plan });
             if (!isTargetSector(sector)) return;
-            consolidatedPlanDeblayage.push({ sectorGroup: sector, planVol: Number(r.volumeEstimated || 0) });
-            totalPlanVolume += Number(r.volumeEstimated || 0);
-            addAgent(uniquePlanAgents, r.driverMatricule);
-          });
-        });
-      } else if (prodDoc && prodDoc.postes) {
-        ['poste1', 'poste2', 'poste3'].forEach(pKey => {
-          const rows = prodDoc.postes[pKey]?.deblayage || [];
-          rows.forEach((r: any) => {
-            const sector = getRecordSectorGroup(r);
-            if (!isTargetSector(sector)) return;
-            const plan = r.plan || {};
             consolidatedPlanDeblayage.push({ sectorGroup: sector, planVol: Number(plan.volumeEstimated || 0) });
             totalPlanVolume += Number(plan.volumeEstimated || 0);
             addAgent(uniquePlanAgents, plan.driverMatricule);
@@ -558,7 +535,8 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
             dayAgg.realWag += actW;
             totalRealSterile += actW; // stérile = nombre de wagons réalisés (valeur unique)
 
-            const duration = getDurationInHours(reel.startTime || r.startTime || '06:00', reel.endTime || r.endTime || '14:00');
+            // 6 h effectives, ou 8 h avec l'inter-poste (décision de Yahya)
+            const duration = extractionMinutes(reel) / 60;
             totalExtractionHours += duration;
 
             addAgent(uniqueRealAgents, reel.treuilliste);
@@ -833,9 +811,10 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
           const sec = sectorKey(row);
           if (sectorScores[sec]) { sectorScores[sec].realMet += meters; dayReal += meters; }
         });
-        (planPostObj.minage || []).forEach((row: any) => {
-          const meters = plannedMeterageOf(row, advances);
-          const sec = sectorKey(row);
+        // Règles n°14, n°16 et porte du métrage : registre scellé d'abord, ligne par ligne ; sinon la fiche
+        plannedLinesOfPoste(prodDoc, planDoc, pKey).forEach(line => {
+          const meters = plannedMetersOfLine(line, advances);
+          const sec = sectorKey(line.sectorRow);
           if (sectorScores[sec]) { sectorScores[sec].planMet += meters; dayPlan += meters; }
         });
         (postObj.deblayage || []).forEach((row: any) => {
@@ -1871,8 +1850,9 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
                               const met = countedRealMeters(row);
                               const yields = r.realRounds > 0 ? (met / r.realRounds) : 0;
                               let statusBadge = 'bg-slate-50 text-slate-500 border-slate-200';
-                              if (yields > 0) {
-                                const yieldLevel = classifyYield(yields, r.barType);
+                              // Seuils de la barre réellement utilisée ; une barre sans seuil (cheminée) n'est jamais classée (Gemini)
+                              const yieldLevel = yields > 0 && barOfRow(row) ? classifyYieldOrNull(yields, barOfRow(row)!) : null;
+                              if (yieldLevel) {
                                 if (yieldLevel === 'performant') statusBadge = 'bg-emerald-50 text-emerald-800 border-emerald-200';
                                 else if (yieldLevel === 'acceptable') statusBadge = 'bg-amber-50 text-amber-800 border-amber-200';
                                 else statusBadge = 'bg-rose-50 text-rose-800 border-rose-200';
@@ -1889,7 +1869,7 @@ export const AnalyseDashboard: React.FC<AnalyseDashboardProps> = ({ pillar }) =>
                                   </td>
                                   <td className="p-2.5 text-center font-mono">{r.realHoles || 0} / {plan.plannedHoles || 0}</td>
                                   <td className="p-2.5 text-center font-mono font-black">{isDF ? 'Au devis' : `${fmtNum(met, 2)} m`}</td>
-                                  <td className="p-2.5 text-center font-mono text-slate-400">{toFixedFr(plannedMeterageOf(plan, advances), 1)} m</td>
+                                  <td className="p-2.5 text-center font-mono text-slate-400">{isDF ? '—' : `${toFixedFr(plannedMetersOfRegisterRow(row, advances), 1)} m`}</td>
                                   <td className="p-2.5 text-center">
                                     <span className={`px-1.5 py-0.5 border text-[9px] font-black rounded ${statusBadge}`}>
                                       {yields > 0 ? `${toFixedFr(yields, 2)} m/volée` : '—'}

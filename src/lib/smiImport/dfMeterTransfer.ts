@@ -16,7 +16,7 @@
  * Sur la ligne du creusement divers, `realMeterage` et `meterage` passent à 0 ; sur une ligne qui reçoit, les deux
  * augmentent du même montant. Le plan (`plan`) n'est jamais modifié. Relancer l'outil ne déplace rien de plus.
  */
-import { advanceOf, advanceTypeOfRow, barOfRow, type BarType } from '../operationTypes';
+import { advanceOf, advanceTypeOfRow, barMeters, barOfRow, type BarType } from '../operationTypes';
 import { isCreusementDivers, rawRealMeters, countedRealMeters } from '../meterageGate';
 import { monthKeyForDate, type ClosuresMap } from '../closurePeriods';
 import { normalizeSectorName, recordSectorOf } from '../sectorAggregates';
@@ -70,6 +70,8 @@ export function planDfMeterTransfer(docs: any[], chantiers: any[], closures: Clo
       const meters = rawRealMeters(row);
       if (!(meters > 0)) return;
       const src: DfSource = { docId: d.id, date, poste, index, chantier: nameOf(row, chantiers), meters };
+      // Ancienne ligne « à plat » (sans partie `reel`) : jamais réécrite, le report s'arrête et le dit
+      if (!row?.reel) { orphanSources.push(src); return; }
       const g = groupOf(date, row);
       if (g) { g.sources.push(src); g.meters = r6(g.meters + meters); } else orphanSources.push(src);
     }));
@@ -80,8 +82,8 @@ export function planDfMeterTransfer(docs: any[], chantiers: any[], closures: Clo
   (docs || []).forEach(d => {
     const date = docDate(d);
     DF_TRANSFER_POSTES.forEach(poste => (d?.postes?.[poste]?.minage || []).forEach((row: any, index: number) => {
-      if (isCreusementDivers(row)) return;
-      const reel = row?.reel || row || {};
+      if (isCreusementDivers(row) || !row?.reel) return; // seules les lignes avec une partie `reel` reçoivent
+      const reel = row.reel;
       if (advanceTypeOfRow(row) !== 'Avancement' || reel.volee_ratee === true) return;
       const before = countedRealMeters(row);
       if (!(before > 0)) return;
@@ -92,7 +94,9 @@ export function planDfMeterTransfer(docs: any[], chantiers: any[], closures: Clo
       const key = `${date.substring(0, 7)}|${monthKeyForDate(date, closures)}|${sector}`;
       if (!wanted.has(key)) return;
       const rounds = Number(reel.realRounds) > 0 ? Number(reel.realRounds) : 1;
-      const cap = r6(rounds * advanceOf(bar));
+      // Plafond : volées × avancée de la barre, et jamais plus que la longueur d'une barre sur la ligne
+      // (le scellement refuse une ligne dont les mètres dépassent la barre : `rendementOverBar`)
+      const cap = r6(Math.min(rounds * advanceOf(bar), barMeters(bar) ?? Infinity));
       groups.get(key)!.receivers.push({ docId: d.id, date, poste, index, chantier: nameOf(row, chantiers), bar, rounds, before, cap, add: 0, after: before });
     }));
   });
@@ -117,7 +121,7 @@ export function planDfMeterTransfer(docs: any[], chantiers: any[], closures: Clo
   });
   if (orphanSources.length) {
     list.push({ month: '—', closureMonth: '—', sector: 'Secteur inconnu', meters: r6(orphanSources.reduce((t, s) => t + s.meters, 0)), headroom: 0,
-      sources: orphanSources, receivers: [], blocked: 'secteur de la ligne inconnu : report impossible sans le deviner' });
+      sources: orphanSources, receivers: [], blocked: 'secteur inconnu ou ancienne ligne sans partie « réel » : report impossible sans deviner' });
   }
   const changed = new Set<string>();
   list.filter(g => !g.blocked).forEach(g => { g.sources.forEach(s => changed.add(s.docId)); g.receivers.forEach(r => changed.add(r.docId)); });
@@ -141,16 +145,19 @@ export function applyDfTransfer(docs: any[], plan: DfTransferPlan): Map<string, 
     if (!cur[poste]) { cur[poste] = [...(byDoc.get(docId)?.postes?.[poste]?.minage || [])]; out.set(docId, cur); }
     return cur[poste]!;
   };
-  const setMeters = (rows: any[], index: number, value: (old: number) => number) => {
+  const setMeters = (rows: any[], index: number, nextReal: number, nextMet: number) => {
     const row = rows[index];
     const reel = row?.reel || {};
-    const nextReal = r6(value(Number(reel.realMeterage) || 0));
-    const nextMet = r6(value(Number(reel.meterage) || 0));
-    rows[index] = { ...row, reel: { ...reel, realMeterage: nextReal, meterage: nextMet } };
+    rows[index] = { ...row, reel: { ...reel, realMeterage: r6(nextReal), meterage: r6(nextMet) } };
   };
   plan.groups.filter(g => !g.blocked).forEach(g => {
-    g.sources.forEach(s => setMeters(rowsOf(s.docId, s.poste), s.index, () => 0));
-    g.receivers.forEach(r => setMeters(rowsOf(r.docId, r.poste), r.index, old => old + r.add));
+    g.sources.forEach(s => setMeters(rowsOf(s.docId, s.poste), s.index, 0, 0));
+    g.receivers.forEach(r => {
+      const rows = rowsOf(r.docId, r.poste);
+      const reel = rows[r.index]?.reel || {};
+      // Le réel de départ est celui que la porte comptait (`before`), même si l'ancienne ligne n'avait que `meterage`
+      setMeters(rows, r.index, r.after, (Number(reel.meterage) || 0) + r.add);
+    });
   });
   return out;
 }

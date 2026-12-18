@@ -198,8 +198,8 @@ export function chantierAlerts(
   if (!refDate) return out;
 
   // 1. Inactivité — une volée de creusement divers (0 m, payée au devis) est bien un jour de travail
-  const shots = records.filter(r => (shot(r) || (!countsInMeterRatios(r) && r.realRounds > 0)) && r.date <= refDate);
-  const lastDate = shots.reduce<string | null>((m, r) => (!m || r.date > m ? r.date.substring(0, 10) : m), null);
+  const worked = records.filter(r => (shot(r) || (!countsInMeterRatios(r) && r.realRounds > 0)) && r.date <= refDate);
+  const lastDate = worked.reduce<string | null>((m, r) => (!m || r.date > m ? r.date.substring(0, 10) : m), null);
   const since = lastDate || startDate;
   if (since && since <= refDate) {
     const days = diffDays(refDate, since);
@@ -216,6 +216,8 @@ export function chantierAlerts(
   const mondays = [4, 3, 2, 1].map(k => addDays(curMonday, -7 * k));
   const inWeek = (r: VoleeRecord, m: string) => r.date >= m && r.date <= addDays(m, 6);
   // Barre dominante des 4 semaines (celle qui a le plus de volées) ; les barres ne sont jamais mélangées.
+  // Seules les volées avec des mètres comptent (jamais un creusement divers : 0 m, payé au devis).
+  const shots = records.filter(r => shot(r) && r.date <= refDate);
   const roundsByBar: BarTotalsMap = {};
   shots.filter(r => r.date >= mondays[0]).forEach(r => addToBarTotals(roundsByBar, r.barType, r.realMeterage, r.realRounds));
   const bar: BarType | null = ALL_BARS.reduce<BarType | null>((best, b) => ((roundsByBar[b]?.rounds || 0) > (best ? roundsByBar[best]?.rounds || 0 : 0) ? b : best), null);
@@ -261,15 +263,15 @@ export function byMiner(records: VoleeRecord[]): ShareRow[] {
 }
 
 // ───────────────────────────── séries mensuelles ─────────────────────────────
-/** `anfo` = ANFO des volées comptées au mètre (porte du métrage : jamais un creusement divers), pour l'ANFO au mètre. */
-export interface MonthPoint { month: string; meters: number; rounds18: number; rounds24: number; meters18: number; meters24: number; byBar: BarTotalsMap; anfo: number }
+/** `ratioAnfo` = ANFO des volées comptées au mètre (porte du métrage : jamais un creusement divers), pour l'ANFO au mètre. */
+export interface MonthPoint { month: string; meters: number; rounds18: number; rounds24: number; meters18: number; meters24: number; byBar: BarTotalsMap; ratioAnfo: number }
 
 export function monthlySeries(records: VoleeRecord[], months: string[], monthKeyOf: (date: string) => string): MonthPoint[] {
-  const map = new Map<string, MonthPoint>(months.map(mk => [mk, { month: mk, meters: 0, rounds18: 0, rounds24: 0, meters18: 0, meters24: 0, byBar: {}, anfo: 0 }]));
+  const map = new Map<string, MonthPoint>(months.map(mk => [mk, { month: mk, meters: 0, rounds18: 0, rounds24: 0, meters18: 0, meters24: 0, byBar: {}, ratioAnfo: 0 }]));
   records.forEach(r => {
     const p = map.get(monthKeyOf(r.date));
     if (!p) return;
-    if (countsInMeterRatios(r)) p.anfo += r.anfo || 0;
+    if (countsInMeterRatios(r)) p.ratioAnfo += r.anfo || 0;
     if (!shot(r)) return;
     p.meters += r.realMeterage;
     if (r.barType === '2.4m') { p.rounds24 += r.realRounds; p.meters24 += r.realMeterage; }

@@ -37,7 +37,9 @@ export function annexRowsMissingDone(rows: any[]): number[] {
   const out: number[] = [];
   (rows || []).forEach((row, i) => {
     const reel = row?.reel || {};
-    if (!(reel.chantierId || row?.plan?.chantierId)) return;
+    // Ligne vidée (prévue, réel sans chantier) : vider = travail non fait → aucun blocage (décision de Yahya)
+    if (row?.plan?.chantierId && !reel.chantierId) return;
+    if (!reel.chantierId) return;
     if (needsDoneChoice(typeOf(reel, row?.plan)) && typeof reel.done !== 'boolean') out.push(i);
   });
   return out;
@@ -48,7 +50,9 @@ export function sondageRowsWithoutSondage(rows: any[]): number[] {
   const out: number[] = [];
   (rows || []).forEach((row, i) => {
     const reel = row?.reel || {};
-    if (!(reel.chantierId || row?.plan?.chantierId)) return;
+    // Un sondage T28 prévu puis vidé ne redemande pas « choisissez le sondage » (décision de Yahya)
+    if (row?.plan?.chantierId && !reel.chantierId) return;
+    if (!reel.chantierId) return;
     if (typeOf(reel, row?.plan) === 'Sondage T28' && !reel.sondageId) out.push(i);
   });
   return out;

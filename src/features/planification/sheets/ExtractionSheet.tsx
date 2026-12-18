@@ -225,6 +225,28 @@ export const renderExtractionSheet = (deps: RenderExtractionSheetDeps) => {
                                     />
                                   </div>
 
+                                  {/* Inter-poste prévu : l'équipe restera 2 h de plus (décision de Yahya) */}
+                                  <div className="bg-amber-50/70 border border-amber-200 p-3 rounded-xl sm:col-span-2">
+                                    <label className="flex items-center gap-2 text-[10px] font-black uppercase text-amber-900 cursor-pointer">
+                                      <input type="checkbox" checked={row.interposte === true}
+                                        onChange={e => updateExtractionCell(p, idx, 'interposte', e.target.checked)} />
+                                      Poste avec inter-poste prévu (+2 h)
+                                    </label>
+                                    {row.interposte === true && (
+                                      <div className="mt-2">
+                                        <label className="block text-[9px] font-black text-amber-700 uppercase tracking-wider mb-1.5">Chef prévu pour l'inter-poste (facultatif)</label>
+                                        <MatriculeAutocomplete onKeyDown={handleKeyDown}
+                                          value={(row as any).interposteChef || ''}
+                                          onChange={(matricule) => updateExtractionCell(p, idx, 'interposteChef', matricule)}
+                                          employees={employees}
+                                          fonctions={['CHEF']}
+                                          post={p}
+                                          placeholder="Matricule du chef..."
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+
                                 </div>
 
                                 
